@@ -1,7 +1,8 @@
 # Authored By Certified Coders © 2025
-"""Self-healing watchdog, error auto-recovery, and keep-alive persistence engine."""
+"""Self-healing watchdog, idle optimization, error auto-recovery, and keep-alive persistence engine."""
 import asyncio
 import contextlib
+import gc
 import os
 import time
 from typing import Any, Dict, Optional
@@ -24,17 +25,25 @@ _GHOST_CONFIRM_TICKS = 2
 _ALERT_COOLDOWN_SEC = 300.0
 _COOKIE_REFRESH_SEC = 21600.0
 _COOKIE_ERR_COOLDOWN = 900.0
+_IDLE_MAINT_SEC = 300.0
+_IDLE_GC_SEC = 900.0
+_MAX_CACHE_KEYS = 4096
 
 _bot_down_streak = 0
 _last_alert_ts = 0.0
 _last_cookie_refresh_ts = 0.0
 _last_prune_ts = 0.0
+_last_idle_maint_ts = 0.0
+_last_gc_ts = 0.0
 _download_failures = 0
 
 _ghost_ticks: Dict[int, int] = {}
+_leaked_call_ticks: Dict[int, int] = {}
 _overtime_since: Dict[int, float] = {}
 
-_tasks: list[asyncio.Task] = []
+_watchdog_task: Optional[asyncio.Task] = None
+_keepalive_task: Optional[asyncio.Task] = None
+_running = False
 
 health_state: Dict[str, Any] = {
     "db_ok": True,
@@ -44,6 +53,7 @@ health_state: Dict[str, Any] = {
     "ghost_calls_healed": 0,
     "stalled_calls_healed": 0,
     "cookie_refreshes": 0,
+    "idle_cleanups": 0,
     "unhandled_errors": 0,
     "last_keepalive_ok": True,
     "last_keepalive_at": 0,
@@ -72,6 +82,7 @@ def get_health_snapshot() -> Dict[str, Any]:
         "recoveries": int(health_state["recoveries"]),
         "ghost_calls_healed": int(health_state["ghost_calls_healed"]),
         "stalled_calls_healed": int(health_state["stalled_calls_healed"]),
+        "idle_cleanups": int(health_state["idle_cleanups"]),
         "unhandled_errors": int(health_state["unhandled_errors"]),
         "last_keepalive_ok": bool(health_state["last_keepalive_ok"]),
         "last_check_at": int(health_state["last_check_at"]),
@@ -182,6 +193,24 @@ async def _heal_calls_and_queues() -> None:
         else:
             _ghost_ticks.pop(cid, None)
 
+    # 1b. Release leaked PyTgCalls sessions where queue is empty but active_calls still holds chat_id
+    for cid in list(StreamController.active_calls):
+        if not db.get(cid):
+            _leaked_call_ticks[cid] = _leaked_call_ticks.get(cid, 0) + 1
+            if _leaked_call_ticks[cid] >= _GHOST_CONFIRM_TICKS:
+                _leaked_call_ticks.pop(cid, None)
+                with contextlib.suppress(Exception):
+                    await StreamController.stop_stream(cid)
+                    health_state["ghost_calls_healed"] += 1
+                    health_state["recoveries"] += 1
+                    log.info(f"🛡️ Released leaked empty Voice Chat session for {cid}")
+        else:
+            _leaked_call_ticks.pop(cid, None)
+
+    for cid in list(_leaked_call_ticks.keys()):
+        if cid not in StreamController.active_calls:
+            _leaked_call_ticks.pop(cid, None)
+
     # 2. Heal streams stalled past song end where StreamEnded update was dropped
     for cid in list(active_ids):
         playing = db.get(cid)
@@ -204,7 +233,10 @@ async def _heal_calls_and_queues() -> None:
                 _overtime_since.pop(cid, None)
                 try:
                     assistant = await group_assistant(StreamController, cid)
-                    await StreamController.play(assistant, cid)
+                    if assistant is None:
+                        await _clear_(cid)
+                    else:
+                        await StreamController.play(assistant, cid)
                     health_state["stalled_calls_healed"] += 1
                     health_state["recoveries"] += 1
                     log.warning(f"🛡️ Healed stalled stream transition in chat {cid}")
@@ -282,9 +314,71 @@ async def _check_and_heal_runtime_services() -> None:
     except Exception:
         pass
 
+    try:
+        from AnnieXMedia.plugins.admins.callback import ensure_markup_timer_running
+
+        if ensure_markup_timer_running():
+            health_state["recoveries"] += 1
+            log.info("🛡️ Restarted inline player markup updater task.")
+    except Exception:
+        pass
+
+
+def _trim_dict_to(d: dict, limit: int = _MAX_CACHE_KEYS) -> int:
+    trimmed = 0
+    while len(d) > limit:
+        d.pop(next(iter(d)), None)
+        trimmed += 1
+    return trimmed
+
+
+async def _run_idle_maintenance(now: float) -> None:
+    """Trim caches, prune disk, and collect garbage automatically while Voice Chats are idle."""
+    global _last_idle_maint_ts, _last_gc_ts
+    from AnnieXMedia.utils import database as udb
+    from AnnieXMedia.utils.database import get_active_chats
+
+    active_ids = await get_active_chats()
+    if active_ids:
+        return
+    if (now - _last_idle_maint_ts) < _IDLE_MAINT_SEC:
+        return
+    _last_idle_maint_ts = now
+    trimmed = 0
+
+    for d_name in ("assistantdict", "autoend", "autoplay", "mode_247", "count", "channelconnect", "langm", "loop", "nonadmin", "pause", "playmode", "playtype", "skipmode", "mute"):
+        obj = getattr(udb, d_name, None)
+        if isinstance(obj, dict):
+            trimmed += _trim_dict_to(obj)
+
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.plugins.admins.callback import checker, voter
+        trimmed += _trim_dict_to(checker, 1024) + _trim_dict_to(voter, 1024)
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.plugins.tools.reload import rel
+        for k in list(rel.keys()):
+            if rel[k] <= now:
+                rel.pop(k, None)
+                trimmed += 1
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.core import vc_state
+        trimmed += _trim_dict_to(vc_state._last_save_ts, 1024)
+
+    with contextlib.suppress(Exception):
+        await asyncio.to_thread(prune_storage_cache)
+
+    if (now - _last_gc_ts) >= _IDLE_GC_SEC:
+        _last_gc_ts = now
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(gc.collect)
+
+    health_state["idle_cleanups"] += 1
+    if trimmed:
+        log.debug(f"🧹 Idle self-heal trimmed {trimmed} stale cache entries.")
+
 
 async def run_heal_cycle() -> None:
-    """Execute one non-blocking self-healing pass across DB, clients, services, calls, cookies, and disk."""
+    """Execute one non-blocking self-healing pass across DB, clients, services, calls, cookies, and idle RAM."""
     global _last_prune_ts
     health_state["last_check_at"] = int(time.time())
 
@@ -311,13 +405,33 @@ async def run_heal_cycle() -> None:
         with contextlib.suppress(Exception):
             await asyncio.to_thread(prune_storage_cache)
 
+    with contextlib.suppress(Exception):
+        await _run_idle_maintenance(now)
+
+
+def _ensure_watchdog_and_keepalive() -> None:
+    global _watchdog_task, _keepalive_task
+    if not _running:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    if _watchdog_task is None or _watchdog_task.done():
+        _watchdog_task = loop.create_task(_watchdog_loop(), name="self-heal-watchdog")
+    if _keepalive_task is None or _keepalive_task.done():
+        _keepalive_task = loop.create_task(_keep_alive_loop(), name="self-heal-keepalive")
+
 
 async def _watchdog_loop() -> None:
     interval = max(20, int(getattr(config, "SELF_HEAL_INTERVAL", 45)))
     await asyncio.sleep(5)
-    while True:
+    while _running:
         try:
             await run_heal_cycle()
+            if _keepalive_task is None or _keepalive_task.done():
+                _ensure_watchdog_and_keepalive()
+                health_state["recoveries"] += 1
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -335,7 +449,7 @@ async def _keep_alive_loop() -> None:
     local_url = f"http://127.0.0.1:{port}/health"
     public_url = f"{config.WEBAPP_URL}/health" if str(config.WEBAPP_URL).startswith("https://") else ""
 
-    while True:
+    while _running:
         await asyncio.sleep(interval)
         try:
             session = await get_http_session()
@@ -352,6 +466,9 @@ async def _keep_alive_loop() -> None:
                         pass
             health_state["last_keepalive_ok"] = ok_local
             health_state["last_keepalive_at"] = int(time.time())
+            if _watchdog_task is None or _watchdog_task.done():
+                _ensure_watchdog_and_keepalive()
+                health_state["recoveries"] += 1
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -365,20 +482,24 @@ async def _keep_alive_loop() -> None:
 
 
 def start_self_heal() -> None:
-    """Start watchdog & keep-alive background tasks and attach loop exception guard."""
-    if _tasks:
-        return
+    """Start mutually supervised watchdog & keep-alive tasks and loop exception guard."""
+    global _running
+    _running = True
     loop = asyncio.get_running_loop()
     install_loop_exception_handler(loop)
-    _tasks.append(loop.create_task(_watchdog_loop(), name="self-heal-watchdog"))
-    _tasks.append(loop.create_task(_keep_alive_loop(), name="self-heal-keepalive"))
+    _ensure_watchdog_and_keepalive()
     log.info("🛡️ Self-Healing Watchdog & Keep-Alive Engine started.")
 
 
 async def stop_self_heal() -> None:
-    for t in list(_tasks):
-        t.cancel()
-    for t in list(_tasks):
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await t
-    _tasks.clear()
+    global _running, _watchdog_task, _keepalive_task
+    _running = False
+    for t in (_watchdog_task, _keepalive_task):
+        if t is not None and not t.done():
+            t.cancel()
+    for t in (_watchdog_task, _keepalive_task):
+        if t is not None:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await t
+    _watchdog_task = None
+    _keepalive_task = None

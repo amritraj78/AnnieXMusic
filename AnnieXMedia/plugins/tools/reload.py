@@ -41,7 +41,12 @@ async def reload_admin_cache(client, message: Message, _):
             user_id = await alpha_to_int(user)
             adminlist[message.chat.id].append(user_id)
 
-        rel[message.chat.id] = int(time.time()) + 180
+        now = time.time()
+        if len(rel) > 512:
+            for k in list(rel.keys()):
+                if rel[k] <= now:
+                    rel.pop(k, None)
+        rel[message.chat.id] = int(now) + 180
         await message.reply_text(_["reload_2"])
     except Exception:
         await message.reply_text(_["reload_3"])

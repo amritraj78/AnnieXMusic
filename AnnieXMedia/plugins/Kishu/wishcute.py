@@ -1,5 +1,7 @@
 # Authored By Certified Coders © 2025
+import html
 import random
+
 import aiohttp
 from pyrogram import Client, filters, enums
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -68,8 +70,8 @@ async def cute(_, message):
         target = message.from_user
 
     if target:
-        safe_name = _clean_md(target.first_name or "User")
-        mention = f"[{safe_name}](tg://user?id={target.id})"
+        safe_name = html.escape(target.first_name or "User")
+        mention = f"<a href='tg://user?id={target.id}'>{safe_name}</a>"
     else:
         mention = "User"
 
@@ -83,13 +85,13 @@ async def cute(_, message):
             chat_id=message.chat.id,
             document=CUTE_VIDEO,
             caption=caption,
-            parse_mode=enums.ParseMode.MARKDOWN,
+            parse_mode=enums.ParseMode.HTML,
             reply_markup=SUPPORT_BTN,
             reply_to_message_id=reply_to_id,
         )
     except Exception:
         await message.reply_text(
             caption,
-            parse_mode=enums.ParseMode.MARKDOWN,
+            parse_mode=enums.ParseMode.HTML,
             reply_markup=SUPPORT_BTN,
         )

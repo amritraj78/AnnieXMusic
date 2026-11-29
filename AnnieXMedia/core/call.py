@@ -49,7 +49,6 @@ from AnnieXMedia.utils.thumbnails import get_thumb
 from AnnieXMedia.utils.errors import capture_internal_err
 
 autoend = {}
-counter = {}
 
 AUDIO_FX_FILTERS = {
     "normal": "",

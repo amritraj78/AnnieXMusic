@@ -467,6 +467,9 @@ async def handle_seek(callback: CallbackQuery, _, chat_id: int, command: str, us
     await mystic.edit_text(seek_message)
 
 
+_markup_task: asyncio.Task | None = None
+
+
 async def markup_timer():
     while True:
         try:
@@ -482,9 +485,9 @@ async def markup_timer():
                 if not await is_music_playing(chat_id):
                     continue
                 playing = db.get(chat_id)
-                if not playing:
+                if not playing or not isinstance(playing, list) or not isinstance(playing[0], dict):
                     continue
-                duration_seconds = int(playing[0]["seconds"])
+                duration_seconds = int(playing[0].get("seconds") or 0)
                 if duration_seconds == 0:
                     continue
                 mystic = playing[0].get("mystic")
@@ -502,8 +505,8 @@ async def markup_timer():
                     buttons = stream_markup_timer(
                         _lang,
                         chat_id,
-                        seconds_to_min(playing[0]["played"]),
-                        playing[0]["dur"],
+                        seconds_to_min(int(playing[0].get("played") or 0)),
+                        playing[0].get("dur") or "0:00",
                     )
                     if buttons:
                         await mystic.edit_reply_markup(reply_markup=InlineKeyboardMarkup(buttons))
@@ -513,10 +516,19 @@ async def markup_timer():
                 continue
 
 
-try:
-    spawn_task(markup_timer(), name="markup_timer")
-except RuntimeError:
-    pass
+def ensure_markup_timer_running() -> bool:
+    """Start or restart the live button markup updater if stopped."""
+    global _markup_task
+    if _markup_task is not None and not _markup_task.done():
+        return False
+    try:
+        _markup_task = asyncio.get_running_loop().create_task(markup_timer(), name="markup_timer")
+        return True
+    except RuntimeError:
+        return False
+
+
+ensure_markup_timer_running()
 
 
 @app.on_callback_query(filters.regex(r"^(?:close|close_data)$") & ~BANNED_USERS)
