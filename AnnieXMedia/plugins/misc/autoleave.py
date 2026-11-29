@@ -8,7 +8,7 @@ from pyrogram.enums import ChatType
 import config
 from AnnieXMedia import app
 from AnnieXMedia.core.call import StreamController, autoend
-from AnnieXMedia.utils.database import get_client, is_active_chat, is_autoend
+from AnnieXMedia.utils.database import get_client, is_247, is_active_chat, is_autoend
 
 _leave_task: Optional[asyncio.Task] = None
 _end_task: Optional[asyncio.Task] = None
@@ -36,6 +36,8 @@ async def auto_leave():
                             if i.chat.id not in (config.LOGGER_ID, -1004478038866):
                                 if left >= 20:
                                     break
+                                if await is_247(i.chat.id):
+                                    continue
                                 if not await is_active_chat(i.chat.id):
                                     try:
                                         await client.leave_chat(i.chat.id)
@@ -63,7 +65,7 @@ async def auto_end():
                     continue
                 if datetime.now() > timer:
                     autoend.pop(chat_id, None)
-                    if not await is_active_chat(chat_id):
+                    if not await is_active_chat(chat_id) or await is_247(chat_id):
                         continue
                     try:
                         await StreamController.stop_stream(chat_id)

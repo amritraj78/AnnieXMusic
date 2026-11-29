@@ -48,6 +48,15 @@ _GAME_KEY_ALIASES = {
     "ludo": "ludo",
     "chess": "chess",
     "satranj": "chess",
+    "shooter": "shooter",
+    "space": "shooter",
+    "invaders": "shooter",
+    "tetris": "tetris",
+    "blocks": "tetris",
+    "stack": "stack",
+    "tower": "stack",
+    "wordle": "wordle",
+    "words": "wordle",
 }
 
 
@@ -58,14 +67,14 @@ def build_private_webapp_markup() -> InlineKeyboardMarkup:
             [InlineKeyboardButton("🎵 Open Music Mini App", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app"))],
             [
                 InlineKeyboardButton("🔍 Search & Play", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app?tab=search")),
-                InlineKeyboardButton("🕹️ Neon Arcade", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game")),
+                InlineKeyboardButton("🕹️ Neon Arcade (13)", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game")),
             ],
         ]
     )
 
 
 def build_private_arcade_markup() -> InlineKeyboardMarkup:
-    """Return private-chat WebApp buttons for all 9 Neon Arcade games."""
+    """Return private-chat WebApp buttons for all 13 Neon Arcade games."""
     return InlineKeyboardMarkup(
         [
             [
@@ -79,9 +88,15 @@ def build_private_arcade_markup() -> InlineKeyboardMarkup:
                 InlineKeyboardButton("🧠 Memory", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=memory")),
             ],
             [
-                InlineKeyboardButton("⭕ Tic-Tac-Toe", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=tictactoe")),
-                InlineKeyboardButton("🎲 Ludo Neon", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=ludo")),
-                InlineKeyboardButton("♟️ Chess Neon", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=chess")),
+                InlineKeyboardButton("⭕ TicTacToe", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=tictactoe")),
+                InlineKeyboardButton("🎲 Ludo", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=ludo")),
+                InlineKeyboardButton("♟️ Chess", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=chess")),
+            ],
+            [
+                InlineKeyboardButton("👾 Shooter", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=shooter")),
+                InlineKeyboardButton("🧩 Tetris", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=tetris")),
+                InlineKeyboardButton("🌀 Stack", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=stack")),
+                InlineKeyboardButton("🔤 Wordle", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=wordle")),
             ],
             [InlineKeyboardButton("🎵 Back to Music Mini App", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app"))],
         ]
@@ -110,7 +125,10 @@ async def cmd_app(_, message: Message):
     )
 
 
-@app.on_message(filters.command(["game", "arcade", "chess", "ludo", "ttt", "tictactoe"]) & ~BANNED_USERS)
+@app.on_message(
+    filters.command(["game", "arcade", "chess", "ludo", "ttt", "tictactoe", "shooter", "tetris", "stack", "wordle"])
+    & ~BANNED_USERS
+)
 async def cmd_game(_, message: Message):
     """Launch BotFather native game (if configured) or Neon Arcade Web App."""
     cmd = message.command[0].lower() if message.command else "game"
@@ -133,10 +151,10 @@ async def cmd_game(_, message: Message):
                 ),
             )
         return await message.reply_text(
-            "🕹️ **Neon Arcade (9 Games)**\n\n"
-            "Beat Tiles · Neon Snake · Flappy Beat\n"
-            "Brick Breaker · 2048 Neon · Memory Beat\n"
-            "Tic-Tac-Toe · Ludo Neon · Chess Neon\n"
+            "🕹️ **Neon Arcade (13 Games)**\n\n"
+            "Beat Tiles · Neon Snake · Flappy Beat · Brick Breaker\n"
+            "2048 Neon · Memory Beat · Tic-Tac-Toe · Ludo Neon\n"
+            "Chess Neon · Space Shooter · Neon Tetris · Stack Tower · Wordle Neon\n"
             "Compete for #1 on the live leaderboard!",
             reply_markup=build_private_arcade_markup(),
         )
@@ -151,10 +169,10 @@ async def cmd_game(_, message: Message):
             ),
         )
     return await message.reply_text(
-        "🕹️ **Neon Arcade (9 Games)**\n\n"
-        "Beat Tiles · Neon Snake · Flappy Beat\n"
-        "Brick Breaker · 2048 Neon · Memory Beat\n"
-        "Tic-Tac-Toe · Ludo Neon · Chess Neon\n"
+        "🕹️ **Neon Arcade (13 Games)**\n\n"
+        "Beat Tiles · Neon Snake · Flappy Beat · Brick Breaker\n"
+        "2048 Neon · Memory Beat · Tic-Tac-Toe · Ludo Neon\n"
+        "Chess Neon · Space Shooter · Neon Tetris · Stack Tower · Wordle Neon\n"
         "Tap below to play!",
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("🎮 Open Neon Arcade", url=f"https://t.me/{bot_user}?start=game")]]

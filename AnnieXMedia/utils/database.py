@@ -10,6 +10,7 @@ authdb = mongodb.adminauth
 authuserdb = mongodb.authuser
 autoenddb = mongodb.autoend
 autoplaydb = mongodb.autoplaydb
+mode_247db = mongodb.mode_247
 assdb = mongodb.assistants
 blacklist_chatdb = mongodb.blacklistChat
 blockeddb = mongodb.blockedusers
@@ -31,6 +32,7 @@ activevideo = []
 assistantdict = {}
 autoend = {}
 autoplay = {}
+mode_247 = {}
 count = {}
 channelconnect = {}
 langm = {}
@@ -252,6 +254,38 @@ async def autoplay_off(chat_id: int):
     await autoplaydb.update_one(
         {"chat_id": chat_id}, {"$set": {"enabled": False}}, upsert=True
     )
+
+
+async def is_247(chat_id: int) -> bool:
+    """Return True if 24/7 mode is enabled for the group."""
+    cached = mode_247.get(chat_id)
+    if cached is not None:
+        return bool(cached)
+    doc = await mode_247db.find_one({"chat_id": chat_id})
+    enabled = bool(doc.get("enabled", False)) if doc else False
+    mode_247[chat_id] = enabled
+    return enabled
+
+
+async def enable_247(chat_id: int) -> None:
+    mode_247[chat_id] = True
+    await mode_247db.update_one(
+        {"chat_id": chat_id}, {"$set": {"enabled": True}}, upsert=True
+    )
+
+
+async def disable_247(chat_id: int) -> None:
+    mode_247[chat_id] = False
+    await mode_247db.update_one(
+        {"chat_id": chat_id}, {"$set": {"enabled": False}}, upsert=True
+    )
+
+
+async def get_247_count() -> int:
+    try:
+        return await mode_247db.count_documents({"enabled": True})
+    except Exception:
+        return sum(1 for v in mode_247.values() if v)
 
 
 async def get_loop(chat_id: int) -> int:

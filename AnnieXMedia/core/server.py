@@ -224,10 +224,10 @@ async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWr
                 "<h1>AnnieXMusic</h1>"
                 "<div class='badge'>● Running &amp; Healthy</div>"
                 f"<p>Instance Uptime: <strong>{uptime}s</strong></p>"
-                "<p>Velvet Aurora Mini App &amp; 6-in-1 Neon Arcade Ready</p>"
+                "<p>Velvet Aurora Mini App &amp; 13-in-1 Neon Arcade Ready</p>"
                 "<div class='btns'>"
                 "<a class='btn' href='/app'>🎵 Music Mini App</a>"
-                "<a class='btn alt' href='/game'>🕹️ 6-in-1 Arcade</a>"
+                "<a class='btn alt' href='/game'>🕹️ 13-in-1 Arcade</a>"
                 "</div></div></body></html>\n"
             ).encode("utf-8")
             resp = _send_response_bytes(200, "text/html; charset=utf-8", html, method)

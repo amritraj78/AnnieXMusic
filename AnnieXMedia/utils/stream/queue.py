@@ -47,6 +47,12 @@ async def put_queue(
             db[chat_id] = []
         db[chat_id].append(put)
     autoclean.append(file)
+    try:
+        from AnnieXMedia.core.vc_state import schedule_snapshot_save
+
+        schedule_snapshot_save(chat_id, force=True)
+    except Exception:
+        pass
     if forceplay or len(db.get(chat_id) or []) == 1:
         from AnnieXMedia.core.prefetch import record_played_track
 

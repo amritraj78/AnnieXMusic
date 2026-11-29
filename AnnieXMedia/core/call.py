@@ -3,7 +3,7 @@ import asyncio
 import html
 import os
 from datetime import datetime, timedelta
-from typing import Union
+from typing import Optional, Union
 
 from ntgcalls import TelegramServerError, ConnectionNotFound
 from pyrogram import Client
@@ -23,8 +23,10 @@ from AnnieXMedia.utils.database import (
     get_lang,
     get_loop,
     group_assistant,
+    is_247,
     is_autoend,
     is_autoplay,
+    is_music_playing,
     music_on,
     remove_active_chat,
     remove_active_video_chat,
@@ -32,7 +34,13 @@ from AnnieXMedia.utils.database import (
 )
 from AnnieXMedia.core.prefetch import queue_smart_autoplay_track, record_played_track
 from AnnieXMedia.core.security import redact_secrets, sanitize_telegram_user_html
+from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.core.track_cache import is_valid_vidid
+from AnnieXMedia.core.vc_state import (
+    clear_sleep_timer,
+    clear_vc_snapshot,
+    schedule_snapshot_save,
+)
 from AnnieXMedia.utils.exceptions import AssistantErr
 from AnnieXMedia.utils.formatters import check_duration, seconds_to_min, speed_converter
 from AnnieXMedia.utils.inline.play import stream_markup
@@ -43,7 +51,55 @@ from AnnieXMedia.utils.errors import capture_internal_err
 autoend = {}
 counter = {}
 
-def dynamic_media_stream(path: str, video: bool = False, ffmpeg_params: str = None) -> MediaStream:
+AUDIO_FX_FILTERS = {
+    "normal": "",
+    "bass": "equalizer=f=60:t=q:w=1:g=7,equalizer=f=120:t=q:w=1.2:g=5,acompressor=threshold=-12dB:ratio=3",
+    "8d": "apulsator=hz=0.125",
+    "slowed": "asetrate=44100*0.85,aresample=44100,aecho=0.8:0.88:55:0.35",
+    "nightcore": "asetrate=44100*1.18,aresample=44100",
+}
+chat_audio_fx: dict[int, dict[str, Union[str, int]]] = {}
+
+
+def get_audio_settings(chat_id: int) -> dict[str, Union[str, int]]:
+    cfg = chat_audio_fx.get(chat_id)
+    if not isinstance(cfg, dict):
+        return {"fx": "normal", "volume": 100}
+    fx = str(cfg.get("fx") or "normal")
+    if fx not in AUDIO_FX_FILTERS:
+        fx = "normal"
+    try:
+        vol = max(10, min(200, int(cfg.get("volume") or 100)))
+    except (TypeError, ValueError):
+        vol = 100
+    return {"fx": fx, "volume": vol}
+
+
+def build_ffmpeg_params(chat_id: int, base_params: str = None) -> Optional[str]:
+    cfg = get_audio_settings(chat_id)
+    af_parts = []
+    fx_chain = AUDIO_FX_FILTERS.get(str(cfg["fx"]), "")
+    if fx_chain:
+        af_parts.append(fx_chain)
+    vol = int(cfg["volume"])
+    if vol != 100:
+        af_parts.append(f"volume={vol / 100:.2f}")
+
+    parts = []
+    if base_params and str(base_params).strip():
+        parts.append(str(base_params).strip())
+    if af_parts:
+        parts.append(f"-filter:a {','.join(af_parts)}")
+    return " ".join(parts) if parts else None
+
+
+def dynamic_media_stream(
+    path: str,
+    video: bool = False,
+    ffmpeg_params: str = None,
+    chat_id: int = None,
+) -> MediaStream:
+    final_params = build_ffmpeg_params(chat_id, ffmpeg_params) if chat_id is not None else ffmpeg_params
     if video:
         return MediaStream(
             media_path=path,
@@ -51,7 +107,7 @@ def dynamic_media_stream(path: str, video: bool = False, ffmpeg_params: str = No
             video_parameters=VideoQuality.HD_720p,
             audio_flags=MediaStream.Flags.REQUIRED,
             video_flags=MediaStream.Flags.REQUIRED,
-            ffmpeg_parameters=ffmpeg_params,
+            ffmpeg_parameters=final_params,
         )
     else:
         return MediaStream(
@@ -59,7 +115,7 @@ def dynamic_media_stream(path: str, video: bool = False, ffmpeg_params: str = No
             audio_parameters=AudioQuality.HIGH,
             audio_flags=MediaStream.Flags.REQUIRED,
             video_flags=MediaStream.Flags.IGNORE,
-            ffmpeg_parameters=ffmpeg_params,
+            ffmpeg_parameters=final_params,
         )
 
 async def _clear_(chat_id: int) -> None:
@@ -68,9 +124,15 @@ async def _clear_(chat_id: int) -> None:
         await auto_clean(popped)
     db[chat_id] = []
     autoend.pop(chat_id, None)
+    chat_audio_fx.pop(chat_id, None)
+    clear_sleep_timer(chat_id)
     await remove_active_video_chat(chat_id)
     await remove_active_chat(chat_id)
     await set_loop(chat_id, 0)
+    try:
+        spawn_task(clear_vc_snapshot(chat_id), name=f"vc_clear_{chat_id}")
+    except RuntimeError:
+        pass
 
 class Call:
     """Manage assistant Pyrogram clients and PyTgCalls voice/video call sessions."""
@@ -205,7 +267,9 @@ class Call:
     async def skip_stream(self, chat_id: int, link: str, video: Union[bool, str] = None, image: Union[bool, str] = None) -> None:
         async with self._lock_for(chat_id):
             assistant = await group_assistant(self, chat_id)
-            stream = dynamic_media_stream(path=link, video=bool(video))
+            if assistant is None:
+                return
+            stream = dynamic_media_stream(path=link, video=bool(video), chat_id=chat_id)
             await assistant.play(chat_id, stream)
 
     @capture_internal_err
@@ -219,8 +283,79 @@ class Call:
         assistant = await group_assistant(self, chat_id)
         ffmpeg_params = f"-ss {to_seek} -to {duration}"
         is_video = mode == "video"
-        stream = dynamic_media_stream(path=file_path, video=is_video, ffmpeg_params=ffmpeg_params)
+        stream = dynamic_media_stream(
+            path=file_path,
+            video=is_video,
+            ffmpeg_params=ffmpeg_params,
+            chat_id=chat_id,
+        )
         await assistant.play(chat_id, stream)
+
+    @capture_internal_err
+    async def apply_audio_settings(
+        self,
+        chat_id: int,
+        fx: Optional[str] = None,
+        volume: Optional[int] = None,
+    ) -> dict[str, Union[str, int]]:
+        async with self._lock_for(chat_id):
+            cur = get_audio_settings(chat_id)
+            new_fx = str(cur["fx"])
+            new_vol = int(cur["volume"])
+            if fx is not None:
+                cand_fx = str(fx).strip().lower()
+                if cand_fx not in AUDIO_FX_FILTERS:
+                    raise AssistantErr("Unsupported audio filter preset.")
+                new_fx = cand_fx
+            if volume is not None:
+                try:
+                    new_vol = max(10, min(200, int(volume)))
+                except (TypeError, ValueError):
+                    raise AssistantErr("Volume must be between 10 and 200.")
+
+            chat_audio_fx[chat_id] = {"fx": new_fx, "volume": new_vol}
+            playing = db.get(chat_id) or []
+            if not playing or not isinstance(playing[0], dict):
+                return {"fx": new_fx, "volume": new_vol}
+
+            track = playing[0]
+            file_path = str(track.get("speed_path") or track.get("file") or "")
+            vidid = str(track.get("vidid") or "")
+            is_video = str(track.get("streamtype") or "audio") == "video"
+            if "vid_" in file_path and is_valid_vidid(vidid):
+                dl_path, _ = await YouTube.download(
+                    vidid, None, video=is_video, videoid=vidid, title=str(track.get("title") or "")
+                )
+                if not dl_path:
+                    raise AssistantErr("Could not reload stream for audio settings.")
+                file_path = dl_path
+                track["file"] = dl_path
+            elif "index_" in file_path:
+                file_path = vidid
+
+            if not file_path:
+                return {"fx": new_fx, "volume": new_vol}
+
+            played = max(0, int(track.get("played") or 0))
+            dur_sec = max(0, int(track.get("seconds") or 0))
+            base_params = None
+            if 2 < played < max(dur_sec - 4, 0):
+                base_params = f"-ss {seconds_to_min(played)}"
+
+            assistant = await group_assistant(self, chat_id)
+            if assistant is None:
+                return {"fx": new_fx, "volume": new_vol}
+            stream = dynamic_media_stream(
+                path=file_path,
+                video=is_video,
+                ffmpeg_params=base_params,
+                chat_id=chat_id,
+            )
+            await assistant.play(chat_id, stream)
+            if not await is_music_playing(chat_id):
+                await music_on(chat_id)
+            schedule_snapshot_save(chat_id, force=True)
+            return {"fx": new_fx, "volume": new_vol}
 
     @capture_internal_err
     async def speedup_stream(self, chat_id: int, file_path: str, speed: float, playing: list) -> None:
@@ -324,7 +459,7 @@ class Call:
             assistant = await group_assistant(self, chat_id)
             lang = await get_lang(chat_id)
             _ = get_string(lang)
-            stream = dynamic_media_stream(path=link, video=bool(video))
+            stream = dynamic_media_stream(path=link, video=bool(video), chat_id=chat_id)
 
             try:
                 await assistant.play(chat_id, stream)
@@ -346,7 +481,7 @@ class Call:
             if video:
                 await add_active_video_chat(chat_id)
 
-            if await is_autoend():
+            if await is_autoend() and not await is_247(chat_id):
                 users = len(await assistant.get_participants(chat_id))
                 if users == 1:
                     autoend[chat_id] = datetime.now() + timedelta(minutes=1)
@@ -419,6 +554,7 @@ class Call:
             videoid = check[0]["vidid"]
             check[0]["played"] = 0
             record_played_track(chat_id, check[0])
+            schedule_snapshot_save(chat_id, force=True)
 
             exis = (check[0]).get("old_dur")
             if exis:
@@ -435,7 +571,7 @@ class Call:
                     await app.send_message(original_chat_id, text=_["call_6"])
                     return await self._abort_failed_track(client, chat_id)
 
-                stream = dynamic_media_stream(path=link, video=video)
+                stream = dynamic_media_stream(path=link, video=video, chat_id=chat_id)
                 try:
                     await client.play(chat_id, stream)
                 except Exception:
@@ -492,7 +628,7 @@ class Call:
                         pass
                     return await self._abort_failed_track(client, chat_id)
 
-                stream = dynamic_media_stream(path=file_path, video=video)
+                stream = dynamic_media_stream(path=file_path, video=video, chat_id=chat_id)
                 try:
                     await client.play(chat_id, stream)
                 except Exception:
@@ -539,7 +675,7 @@ class Call:
                     db[chat_id][0]["markup"] = "stream"
 
             elif "index_" in queued:
-                stream = dynamic_media_stream(path=videoid, video=video)
+                stream = dynamic_media_stream(path=videoid, video=video, chat_id=chat_id)
                 try:
                     await client.play(chat_id, stream)
                 except Exception:
@@ -576,7 +712,7 @@ class Call:
                     if fb_path:
                         queued = fb_path
                         check[0]["file"] = fb_path
-                stream = dynamic_media_stream(path=queued, video=video)
+                stream = dynamic_media_stream(path=queued, video=video, chat_id=chat_id)
                 try:
                     await client.play(chat_id, stream)
                 except Exception:

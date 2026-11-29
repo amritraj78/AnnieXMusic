@@ -27,6 +27,14 @@ USE_VIDEO_API = bool(VIDEO_API_URL and API_KEY)
 _inflight: Dict[str, asyncio.Future] = {}
 _inflight_lock = asyncio.Lock()
 YOUTUBE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{11}$")
+waterfall_stats: Dict[str, object] = {"rescues": 0, "sources": {}}
+
+
+def _record_waterfall_rescue(source: str) -> None:
+    waterfall_stats["rescues"] = int(waterfall_stats.get("rescues", 0)) + 1
+    srcs = waterfall_stats.setdefault("sources", {})
+    if isinstance(srcs, dict):
+        srcs[source] = int(srcs.get(source, 0)) + 1
 
 
 def log_download_source(title: str, source: str) -> None:
@@ -762,7 +770,7 @@ def download_with_ytdlp_sync(link: str, fmt: str) -> Optional[str]:
         except Exception as e:
             last_err = e
             err_low = str(e).lower()
-            if not has_cookies and ("sign in" in err_low or "not a bot" in err_low or "cookies" in err_low):
+            if not has_cookies and players is not None and ("sign in" in err_low or "not a bot" in err_low or "cookies" in err_low):
                 break
 
     LOGGER.warning(
@@ -869,10 +877,36 @@ async def _download_with_fallback(
 
     if vid and title:
         if media_type == "audio":
+            # Tier 2.5: Try an alternative YouTube audio/lyrics upload before external sources
+            clean_q = _strip_noise(title)
+            if clean_q:
+                try:
+                    from youtubesearchpython.aio import VideosSearch
+
+                    alt_data = await asyncio.wait_for(
+                        VideosSearch(f"{clean_q} audio lyrics", limit=3).next(),
+                        timeout=8.0,
+                    )
+                    for item in (alt_data or {}).get("result") or []:
+                        alt_vid = str(item.get("id") or "").strip()
+                        if alt_vid and alt_vid != vid and YOUTUBE_ID_RE.match(alt_vid):
+                            alt_path = await run_sync_with_semaphore(
+                                download_with_ytdlp_sync,
+                                f"https://www.youtube.com/watch?v={alt_vid}",
+                                fmt,
+                            )
+                            if alt_path:
+                                log_download_source(title, "YouTube-Alt")
+                                _record_waterfall_rescue("YouTube-Alt")
+                                return alt_path
+                except Exception:
+                    pass
+
             fb = await _fallback_download_audio(vid, title)
             if fb:
                 fb_path, fb_source = fb
                 log_download_source(title, fb_source)
+                _record_waterfall_rescue(fb_source)
                 return fb_path
         elif media_type == "video":
             queries = _build_search_queries(title)
@@ -880,6 +914,7 @@ async def _download_with_fallback(
                 dm_path = await run_sync_with_semaphore(_dailymotion_fallback_sync, vid, queries, title, "video")
                 if dm_path:
                     log_download_source(title, "Dailymotion-Search")
+                    _record_waterfall_rescue("Dailymotion-Video")
                     return dm_path
     return None
 

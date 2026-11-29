@@ -2,6 +2,7 @@
 import asyncio
 import html
 import json
+import platform
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -13,22 +14,31 @@ from youtubesearchpython.aio import VideosSearch
 
 import config
 from AnnieXMedia import YouTube, app
-from AnnieXMedia.core.call import StreamController
+from AnnieXMedia.core.assistant_helper import ensure_assistant_in_chat
+from AnnieXMedia.core.call import AUDIO_FX_FILTERS, StreamController, get_audio_settings
+from AnnieXMedia.core.dir import prune_storage_cache
 from AnnieXMedia.core.mongo import mongodb
 from AnnieXMedia.core.prefetch import clean_song_title
-from AnnieXMedia.core.self_heal import get_health_snapshot
+from AnnieXMedia.core.self_heal import get_health_snapshot, run_heal_cycle
+from AnnieXMedia.core.tasks import active_task_count
 from AnnieXMedia.core.track_cache import stats as cache_stats, track_cachedb
+from AnnieXMedia.core.vc_state import get_sleep_remaining, set_sleep_timer
 from AnnieXMedia.core.webapp_auth import verify_game_launch, verify_telegram_init_data
 from AnnieXMedia.misc import SUDOERS, _boot_, db
+from AnnieXMedia.platforms.Youtube import clear_youtube_caches
 from AnnieXMedia.utils.database import (
     autoplay_off,
     autoplay_on,
+    disable_247,
+    enable_247,
+    get_247_count,
     get_active_chats,
     get_authuser_names,
     get_lang,
     get_loop,
     get_playtype,
     group_assistant,
+    is_247,
     is_active_chat,
     is_autoplay,
     is_banned_user,
@@ -40,6 +50,7 @@ from AnnieXMedia.utils.database import (
     music_on,
     set_loop,
 )
+from AnnieXMedia.utils.downloader import waterfall_stats
 from AnnieXMedia.utils.formatters import int_to_alpha, seconds_to_min
 from AnnieXMedia.utils.inline import aq_markup, stream_markup
 from AnnieXMedia.utils.security import fetch_url_limited, is_safe_http_url, redact_secrets
@@ -83,6 +94,10 @@ GAME_LABELS: Dict[str, str] = {
     "tictactoe": "Tic-Tac-Toe Neon",
     "ludo": "Ludo Neon",
     "chess": "Chess Neon",
+    "shooter": "Space Shooter",
+    "tetris": "Neon Tetris",
+    "stack": "Stack Tower",
+    "wordle": "Wordle Neon",
 }
 game_scoresdb = mongodb.game_scores
 _bot_ready = lambda: bool(getattr(app, "id", 0))
@@ -202,7 +217,7 @@ async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]
     sessions: List[Dict[str, Any]] = []
     if user:
         extra = [config.LOGGER_ID] if (is_sudo and config.LOGGER_ID < 0) else []
-        candidate_ids = [int(c) for c in list(dict.fromkeys(active_ids + extra))[:10]]
+        candidate_ids = [int(c) for c in list(dict.fromkeys(active_ids + extra))[:25]]
         checks = await asyncio.gather(
             *(_is_chat_admin(cid, uid) for cid in candidate_ids),
             return_exceptions=True,
@@ -215,6 +230,7 @@ async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]
                 continue
             q_items = db.get(cid) or []
             is_active = cid in active_ids and bool(q_items)
+            fx_cfg = get_audio_settings(cid)
             sessions.append(
                 {
                     "chat_id": cid,
@@ -223,6 +239,10 @@ async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]
                     "playing": await is_music_playing(cid) if is_active else False,
                     "loop": await get_loop(cid) if is_active else 0,
                     "autoplay": await is_autoplay(cid),
+                    "fx": fx_cfg["fx"],
+                    "volume": fx_cfg["volume"],
+                    "is_247": await is_247(cid),
+                    "sleep_sec": get_sleep_remaining(cid),
                     "current": _serialize_track(q_items[0]) if q_items else None,
                     "queue": [_serialize_track(t) for t in q_items[1:12]] if len(q_items) > 1 else [],
                     "queue_count": len(q_items),
@@ -454,6 +474,10 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
                 pass
             return 200, {"ok": True, "status": "queued", "position": pos, "title": title}
 
+        ok_ass, err_ass = await ensure_assistant_in_chat(chat_id)
+        if not ok_ass:
+            return 400, {"error": err_ass or "Assistant could not join that group."}
+
         db[chat_id] = []
         await StreamController.join_call(
             chat_id, chat_id, file_path, video=is_video, image=thumb_url
@@ -506,10 +530,45 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
             await autoplay_off(chat_id)
         return 200, {"ok": True, "action": "autoplay", "enabled": target}
 
+    if action == "247":
+        val = body.get("value")
+        cur = await is_247(chat_id)
+        target = (not cur) if val is None else bool(val)
+        if target:
+            await enable_247(chat_id)
+        else:
+            await disable_247(chat_id)
+        return 200, {"ok": True, "action": "247", "enabled": target}
+
     if not await is_active_chat(chat_id):
         return 404, {"error": "No active voice chat stream in that group."}
 
     try:
+        if action == "fx":
+            mode = str(body.get("value") or "normal").strip().lower()
+            if mode not in AUDIO_FX_FILTERS:
+                return 400, {"error": "Unsupported audio filter preset."}
+            cfg = await StreamController.apply_audio_settings(chat_id, fx=mode)
+            return 200, {"ok": True, "action": "fx", "fx": cfg["fx"], "volume": cfg["volume"]}
+
+        if action == "volume":
+            try:
+                vol = int(body.get("value", 100))
+            except (TypeError, ValueError):
+                return 400, {"error": "Invalid volume level."}
+            vol = max(10, min(200, vol))
+            cfg = await StreamController.apply_audio_settings(chat_id, volume=vol)
+            return 200, {"ok": True, "action": "volume", "fx": cfg["fx"], "volume": cfg["volume"]}
+
+        if action == "sleep":
+            try:
+                mins = int(body.get("value", 0))
+            except (TypeError, ValueError):
+                return 400, {"error": "Invalid sleep timer duration."}
+            mins = max(0, min(720, mins))
+            remaining = set_sleep_timer(chat_id, mins)
+            return 200, {"ok": True, "action": "sleep", "minutes": mins, "sleep_sec": remaining}
+
         if action == "pause":
             if await is_music_playing(chat_id):
                 await music_off(chat_id)
@@ -823,6 +882,11 @@ async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -
     _ = get_string(await get_lang(chat_id))
     queued_count = 0
 
+    if not await is_active_chat(chat_id):
+        ok_ass, err_ass = await ensure_assistant_in_chat(chat_id)
+        if not ok_ass:
+            return 400, {"error": err_ass or "Assistant could not join that group."}
+
     for item in saved_tracks:
         vid = str(item.get("vidid") or "").strip()
         if not _YOUTUBE_ID_RE.match(vid):
@@ -862,6 +926,111 @@ async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -
     return 200, {"ok": True, "queued_count": queued_count}
 
 
+def _collect_system_metrics() -> Dict[str, Any]:
+    """Read host CPU, RAM, and disk metrics synchronously inside a worker thread."""
+    info: Dict[str, Any] = {
+        "python": platform.python_version(),
+        "psutil_available": False,
+        "cpu_pct": 0.0,
+        "ram_used_mb": 0,
+        "ram_total_mb": 0,
+        "ram_pct": 0.0,
+        "disk_used_gb": 0.0,
+        "disk_total_gb": 0.0,
+        "disk_pct": 0.0,
+    }
+    try:
+        import psutil
+
+        vm = psutil.virtual_memory()
+        disk = psutil.disk_usage(".")
+        info.update(
+            {
+                "psutil_available": True,
+                "cpu_pct": round(float(psutil.cpu_percent(interval=0.1)), 1),
+                "ram_used_mb": round(vm.used / (1024 * 1024)),
+                "ram_total_mb": round(vm.total / (1024 * 1024)),
+                "ram_pct": round(float(vm.percent), 1),
+                "disk_used_gb": round(disk.used / (1024 ** 3), 2),
+                "disk_total_gb": round(disk.total / (1024 ** 3), 2),
+                "disk_pct": round(float(disk.percent), 1),
+            }
+        )
+    except Exception:
+        pass
+    return info
+
+
+def _require_sudo(headers: Dict[str, str]) -> Tuple[Optional[int], Optional[Tuple[int, Dict[str, Any]]]]:
+    auth = _auth_user(headers)
+    if not auth:
+        return None, (401, {"error": "Telegram authentication required."})
+    uid = int(auth["user"]["id"])
+    if uid != config.OWNER_ID and uid not in SUDOERS:
+        return None, (403, {"error": "Owner or Sudo privileges required."})
+    return uid, None
+
+
+async def _build_telemetry_payload() -> Dict[str, Any]:
+    sys_metrics = await asyncio.to_thread(_collect_system_metrics)
+    active_ids = list(await get_active_chats())
+    try:
+        db_tracks = await track_cachedb.count_documents({})
+    except Exception:
+        db_tracks = 0
+    hits = int(cache_stats.get("tg_hits", 0)) + int(cache_stats.get("disk_hits", 0))
+    misses = int(cache_stats.get("misses", 0))
+    total_req = hits + misses
+    hit_rate = round((hits / total_req) * 100, 1) if total_req > 0 else 100.0
+    return {
+        "uptime_sec": int(time.time() - _boot_),
+        "active_calls": len(active_ids),
+        "active_tasks": active_task_count(),
+        "mode_247_groups": await get_247_count(),
+        "system": sys_metrics,
+        "self_heal": get_health_snapshot(),
+        "cache": {
+            "disk_hits": int(cache_stats.get("disk_hits", 0)),
+            "tg_hits": int(cache_stats.get("tg_hits", 0)),
+            "uploads": int(cache_stats.get("uploads", 0)),
+            "misses": misses,
+            "hit_rate_pct": hit_rate,
+            "db_tracks": db_tracks,
+        },
+        "waterfall": {
+            "rescues": int(waterfall_stats.get("rescues", 0)),
+            "sources": dict(waterfall_stats.get("sources") or {}),
+        },
+    }
+
+
+async def _handle_telemetry(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
+    uid, err = _require_sudo(headers)
+    if err:
+        return err
+    if not _check_rate_limit(uid, "telemetry", 30, 60.0):
+        return 429, {"error": "Too many telemetry requests."}
+    return 200, await _build_telemetry_payload()
+
+
+async def _handle_telemetry_action(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    uid, err = _require_sudo(headers)
+    if err:
+        return err
+    if not _check_rate_limit(uid, "tel_act", 12, 60.0):
+        return 429, {"error": "Please wait before repeating maintenance actions."}
+    act = str(body.get("action") or "").strip().lower()
+    if act == "heal_now":
+        await run_heal_cycle()
+    elif act == "prune_cache":
+        await asyncio.to_thread(prune_storage_cache)
+    elif act == "clear_yt_cache":
+        await clear_youtube_caches()
+    else:
+        return 400, {"error": "Unsupported telemetry action."}
+    return 200, {"ok": True, "action": act, "telemetry": await _build_telemetry_payload()}
+
+
 async def handle_api_request(
     method: str,
     path: str,
@@ -897,6 +1066,10 @@ async def handle_api_request(
         return await _handle_playlist_delete(headers, body)
     if path == "/api/playlists/play" and method == "POST":
         return await _handle_playlist_play(headers, body)
+    if path == "/api/telemetry" and method == "GET":
+        return await _handle_telemetry(headers)
+    if path == "/api/telemetry/action" and method == "POST":
+        return await _handle_telemetry_action(headers, body)
     if path == "/api/games/leaderboard" and method == "GET":
         params = parse_qs(query_str)
         game = (params.get("game") or ["beats"])[0]

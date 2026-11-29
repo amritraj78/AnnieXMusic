@@ -42,6 +42,7 @@ _CHAT_ID_COLLECTIONS = (
     "blacklistChat",
     "autoend",
     "autoplaydb",
+    "mode_247",
     "couple",
 )
 _USER_ID_COLLECTIONS = ("tgusersdb", "gban", "blockedusers")
@@ -56,6 +57,10 @@ _EXTRA_INDEXES: Dict[str, List[List[Tuple[str, int]]]] = {
     ],
     "user_playlists": [
         [("user_id", 1), ("updated_at", -1)],
+    ],
+    "vc_state": [
+        [("chat_id", 1)],
+        [("updated_at", -1)],
     ],
     "onoffper": [[("on_off", 1)]],
     "pretender": [

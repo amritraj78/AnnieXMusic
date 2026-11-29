@@ -224,6 +224,16 @@
   }
   .sec-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
   .sec-head .sec-title { margin: 0; }
+  .studio-box {
+    margin-top: 10px; padding: 11px; border-radius: 14px;
+    background: rgba(16, 13, 28, 0.72); border: 1px solid rgba(196, 181, 253, 0.14);
+  }
+  .studio-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .studio-lbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: .07em; color: var(--accent2); font-weight: 700; }
+  .vol-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  .vol-val { font-size: 0.76rem; font-weight: 700; min-width: 44px; text-align: right; color: var(--gold); font-variant-numeric: tabular-nums; }
+  .tel-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 10px; }
+  .tel-actions button { padding: 8px 6px; font-size: 0.74rem; border-radius: 11px; }
 </style>
 </head>
 <body>
@@ -300,7 +310,7 @@
   <!-- TAB 3: ARCADE -->
   <section id="tab-games" class="tab">
     <div class="card">
-      <div class="sec-title">9-in-1 Velvet Aurora Arcade</div>
+      <div class="sec-title">13-in-1 Velvet Aurora Arcade</div>
       <div class="arcade-grid">
         <div class="game-card">
           <div>
@@ -374,6 +384,38 @@
           </div>
           <button class="cyan" onclick="openGame('chess')">Play</button>
         </div>
+        <div class="game-card">
+          <div>
+            <div class="g-top"><span class="g-ico">👾</span><span class="g-tag">Arcade</span></div>
+            <div class="g-name">Space Shooter</div>
+            <div class="g-desc">Neon starfighter wave survival &amp; lasers</div>
+          </div>
+          <button class="cyan" onclick="openGame('shooter')">Play</button>
+        </div>
+        <div class="game-card">
+          <div>
+            <div class="g-top"><span class="g-ico">🧩</span><span class="g-tag">Classic</span></div>
+            <div class="g-name">Neon Tetris</div>
+            <div class="g-desc">Rotate glowing blocks &amp; clear line combos</div>
+          </div>
+          <button class="cyan" onclick="openGame('tetris')">Play</button>
+        </div>
+        <div class="game-card">
+          <div>
+            <div class="g-top"><span class="g-ico">🌀</span><span class="g-tag">Timing</span></div>
+            <div class="g-name">Stack Tower</div>
+            <div class="g-desc">Drop aurora slabs with pinpoint precision</div>
+          </div>
+          <button class="cyan" onclick="openGame('stack')">Play</button>
+        </div>
+        <div class="game-card">
+          <div>
+            <div class="g-top"><span class="g-ico">🔤</span><span class="g-tag">Word</span></div>
+            <div class="g-name">Wordle Neon</div>
+            <div class="g-desc">Crack the 5-letter mystery word in 6 tries</div>
+          </div>
+          <button class="cyan" onclick="openGame('wordle')">Play</button>
+        </div>
       </div>
     </div>
     <div class="card">
@@ -388,6 +430,10 @@
         <span class="chip" id="lbChip-tictactoe" onclick="loadMiniLB('tictactoe')">⭕ TicTacToe</span>
         <span class="chip" id="lbChip-ludo" onclick="loadMiniLB('ludo')">🎲 Ludo</span>
         <span class="chip" id="lbChip-chess" onclick="loadMiniLB('chess')">♟️ Chess</span>
+        <span class="chip" id="lbChip-shooter" onclick="loadMiniLB('shooter')">👾 Shooter</span>
+        <span class="chip" id="lbChip-tetris" onclick="loadMiniLB('tetris')">🧩 Tetris</span>
+        <span class="chip" id="lbChip-stack" onclick="loadMiniLB('stack')">🌀 Stack</span>
+        <span class="chip" id="lbChip-wordle" onclick="loadMiniLB('wordle')">🔤 Wordle</span>
       </div>
       <div id="miniLB"><div class="empty">Loading scores…</div></div>
     </div>
@@ -408,8 +454,30 @@
         <div class="stat-box"><div class="stat-val" id="stBotHealth">-</div><div class="stat-lbl">Engine Health</div></div>
       </div>
     </div>
+    <div class="card" id="ownerTelCard" style="display:none;">
+      <div class="sec-head">
+        <div class="sec-title">🛡️ Owner Health Telemetry</div>
+        <button class="q-mini" onclick="loadTelemetry()">↻ Refresh</button>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-box"><div class="stat-val" id="telCpu">-</div><div class="stat-lbl">CPU Load</div></div>
+        <div class="stat-box"><div class="stat-val" id="telRam">-</div><div class="stat-lbl">Memory Usage</div></div>
+        <div class="stat-box"><div class="stat-val" id="telDisk">-</div><div class="stat-lbl">Disk Usage</div></div>
+        <div class="stat-box"><div class="stat-val" id="telTasks">-</div><div class="stat-lbl">Async Tasks</div></div>
+        <div class="stat-box"><div class="stat-val" id="telRescue">-</div><div class="stat-lbl">Waterfall Rescues</div></div>
+        <div class="stat-box"><div class="stat-val" id="telHitRate">-</div><div class="stat-lbl">Cache Hit Rate</div></div>
+        <div class="stat-box"><div class="stat-val" id="tel247">-</div><div class="stat-lbl">24/7 Groups</div></div>
+        <div class="stat-box"><div class="stat-val" id="telErrors">-</div><div class="stat-lbl">DL Failure Streak</div></div>
+      </div>
+      <div id="telSources" style="font-size:0.74rem;color:var(--muted);margin-top:8px;">Loading telemetry…</div>
+      <div class="tel-actions">
+        <button class="cyan" onclick="telAction('heal_now', this)">🩹 Self-Heal</button>
+        <button onclick="telAction('prune_cache', this)">🧹 Prune Disk</button>
+        <button onclick="telAction('clear_yt_cache', this)">♻️ Reset YT</button>
+      </div>
+    </div>
     <div class="card">
-      <div class="sec-title">Community & Support</div>
+      <div class="sec-title">Community &amp; Support</div>
       <div class="controls" style="grid-template-columns: repeat(3, 1fr); margin-top:4px;">
         <button onclick="openTgLink(links.channel)">📢 Channel</button>
         <button onclick="openTgLink(links.chat)">💬 Support</button>
@@ -447,7 +515,9 @@ let state = {
   localPlayed: 0,
   localTotal: 0,
   localPlaying: false,
-  seeking: false
+  seeking: false,
+  volEditing: false,
+  isSudo: false
 };
 let links = { channel: "https://t.me/privatethink", chat: "https://t.me/amrit_feel", owner: "https://t.me/ex_amrit" };
 
@@ -497,6 +567,7 @@ function switchTab(name) {
   });
   if (name === "games") loadMiniLB(state.lbGame);
   else if (name === "search" && initData) loadLibrary();
+  else if (name === "stats" && state.isSudo) loadTelemetry();
 }
 
 async function api(path, opts = {}) {
@@ -526,6 +597,16 @@ function renderOverview(data) {
   document.getElementById("authNotice").style.display = data.authenticated ? "none" : "block";
   if (data.user) {
     document.getElementById("userPill").textContent = data.user.name + (data.user.is_sudo ? " 👑" : "");
+    state.isSudo = !!data.user.is_sudo;
+  } else {
+    state.isSudo = false;
+  }
+  const telCard = document.getElementById("ownerTelCard");
+  if (telCard) {
+    telCard.style.display = state.isSudo ? "block" : "none";
+    if (state.isSudo && document.getElementById("tab-stats").classList.contains("active")) {
+      loadTelemetry();
+    }
   }
   if (data.stats) {
     document.getElementById("stUptime").textContent = fmtUptime(data.stats.uptime_sec || 0);
@@ -568,7 +649,11 @@ function renderOverview(data) {
   const cur = state.sessions.find(s => s.chat_id === state.selectedChatId);
   if (!cur || !cur.active || !cur.current) {
     state.localPlaying = false; state.localPlayed = 0; state.localTotal = 0;
-    document.getElementById("playerArea").innerHTML = '<div class="empty">Voice Chat is idle in this group. Open the <strong>Play</strong> tab to start streaming!</div>';
+    const idleBtn = cur && cur.can_control
+      ? `<div style="margin-top:10px;"><button class="${cur.is_247 ? "cyan" : ""}" onclick="sendControl('247')">🌙 24/7 Mode: ${cur.is_247 ? "ON" : "OFF"}</button></div>`
+      : "";
+    document.getElementById("playerArea").innerHTML =
+      `<div class="empty">Voice Chat is idle in this group. Open the <strong>Play</strong> tab to start streaming!${idleBtn}</div>`;
     document.getElementById("queueList").innerHTML = '<div class="empty">Queue is empty.</div>';
     return;
   }
@@ -611,6 +696,31 @@ function renderOverview(data) {
       <button class="${cur.autoplay ? "on" : ""}" ${dis} onclick="sendControl('autoplay')">📻 Autoplay ${cur.autoplay ? "ON" : "OFF"}</button>
       <button class="${state.lyricsOpen ? "on" : ""}" onclick="toggleLyrics()">📜 Lyrics</button>
       <button ${hasVid ? "" : "disabled"} onclick="saveCurrentTrack()">❤️ Save</button>
+    </div>
+    <div class="studio-box">
+      <div class="studio-head">
+        <span class="studio-lbl">🎛️ Audio Studio (${esc((cur.fx || "normal").toUpperCase())})</span>
+        <div class="q-acts">
+          ${cur.sleep_sec > 0 ? `<span class="badge">⏳ ${fmtSec(cur.sleep_sec)}</span>` : ""}
+          <button class="q-mini ${cur.is_247 ? "cyan" : ""}" ${dis} onclick="sendControl('247')">🌙 24/7 ${cur.is_247 ? "ON" : "OFF"}</button>
+        </div>
+      </div>
+      <div class="chips" style="margin-bottom:4px;">
+        ${[["normal","Normal"],["bass","🔊 Bass"],["8d","🎧 8D"],["slowed","🌊 Slowed"],["nightcore","⚡ Nightcore"]].map(([k,lbl]) =>
+          `<span class="chip ${(cur.fx || "normal") === k ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('fx','${k}')"` : ""}>${lbl}</span>`
+        ).join("")}
+      </div>
+      <div class="vol-row">
+        <span style="font-size:0.8rem;">🔊</span>
+        <input type="range" class="seek-slider" min="10" max="200" step="5" value="${cur.volume || 100}" ${dis} oninput="onVolInput(this.value)" onchange="commitVol(this.value)">
+        <span class="vol-val" id="volVal">${cur.volume || 100}%</span>
+      </div>
+      <div class="chips" style="margin-bottom:0;">
+        <span style="font-size:0.72rem;color:var(--muted);align-self:center;">⏳ Sleep:</span>
+        ${[[0,"Off"],[15,"15m"],[30,"30m"],[60,"60m"]].map(([m,lbl]) =>
+          `<span class="chip ${m === 0 && !cur.sleep_sec ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('sleep',${m})"` : ""}>${lbl}</span>`
+        ).join("")}
+      </div>
     </div>
     ${cur.can_control ? "" : '<div class="sub" style="margin-top:8px;">Admin rights required in this group to control playback.</div>'}
   `;
@@ -724,7 +834,7 @@ async function playTrackIdx(idx, video, btn) {
 
 async function loadMiniLB(game) {
   state.lbGame = game;
-  ["beats", "snake", "flappy", "breaker", "g2048", "memory", "tictactoe", "ludo", "chess"].forEach(g => {
+  ["beats", "snake", "flappy", "breaker", "g2048", "memory", "tictactoe", "ludo", "chess", "shooter", "tetris", "stack", "wordle"].forEach(g => {
     const chip = document.getElementById("lbChip-" + g);
     if (chip) chip.classList.toggle("active", g === game);
   });
@@ -921,6 +1031,58 @@ async function playSavedPlaylist(btn) {
   finally { if (btn) btn.disabled = false; }
 }
 
+function onVolInput(val) {
+  state.volEditing = true;
+  const el = document.getElementById("volVal");
+  if (el) el.textContent = val + "%";
+}
+
+async function commitVol(val) {
+  state.volEditing = false;
+  const target = parseInt(val, 10) || 100;
+  await sendControl("volume", target);
+}
+
+function renderTelemetry(t) {
+  if (!t) return;
+  const sys = t.system || {};
+  const sh = t.self_heal || {};
+  const cc = t.cache || {};
+  const wf = t.waterfall || {};
+  document.getElementById("telCpu").textContent = sys.psutil_available ? (sys.cpu_pct + "%") : "N/A";
+  document.getElementById("telRam").textContent = sys.psutil_available ? `${sys.ram_used_mb}/${sys.ram_total_mb}M` : "N/A";
+  document.getElementById("telDisk").textContent = sys.psutil_available ? `${sys.disk_pct}%` : "N/A";
+  document.getElementById("telTasks").textContent = t.active_tasks ?? 0;
+  document.getElementById("telRescue").textContent = wf.rescues ?? 0;
+  document.getElementById("telHitRate").textContent = (cc.hit_rate_pct ?? 100) + "%";
+  document.getElementById("tel247").textContent = t.mode_247_groups ?? 0;
+  document.getElementById("telErrors").textContent = sh.consecutive_download_errors ?? 0;
+  const srcPairs = Object.entries(wf.sources || {}).map(([k, v]) => `${k}: ${v}`).join(" · ");
+  document.getElementById("telSources").textContent =
+    `Python ${sys.python || "?"} · Cache Hits D:${cc.disk_hits || 0} / TG:${cc.tg_hits || 0} / Miss:${cc.misses || 0}` +
+    (srcPairs ? ` · Rescues [${srcPairs}]` : "");
+}
+
+async function loadTelemetry() {
+  if (!state.isSudo) return;
+  try { renderTelemetry(await api("/api/telemetry")); }
+  catch (e) { console.error(e); }
+}
+
+async function telAction(action, btn) {
+  if (!state.isSudo) return;
+  haptic("medium");
+  const orig = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "…"; }
+  try {
+    const res = await api("/api/telemetry/action", { method: "POST", body: JSON.stringify({ action }) });
+    if (res.telemetry) renderTelemetry(res.telemetry);
+    showToast("Completed: " + action);
+    refreshOverview();
+  } catch (e) { showToast(e.message); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = orig; } }
+}
+
 refreshOverview();
 if (initData) loadLibrary();
 setInterval(() => {
@@ -934,7 +1096,9 @@ setInterval(() => {
   }
 }, 1000);
 setInterval(() => {
-  if (document.getElementById("tab-player").classList.contains("active")) refreshOverview();
+  if (document.getElementById("tab-player").classList.contains("active") && !state.seeking && !state.volEditing) {
+    refreshOverview();
+  }
 }, 4000);
 </script>
 </body>

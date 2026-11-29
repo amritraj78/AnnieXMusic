@@ -14,6 +14,8 @@ from AnnieXMedia.core.dir import prune_storage_cache
 from AnnieXMedia.core.mongo import ensure_indexes
 from AnnieXMedia.core.self_heal import start_self_heal, stop_self_heal
 from AnnieXMedia.core.server import start_web_server, stop_web_server
+from AnnieXMedia.core.tasks import spawn_task
+from AnnieXMedia.core.vc_state import restore_vc_sessions
 from AnnieXMedia.misc import sudo
 from AnnieXMedia.plugins import ALL_MODULES
 from AnnieXMedia.utils.database import get_banned_users, get_gbanned
@@ -92,6 +94,7 @@ async def init():
 
     await StreamController.decorators()
     start_self_heal()
+    spawn_task(restore_vc_sessions(), name="vc_auto_resume")
     cleanup_task = asyncio.create_task(_periodic_storage_cleanup())
     LOGGER("AnnieXMedia").info(
         "\x41\x6e\x6e\x69\x65\x20\x4d\x75\x73\x69\x63\x20\x52\x6f\x62\x6f\x74\x20\x53\x74\x61\x72\x74\x65\x64\x20\x53\x75\x63\x63\x65\x73\x73\x66\x75\x6c\x6c\x79\x2e\x2e\x2e"

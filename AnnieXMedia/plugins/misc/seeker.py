@@ -4,6 +4,7 @@ import asyncio
 from typing import Optional
 
 from AnnieXMedia.core.prefetch import schedule_prefetch_next
+from AnnieXMedia.core.vc_state import check_sleep_timers, schedule_snapshot_save
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils.database import get_active_chats, is_music_playing
 
@@ -13,6 +14,7 @@ _timer_task: Optional[asyncio.Task] = None
 async def timer():
     while not await asyncio.sleep(1):
         try:
+            check_sleep_timers()
             active_chats = await get_active_chats()
             for chat_id in active_chats:
                 if not await is_music_playing(chat_id):
@@ -33,6 +35,7 @@ async def timer():
                 remaining = duration - played
                 if 0 < remaining <= 22 and len(playing) >= 2:
                     schedule_prefetch_next(chat_id)
+                schedule_snapshot_save(chat_id)
         except asyncio.CancelledError:
             raise
         except Exception:

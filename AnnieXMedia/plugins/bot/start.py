@@ -65,7 +65,7 @@ async def start_pm(client, message: Message, _):
         if name == "game":
             from AnnieXMedia.plugins.tools.webapp import build_private_arcade_markup
             return await message.reply_text(
-                "🕹️ **Neon Arcade (9 Games)**\n\nChoose a game below to play and set high scores!",
+                "🕹️ **Neon Arcade (13 Games)**\n\nChoose a game below to play and set high scores!",
                 reply_markup=build_private_arcade_markup(),
             )
 
