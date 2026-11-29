@@ -24,7 +24,7 @@ def _make_assistant(name: str, session_str: Optional[str]) -> Optional[Client]:
         config.API_ID,
         config.API_HASH,
         session_string=s,
-        no_updates=True,
+        no_updates=False,
         workers=4,
     )
 
@@ -42,7 +42,8 @@ class Userbot:
             return
 
         try:
-            await client.start()
+            if not getattr(client, "is_connected", False):
+                await client.start()
             for group in GROUPS_TO_JOIN:
                 try:
                     await client.join_chat(group)
@@ -79,7 +80,7 @@ class Userbot:
     async def stop(self):
         LOGGER(__name__).info("Stopping Assistants...")
         for client in (self.one, self.two, self.three, self.four, self.five):
-            if client is not None:
+            if client is not None and getattr(client, "is_connected", False):
                 try:
                     await client.stop()
                 except Exception as e:

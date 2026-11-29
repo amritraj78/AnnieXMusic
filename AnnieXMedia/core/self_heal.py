@@ -160,7 +160,10 @@ async def _check_and_heal_assistants() -> int:
                 online += 1
             else:
                 log.warning(f"🛡️ Assistant {idx} disconnected; reconnecting...")
-                await asyncio.wait_for(ub.connect(), timeout=12.0)
+                if not getattr(ub, "is_initialized", True):
+                    await asyncio.wait_for(ub.start(), timeout=15.0)
+                else:
+                    await asyncio.wait_for(ub.connect(), timeout=12.0)
                 health_state["recoveries"] += 1
                 online += 1
         except Exception as exc:

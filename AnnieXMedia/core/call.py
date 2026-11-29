@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 import os
 from datetime import datetime, timedelta
@@ -10,6 +11,7 @@ from pyrogram import Client
 from pyrogram.errors import FloodWait, ChatAdminRequired
 from pyrogram.types import InlineKeyboardMarkup, LinkPreviewOptions
 from pytgcalls import PyTgCalls
+import pytgcalls.exceptions as _pt_exc
 from pytgcalls.exceptions import NoActiveGroupCall, NoAudioSourceFound, NoVideoSourceFound
 from pytgcalls.types import AudioQuality, ChatUpdate, MediaStream, StreamEnded, Update, VideoQuality
 
@@ -49,6 +51,41 @@ from AnnieXMedia.utils.thumbnails import get_thumb
 from AnnieXMedia.utils.errors import capture_internal_err
 
 autoend = {}
+
+
+def _pt_exc_tuple(*names: str) -> tuple[type[BaseException], ...]:
+    classes = []
+    for name in names:
+        cls = getattr(_pt_exc, name, None)
+        if isinstance(cls, type) and issubclass(cls, BaseException):
+            classes.append(cls)
+    return tuple(classes)
+
+
+_UNMUTE_ERRORS = _pt_exc_tuple("UnMuteNeeded")
+_RECOVERABLE_JOIN_ERRORS = (
+    asyncio.TimeoutError,
+    TimeoutError,
+    ConnectionError,
+    ConnectionNotFound,
+    TelegramServerError,
+    *_pt_exc_tuple(
+        "TimedOutAnswer",
+        "AlreadyJoinedError",
+        "UnMuteNeeded",
+        "GroupCallNotFoundError",
+        "NotConnectedError",
+    ),
+)
+
+
+def _format_call_error(exc: BaseException) -> str:
+    msg = redact_secrets(str(exc)).strip()
+    name = type(exc).__name__
+    if not msg:
+        return name
+    return msg if msg.startswith(name) else f"{name}: {msg}"
+
 
 AUDIO_FX_FILTERS = {
     "normal": "",
@@ -156,23 +193,90 @@ class Call:
     def _ensure_clients(self) -> None:
         if self._clients_built:
             return
+        from AnnieXMedia import userbot
+
         for session_name, ub_attr, call_attr, cfg_attr in self._CLIENT_SLOTS:
-            raw_session = (getattr(config, cfg_attr, None) or "").strip()
-            if raw_session and raw_session.lower() != "none":
-                ub = Client(
-                    session_name,
-                    config.API_ID,
-                    config.API_HASH,
-                    session_string=raw_session,
-                    no_updates=True,
-                    workers=4,
-                )
-                setattr(self, ub_attr, ub)
-                setattr(self, call_attr, PyTgCalls(ub, workers=4))
-            else:
-                setattr(self, ub_attr, None)
-                setattr(self, call_attr, None)
+            # Share the primary userbot Client (with no_updates=False) so PyTgCalls
+            # receives MTProto group-call signaling updates and avoids dual logins.
+            ub = getattr(userbot, call_attr, None)
+            if ub is not None and getattr(ub, "no_updates", False):
+                ub.no_updates = False
+            if ub is None:
+                raw_session = (getattr(config, cfg_attr, None) or "").strip()
+                if raw_session and raw_session.lower() != "none":
+                    ub = Client(
+                        session_name,
+                        config.API_ID,
+                        config.API_HASH,
+                        session_string=raw_session,
+                        no_updates=False,
+                        workers=4,
+                    )
+                    setattr(userbot, call_attr, ub)
+            setattr(self, ub_attr, ub)
+            setattr(self, call_attr, PyTgCalls(ub, workers=4) if ub is not None else None)
         self._clients_built = True
+
+    def _assistant_ub(self, assistant) -> Optional[Client]:
+        if assistant is None:
+            return None
+        for _, ub_attr, call_attr, _ in self._CLIENT_SLOTS:
+            if getattr(self, call_attr, None) is assistant:
+                return getattr(self, ub_attr, None)
+        return getattr(assistant, "mtproto_client", None)
+
+    async def _prepare_ub_for_call(self, ub: Optional[Client], chat_id: int) -> None:
+        if ub is None:
+            return
+        try:
+            if not getattr(ub, "is_initialized", True):
+                await asyncio.wait_for(ub.start(), timeout=15.0)
+            elif not getattr(ub, "is_connected", True):
+                await asyncio.wait_for(ub.connect(), timeout=12.0)
+        except Exception as exc:
+            LOGGER(__name__).warning(
+                f"Assistant reconnect check skipped for {chat_id}: {_format_call_error(exc)[:160]}"
+            )
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(ub.resolve_peer(chat_id), timeout=8.0)
+
+    async def _play_stream_with_recovery(
+        self,
+        assistant,
+        chat_id: int,
+        stream: MediaStream,
+    ) -> None:
+        ub = self._assistant_ub(assistant)
+        await self._prepare_ub_for_call(ub, chat_id)
+
+        try:
+            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+            return
+        except NoActiveGroupCall:
+            # Voice chat might have just started moments ago; re-resolve peer and retry once.
+            await asyncio.sleep(0.9)
+            await self._prepare_ub_for_call(ub, chat_id)
+            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+            return
+        except FloodWait as fw:
+            wait_s = int(getattr(fw, "value", 0) or 0)
+            if wait_s > 8:
+                raise
+            await asyncio.sleep(max(wait_s, 1) + 0.5)
+            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+            return
+        except _RECOVERABLE_JOIN_ERRORS as first_exc:
+            LOGGER(__name__).warning(
+                f"Retrying group call join in {chat_id} after {_format_call_error(first_exc)[:180]}"
+            )
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(assistant.leave_call(chat_id), timeout=5.0)
+            if _UNMUTE_ERRORS and isinstance(first_exc, _UNMUTE_ERRORS):
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(assistant.unmute(chat_id), timeout=5.0)
+            await asyncio.sleep(1.0)
+            await self._prepare_ub_for_call(ub, chat_id)
+            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
 
     def _lock_for(self, chat_id: int) -> asyncio.Lock:
         lock = self._locks.get(chat_id)
@@ -262,15 +366,11 @@ class Call:
             except (IndexError, KeyError):
                 pass
             await _clear_(chat_id)
-            if chat_id not in self.active_calls or assistant is None:
-                self.active_calls.discard(chat_id)
+            self.active_calls.discard(chat_id)
+            if assistant is None:
                 return
-            try:
-                await assistant.leave_call(chat_id)
-            except Exception:
-                pass
-            finally:
-                self.active_calls.discard(chat_id)
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(assistant.leave_call(chat_id), timeout=5.0)
 
     @capture_internal_err
     async def skip_stream(self, chat_id: int, link: str, video: Union[bool, str] = None, image: Union[bool, str] = None) -> None:
@@ -480,7 +580,7 @@ class Call:
             )
 
             try:
-                await assistant.play(chat_id, stream)
+                await self._play_stream_with_recovery(assistant, chat_id, stream)
             except (NoActiveGroupCall, ChatAdminRequired):
                 raise AssistantErr(_["call_8"])
             except NoAudioSourceFound:
@@ -489,9 +589,15 @@ class Call:
                 raise AssistantErr(_["call_12"])
             except (ConnectionNotFound, TelegramServerError):
                 raise AssistantErr(_["call_10"])
-            except Exception as e:
+            except FloodWait as fw:
                 raise AssistantErr(
-                    f"ᴜɴᴀʙʟᴇ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ɢʀᴏᴜᴘ ᴄᴀʟʟ.\nRᴇᴀsᴏɴ: {e}"
+                    f"ᴜɴᴀʙʟᴇ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ɢʀᴏᴜᴘ ᴄᴀʟʟ.\nRᴇᴀsᴏɴ: FloodWait ({getattr(fw, 'value', '?')}s)"
+                )
+            except Exception as e:
+                reason = _format_call_error(e)
+                LOGGER(__name__).warning(f"join_call failed in {chat_id}: {reason}")
+                raise AssistantErr(
+                    f"ᴜɴᴀʙʟᴇ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ɢʀᴏᴜᴘ ᴄᴀʟʟ.\nRᴇᴀsᴏɴ: {reason}"
                 )
             self.active_calls.add(chat_id)
             await add_active_chat(chat_id)
@@ -500,7 +606,10 @@ class Call:
                 await add_active_video_chat(chat_id)
 
             if await is_autoend() and not await is_247(chat_id):
-                users = len(await assistant.get_participants(chat_id))
+                try:
+                    users = len(await assistant.get_participants(chat_id))
+                except Exception:
+                    users = 0
                 if users == 1:
                     autoend[chat_id] = datetime.now() + timedelta(minutes=1)
 
@@ -848,9 +957,14 @@ class Call:
     async def start(self) -> None:
         LOGGER(__name__).info("Starting PyTgCalls Clients...")
         self._ensure_clients()
-        for client in (self.one, self.two, self.three, self.four, self.five):
+        for idx, client in enumerate((self.one, self.two, self.three, self.four, self.five), 1):
             if client:
-                await client.start()
+                try:
+                    await client.start()
+                except Exception as exc:
+                    LOGGER(__name__).error(
+                        f"Failed to start PyTgCalls client {idx}: {_format_call_error(exc)}"
+                    )
 
     async def stop(self) -> None:
         for client in (self.one, self.two, self.three, self.four, self.five):
