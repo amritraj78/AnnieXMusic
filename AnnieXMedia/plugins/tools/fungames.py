@@ -118,12 +118,15 @@ async def cb_rps(_, query: CallbackQuery):
             verdict = "🤖 **Annie Bot Wins!**"
         _RPS_SESSIONS.pop(gid, None)
         await query.answer()
-        return await query.edit_message_text(
-            f"🎮 **Rock · Paper · Scissors Result**\n\n"
-            f"• {html.escape(sess['p1_name'])}: **{_RPS_CHOICES[pick]}**\n"
-            f"• 🤖 Annie Bot: **{_RPS_CHOICES[bot_pick]}**\n\n"
-            f"{verdict}"
-        )
+        try:
+            return await query.edit_message_text(
+                f"🎮 **Rock · Paper · Scissors Result**\n\n"
+                f"• {html.escape(sess['p1_name'])}: **{_RPS_CHOICES[pick]}**\n"
+                f"• 🤖 Annie Bot: **{_RPS_CHOICES[bot_pick]}**\n\n"
+                f"{verdict}"
+            )
+        except Exception:
+            return
 
     if uid not in (p1, p2):
         return await query.answer("Only the two duelists can play this match!", show_alert=True)
@@ -141,12 +144,15 @@ async def cb_rps(_, query: CallbackQuery):
         else:
             verdict = f"🏆 **{n2} Wins!**"
         _RPS_SESSIONS.pop(gid, None)
-        await query.edit_message_text(
-            f"⚔️ **RPS Duel Result**\n\n"
-            f"• {n1}: **{_RPS_CHOICES[c1]}**\n"
-            f"• {n2}: **{_RPS_CHOICES[c2]}**\n\n"
-            f"{verdict}"
-        )
+        try:
+            await query.edit_message_text(
+                f"⚔️ **RPS Duel Result**\n\n"
+                f"• {n1}: **{_RPS_CHOICES[c1]}**\n"
+                f"• {n2}: **{_RPS_CHOICES[c2]}**\n\n"
+                f"{verdict}"
+            )
+        except Exception:
+            pass
     else:
         waiting = sess["p2_name"] if p1 in sess["picks"] else sess["p1_name"]
         try:
@@ -201,6 +207,11 @@ async def _wc_turn_watchdog(chat_id: int, gen: int) -> None:
         return
 
     players = g["players"]
+    if not players:
+        _WC_GAMES.pop(chat_id, None)
+        return
+    if g["turn_idx"] >= len(players):
+        g["turn_idx"] = 0
     elim = players.pop(g["turn_idx"])
     try:
         await app.send_message(
@@ -244,7 +255,13 @@ async def _wc_prompt_turn(chat_id: int, g: Dict[str, Any]) -> None:
     gen = g["gen"]
     if g["timer_task"] and not g["timer_task"].done():
         g["timer_task"].cancel()
-    cur = g["players"][g["turn_idx"]]
+    players = g["players"]
+    if not players:
+        _WC_GAMES.pop(chat_id, None)
+        return
+    if g["turn_idx"] >= len(players):
+        g["turn_idx"] = 0
+    cur = players[g["turn_idx"]]
     req = g["next_char"].upper()
     try:
         await app.send_message(
@@ -284,11 +301,23 @@ async def _wc_start_match(chat_id: int) -> None:
     await _wc_prompt_turn(chat_id, g)
 
 
+_WC_LOBBY_TTL = 300
+
+
+def _prune_stale_wc() -> None:
+    now = time.time()
+    for cid in list(_WC_GAMES.keys()):
+        st = _WC_GAMES[cid]
+        if st.get("status") == "lobby" and (now - st.get("ts", 0)) > _WC_LOBBY_TTL:
+            _WC_GAMES.pop(cid, None)
+
+
 @app.on_message(filters.command(["wordchain", "antakshari"]) & filters.group & ~BANNED_USERS)
 async def cmd_wordchain(_, message: Message):
     """Start a Word Chain / Antakshari lobby in the group."""
     if not message.from_user:
         return
+    _prune_stale_wc()
     chat_id = message.chat.id
     if chat_id in _WC_GAMES:
         return await message.reply_text("⚠️ A Word Chain game is already active here! Use `/stopwordchain` first.")
@@ -306,6 +335,7 @@ async def cmd_wordchain(_, message: Message):
         "rounds": 0,
         "vs_bot": False,
         "gen": 0,
+        "ts": time.time(),
         "timer_task": None,
     }
     await message.reply_text(
@@ -403,7 +433,13 @@ async def watch_wordchain(_, message: Message):
     if message.text.startswith("/"):
         return
 
-    cur = g["players"][g["turn_idx"]]
+    players = g["players"]
+    if not players:
+        _WC_GAMES.pop(chat_id, None)
+        return
+    if g["turn_idx"] >= len(players):
+        g["turn_idx"] = 0
+    cur = players[g["turn_idx"]]
     if message.from_user.id != cur["id"]:
         return
 

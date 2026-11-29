@@ -210,21 +210,29 @@ class Call:
     @capture_internal_err
     async def pause_stream(self, chat_id: int) -> None:
         assistant = await group_assistant(self, chat_id)
+        if assistant is None:
+            return
         await assistant.pause(chat_id)
 
     @capture_internal_err
     async def resume_stream(self, chat_id: int) -> None:
         assistant = await group_assistant(self, chat_id)
+        if assistant is None:
+            return
         await assistant.resume(chat_id)
 
     @capture_internal_err
     async def mute_stream(self, chat_id: int) -> None:
         assistant = await group_assistant(self, chat_id)
+        if assistant is None:
+            return
         await assistant.mute(chat_id)
 
     @capture_internal_err
     async def unmute_stream(self, chat_id: int) -> None:
         assistant = await group_assistant(self, chat_id)
+        if assistant is None:
+            return
         await assistant.unmute(chat_id)
 
     @capture_internal_err
@@ -232,7 +240,8 @@ class Call:
         async with self._lock_for(chat_id):
             assistant = await group_assistant(self, chat_id)
             await _clear_(chat_id)
-            if chat_id not in self.active_calls:
+            if chat_id not in self.active_calls or assistant is None:
+                self.active_calls.discard(chat_id)
                 return
             try:
                 await assistant.leave_call(chat_id)
@@ -254,7 +263,8 @@ class Call:
             except (IndexError, KeyError):
                 pass
             await _clear_(chat_id)
-            if chat_id not in self.active_calls:
+            if chat_id not in self.active_calls or assistant is None:
+                self.active_calls.discard(chat_id)
                 return
             try:
                 await assistant.leave_call(chat_id)
@@ -275,12 +285,16 @@ class Call:
     @capture_internal_err
     async def vc_users(self, chat_id: int) -> list:
         assistant = await group_assistant(self, chat_id)
+        if assistant is None:
+            return []
         participants = await assistant.get_participants(chat_id)
         return [p.user_id for p in participants if not p.is_muted]
 
     @capture_internal_err
     async def seek_stream(self, chat_id: int, file_path: str, to_seek: str, duration: str, mode: str) -> None:
         assistant = await group_assistant(self, chat_id)
+        if assistant is None:
+            return
         ffmpeg_params = f"-ss {to_seek} -to {duration}"
         is_video = mode == "video"
         stream = dynamic_media_stream(
@@ -417,7 +431,7 @@ class Call:
             if duration_min not in ("-", "00:00") and played != "-"
             else None
         )
-        stream = dynamic_media_stream(path=out, video=is_video, ffmpeg_params=ffmpeg_params)
+        stream = dynamic_media_stream(path=out, video=is_video, ffmpeg_params=ffmpeg_params, chat_id=chat_id)
 
         if chat_id in db and db[chat_id] and db[chat_id][0].get("file") == file_path:
             await assistant.play(chat_id, stream)
@@ -454,12 +468,17 @@ class Call:
         link: str,
         video: Union[bool, str] = None,
         image: Union[bool, str] = None,
+        ffmpeg_params: Optional[str] = None,
     ) -> None:
         async with self._lock_for(chat_id):
             assistant = await group_assistant(self, chat_id)
             lang = await get_lang(chat_id)
             _ = get_string(lang)
-            stream = dynamic_media_stream(path=link, video=bool(video), chat_id=chat_id)
+            if assistant is None:
+                raise AssistantErr(_["call_10"])
+            stream = dynamic_media_stream(
+                path=link, video=bool(video), ffmpeg_params=ffmpeg_params, chat_id=chat_id
+            )
 
             try:
                 await assistant.play(chat_id, stream)

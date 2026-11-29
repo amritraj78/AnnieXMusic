@@ -433,6 +433,12 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
     safe_title = html.escape(title)
     safe_dur = html.escape(str(duration_min))
 
+    was_active = await is_active_chat(chat_id)
+    if not was_active:
+        ok_ass, err_ass = await ensure_assistant_in_chat(chat_id)
+        if not ok_ass:
+            return 400, {"error": err_ass or "Assistant could not join that group."}
+
     try:
         file_path, direct = await YouTube.download(
             vidid, None, video=is_video, videoid=vidid, title=title
@@ -473,10 +479,6 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
             except Exception:
                 pass
             return 200, {"ok": True, "status": "queued", "position": pos, "title": title}
-
-        ok_ass, err_ass = await ensure_assistant_in_chat(chat_id)
-        if not ok_ass:
-            return 400, {"error": err_ass or "Assistant could not join that group."}
 
         db[chat_id] = []
         await StreamController.join_call(

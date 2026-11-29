@@ -50,7 +50,9 @@ _FX_LABELS = {
 @AdminRightsCheck
 async def cmd_audio_fx(_, message: Message, _lang, chat_id: int):
     """Apply real-time FFmpeg DSP audio filter presets on the active Voice Chat."""
-    cmd = (message.command[0] if message.command else "normal").lower().lstrip("c")
+    cmd = (message.command[0] if message.command else "normal").lower()
+    if cmd.startswith("c") and cmd[1:] in AUDIO_FX_FILTERS:
+        cmd = cmd[1:]
     preset = "normal" if cmd == "resetfx" else cmd
     if preset not in AUDIO_FX_FILTERS:
         preset = "normal"
@@ -162,12 +164,16 @@ async def cmd_sleeptimer(_, message: Message, _lang, chat_id: int):
 async def cmd_247(_, message: Message, _lang):
     """Toggle 24/7 Mode so the assistant never auto-leaves idle Voice Chats."""
     uid = message.from_user.id if message.from_user else 0
-    if not uid:
+    is_anon_admin = bool(message.sender_chat and message.sender_chat.id == message.chat.id)
+    if not uid and not is_anon_admin:
         return await message.reply_text(_lang["general_3"])
 
-    if uid not in SUDOERS:
-        member = await app.get_chat_member(message.chat.id, uid)
-        if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+    if not is_anon_admin and uid not in SUDOERS:
+        try:
+            member = await app.get_chat_member(message.chat.id, uid)
+            if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+                return await message.reply_text(_lang["admin_14"], reply_markup=close_markup(_lang))
+        except Exception:
             return await message.reply_text(_lang["admin_14"], reply_markup=close_markup(_lang))
 
     arg = message.command[1].lower() if len(message.command or []) > 1 else ""

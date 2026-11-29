@@ -55,8 +55,8 @@ async def seek_comm(cli, message: Message, _, chat_id):
     mystic = await message.reply_text(_["admin_24"])
     if "vid_" in file_path:
         n, file_path = await YouTube.video(playing[0]["vidid"], True)
-        if n == 0:
-            return await message.reply_text(_["admin_22"])
+        if n == 0 or not file_path:
+            return await mystic.edit_text(_["admin_22"], reply_markup=close_markup(_))
     check = (playing[0]).get("speed_path")
     if check:
         file_path = check

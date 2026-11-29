@@ -175,12 +175,15 @@ async def restore_vc_sessions() -> int:
     from AnnieXMedia.core.assistant_helper import ensure_assistant_in_chat
     from AnnieXMedia.core.call import StreamController, chat_audio_fx
     from AnnieXMedia.core.track_cache import is_valid_vidid
+    from AnnieXMedia.utils.database import is_active_chat
     from AnnieXMedia.utils.formatters import seconds_to_min
 
     for doc in docs:
         chat_id = int(doc.get("chat_id") or 0)
         tracks = list(doc.get("tracks") or [])
         if not chat_id or not tracks:
+            continue
+        if await is_active_chat(chat_id):
             continue
 
         cur = tracks[0]
@@ -222,26 +225,21 @@ async def restore_vc_sessions() -> int:
             cur["file"] = resolved_path
             played_sec = int(cur.get("played") or 0)
             dur_sec = int(cur.get("seconds") or 0)
+            resume_ffmpeg = None
+            if 10 < played_sec < max(dur_sec - 8, 0):
+                dur_str = str(cur.get("dur") or seconds_to_min(dur_sec))
+                resume_ffmpeg = f"-ss {seconds_to_min(played_sec)} -to {dur_str}"
 
+            db[chat_id] = tracks
             await StreamController.join_call(
                 chat_id,
                 original_chat_id,
                 resolved_path,
                 video=is_video,
+                ffmpeg_params=resume_ffmpeg,
             )
-            db[chat_id] = tracks
-            if 10 < played_sec < max(dur_sec - 8, 0):
-                try:
-                    await StreamController.seek_stream(
-                        chat_id,
-                        resolved_path,
-                        seconds_to_min(played_sec),
-                        str(cur.get("dur") or seconds_to_min(dur_sec)),
-                        str(cur.get("streamtype") or "audio"),
-                    )
-                    db[chat_id][0]["played"] = played_sec
-                except Exception:
-                    pass
+            if db.get(chat_id):
+                db[chat_id][0]["played"] = played_sec if resume_ffmpeg else 0
 
             restored += 1
             try:
