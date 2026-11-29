@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import html
 import os
 from datetime import datetime, timedelta
 from typing import Union
@@ -30,7 +31,7 @@ from AnnieXMedia.utils.database import (
     set_loop,
 )
 from AnnieXMedia.core.prefetch import queue_smart_autoplay_track, record_played_track
-from AnnieXMedia.core.security import redact_secrets
+from AnnieXMedia.core.security import redact_secrets, sanitize_telegram_user_html
 from AnnieXMedia.core.track_cache import is_valid_vidid
 from AnnieXMedia.utils.exceptions import AssistantErr
 from AnnieXMedia.utils.formatters import check_duration, seconds_to_min, speed_converter
@@ -411,7 +412,8 @@ class Call:
             language = await get_lang(chat_id)
             _ = get_string(language)
             title = (check[0]["title"]).title()
-            user = check[0]["by"]
+            safe_title = html.escape(title[:23])
+            user = sanitize_telegram_user_html(check[0].get("by"))
             original_chat_id = check[0]["chat_id"]
             streamtype = check[0]["streamtype"]
             videoid = check[0]["vidid"]
@@ -448,7 +450,7 @@ class Call:
                         photo=img,
                         caption=_["stream_1"].format(
                             f"https://t.me/{app.username}?start=info_{videoid}",
-                            title[:23],
+                            safe_title,
                             check[0]["dur"],
                             user,
                         ),
@@ -459,7 +461,7 @@ class Call:
                         chat_id=original_chat_id,
                         text=_["stream_1"].format(
                             f"https://t.me/{app.username}?start=info_{videoid}",
-                            title[:23],
+                            safe_title,
                             check[0]["dur"],
                             user,
                         ),
@@ -515,7 +517,7 @@ class Call:
                         photo=img,
                         caption=_["stream_1"].format(
                             f"https://t.me/{app.username}?start=info_{videoid}",
-                            title[:23],
+                            safe_title,
                             check[0]["dur"],
                             user,
                         ),
@@ -526,7 +528,7 @@ class Call:
                         chat_id=original_chat_id,
                         text=_["stream_1"].format(
                             f"https://t.me/{app.username}?start=info_{videoid}",
-                            title[:23],
+                            safe_title,
                             check[0]["dur"],
                             user,
                         ),
@@ -592,7 +594,7 @@ class Call:
                                 else config.TELEGRAM_VIDEO_URL
                             ),
                             caption=_["stream_1"].format(
-                                config.SUPPORT_CHAT, title[:23], check[0]["dur"], user
+                                config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
                             ),
                             reply_markup=InlineKeyboardMarkup(button),
                         )
@@ -600,7 +602,7 @@ class Call:
                         run = await app.send_message(
                             chat_id=original_chat_id,
                             text=_["stream_1"].format(
-                                config.SUPPORT_CHAT, title[:23], check[0]["dur"], user
+                                config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
                             ),
                             reply_markup=InlineKeyboardMarkup(button),
                         )
@@ -615,7 +617,7 @@ class Call:
                             chat_id=original_chat_id,
                             photo=config.SOUNCLOUD_IMG_URL,
                             caption=_["stream_1"].format(
-                                config.SUPPORT_CHAT, title[:23], check[0]["dur"], user
+                                config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
                             ),
                             reply_markup=InlineKeyboardMarkup(button),
                         )
@@ -623,7 +625,7 @@ class Call:
                         run = await app.send_message(
                             chat_id=original_chat_id,
                             text=_["stream_1"].format(
-                                config.SUPPORT_CHAT, title[:23], check[0]["dur"], user
+                                config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
                             ),
                             reply_markup=InlineKeyboardMarkup(button),
                         )
@@ -640,7 +642,7 @@ class Call:
                             photo=img,
                             caption=_["stream_1"].format(
                                 f"https://t.me/{app.username}?start=info_{videoid}",
-                                title[:23],
+                                safe_title,
                                 check[0]["dur"],
                                 user,
                             ),
@@ -656,7 +658,7 @@ class Call:
                                 photo=img,
                                 caption=_["stream_1"].format(
                                     f"https://t.me/{app.username}?start=info_{videoid}",
-                                    title[:23],
+                                    safe_title,
                                     check[0]["dur"],
                                     user,
                                 ),
@@ -667,7 +669,7 @@ class Call:
                                 chat_id=original_chat_id,
                                 text=_["stream_1"].format(
                                     f"https://t.me/{app.username}?start=info_{videoid}",
-                                    title[:23],
+                                    safe_title,
                                     check[0]["dur"],
                                     user,
                                 ),
@@ -678,7 +680,7 @@ class Call:
                             chat_id=original_chat_id,
                             text=_["stream_1"].format(
                                 f"https://t.me/{app.username}?start=info_{videoid}",
-                                title[:23],
+                                safe_title,
                                 check[0]["dur"],
                                 user,
                             ),

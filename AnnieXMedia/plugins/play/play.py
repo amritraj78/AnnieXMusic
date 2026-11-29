@@ -163,6 +163,12 @@ async def play_command(
         if video_telegram.file_size > config.TG_VIDEO_FILESIZE_LIMIT:
             return await mystic.edit_text(_["play_8"])
 
+        vid_dur = getattr(video_telegram, "duration", 0) or 0
+        if vid_dur and vid_dur > config.DURATION_LIMIT:
+            return await mystic.edit_text(
+                _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention)
+            )
+
         file_path = await Telegram.get_filepath(video=video_telegram)
         downloaded = await Telegram.download(_, message, mystic, file_path)
         if downloaded:

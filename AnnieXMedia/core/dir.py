@@ -11,6 +11,27 @@ BACKUP_DIR = os.path.join(BASE_DIR, "AnnieXMediaBackup")
 PLAYBACK_DIR = os.path.join(BASE_DIR, "playback")
 
 
+def _collect_queued_paths() -> set[str]:
+    """Return normalized file paths currently referenced by active or queued tracks."""
+    protected: set[str] = set()
+    try:
+        from AnnieXMedia.misc import db
+
+        for q in list(db.values()):
+            if not isinstance(q, list):
+                continue
+            for entry in q:
+                if not isinstance(entry, dict):
+                    continue
+                for key in ("file", "speed_path"):
+                    val = entry.get(key)
+                    if isinstance(val, str) and not val.startswith(("vid_", "live_", "index_", "http://", "https://")):
+                        protected.add(os.path.realpath(val))
+    except Exception:
+        pass
+    return protected
+
+
 def prune_storage_cache(
     max_age_seconds: int = 10800,
     max_total_bytes: int = 450 * 1024 * 1024,
@@ -19,6 +40,7 @@ def prune_storage_cache(
     now = time.time()
     removed = 0
     files = []
+    queued_paths = _collect_queued_paths()
 
     folders = [DOWNLOAD_DIR, CACHE_DIR, COUPLE_DIR]
     if os.path.isdir(PLAYBACK_DIR):
@@ -44,6 +66,8 @@ def prune_storage_cache(
                         continue
                 except Exception:
                     pass
+                if os.path.realpath(entry.path) in queued_paths:
+                    continue
                 try:
                     st = entry.stat()
                 except OSError:

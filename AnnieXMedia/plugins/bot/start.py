@@ -6,7 +6,7 @@ import time
 from urllib.parse import quote
 from pyrogram import filters
 from pyrogram.enums import ChatType
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Message
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Message, WebAppInfo
 from youtubesearchpython.aio import VideosSearch
 
 import config
@@ -65,8 +65,20 @@ async def start_pm(client, message: Message, _):
         if name == "game":
             from AnnieXMedia.plugins.tools.webapp import build_private_arcade_markup
             return await message.reply_text(
-                "🕹️ **Neon Arcade**\n\nChoose a game below to play and set high scores!",
+                "🕹️ **Neon Arcade (9 Games)**\n\nChoose a game below to play and set high scores!",
                 reply_markup=build_private_arcade_markup(),
+            )
+
+        if name.startswith("game_"):
+            from AnnieXMedia.core.webapp_api import GAME_LABELS
+            from AnnieXMedia.plugins.tools.webapp import _GAME_KEY_ALIASES
+            req_key = _GAME_KEY_ALIASES.get(name.split("_", 1)[1].lower(), "beats")
+            label = GAME_LABELS.get(req_key, "Neon Arcade")
+            return await message.reply_text(
+                f"🕹️ **Launching {label}**",
+                reply_markup=InlineKeyboardMarkup(
+                    [[InlineKeyboardButton(f"▶ Play {label}", web_app=WebAppInfo(url=f"{config.WEBAPP_URL}/game?game={req_key}"))]]
+                ),
             )
 
         if name.startswith("help"):

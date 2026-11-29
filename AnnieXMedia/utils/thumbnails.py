@@ -2,6 +2,7 @@
 import asyncio
 import os
 import re
+import unicodedata
 import aiofiles
 import aiohttp
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
@@ -102,6 +103,21 @@ def _process_image(thumb_path: str, cache_path: str, title: str, views: str, is_
         bg.close()
 
 
+def _clean_thumb_title(raw_title: str) -> str:
+    """Normalize track title for thumbnail rendering while preserving Hindi/Unicode combining marks."""
+    cleaned = []
+    for ch in str(raw_title or ""):
+        cat = unicodedata.category(ch)
+        if cat[0] in ("L", "N", "M") or ch in " '&-+()":
+            cleaned.append(ch)
+        else:
+            cleaned.append(" ")
+    collapsed = " ".join("".join(cleaned).split()).strip()
+    if not collapsed:
+        return "Track"
+    return collapsed.title() if collapsed.isascii() else collapsed
+
+
 async def get_thumb(videoid: str) -> str:
     safe_vid = sanitize_id_token(videoid, "track")
     cache_p = safe_path_under(CACHE_DIR, f"{safe_vid}_v4.png")
@@ -119,14 +135,14 @@ async def get_thumb(videoid: str) -> str:
         results_data = await results.next()
         result_items = results_data.get("result", [])
         if not result_items:
-            raise ValueError("No results found.")
+            return YOUTUBE_IMG_URL
         data = result_items[0]
-        title = re.sub(r"\W+", " ", data.get("title", "Unsupported Title")).title()
+        title = _clean_thumb_title(data.get("title", "Track"))
         thumbnail = data.get("thumbnails", [{}])[0].get("url", YOUTUBE_IMG_URL)
         duration = data.get("duration")
         views = data.get("viewCount", {}).get("short", "Unknown Views")
     except Exception:
-        title, thumbnail, duration, views = "Unsupported Title", YOUTUBE_IMG_URL, None, "Unknown Views"
+        return YOUTUBE_IMG_URL
 
     is_live = not duration or str(duration).strip().lower() in {"", "live", "live now"}
     duration_text = "Live" if is_live else duration or "Unknown Mins"

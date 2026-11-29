@@ -80,6 +80,9 @@ GAME_LABELS: Dict[str, str] = {
     "breaker": "Brick Breaker",
     "g2048": "2048 Neon",
     "memory": "Memory Beat",
+    "tictactoe": "Tic-Tac-Toe Neon",
+    "ludo": "Ludo Neon",
+    "chess": "Chess Neon",
 }
 game_scoresdb = mongodb.game_scores
 _bot_ready = lambda: bool(getattr(app, "id", 0))
@@ -826,6 +829,9 @@ async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -
             continue
         t_title = str(item.get("title") or vid).title()
         t_dur = str(item.get("duration") or "3:30")
+        t_dur_sec = time_to_seconds(t_dur)
+        if t_dur_sec and t_dur_sec > config.DURATION_LIMIT:
+            continue
         if await is_active_chat(chat_id):
             await put_queue(chat_id, chat_id, f"vid_{vid}", t_title, t_dur, user_mention, vid, uid, "audio")
             queued_count += 1

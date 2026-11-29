@@ -14,7 +14,7 @@ from AnnieXMedia.utils.database import add_active_video_chat, is_active_chat
 from AnnieXMedia.utils.exceptions import AssistantErr
 from AnnieXMedia.utils.inline import aq_markup, close_markup, stream_markup
 from AnnieXMedia.utils.pastebin import ANNIEBIN
-from AnnieXMedia.utils.security import is_safe_http_url
+from AnnieXMedia.utils.security import is_safe_http_url, sanitize_telegram_user_html
 from AnnieXMedia.utils.stream.queue import put_queue, put_queue_index
 from AnnieXMedia.utils.thumbnails import get_thumb
 from AnnieXMedia.utils.errors import capture_internal_err
@@ -39,7 +39,7 @@ async def stream(
 
     forceplay = bool(forceplay)
     is_video = bool(video)
-    safe_user = html.escape(str(user_name or "User"))
+    safe_user = sanitize_telegram_user_html(user_name)
     bot_user = getattr(app, "username", None) or config.BOT_USERNAME
 
     if forceplay:
@@ -49,6 +49,7 @@ async def stream(
         msg = f"{_['play_19']}\n\n"
         count = 0
         position = 0
+        failed_downloads = 0
 
         for search in result:
             if count >= config.PLAYLIST_FETCH_LIMIT:
@@ -72,7 +73,7 @@ async def stream(
                     f"vid_{vidid}",
                     title,
                     duration_min,
-                    user_name,
+                    safe_user,
                     vidid,
                     user_id,
                     "video" if is_video else "audio",
@@ -89,9 +90,11 @@ async def stream(
                         vidid, mystic, video=is_video, videoid=vidid, title=title
                     )
                 except Exception:
-                    raise AssistantErr(_["play_14"])
+                    failed_downloads += 1
+                    continue
                 if not file_path:
-                    raise AssistantErr(_["play_14"])
+                    failed_downloads += 1
+                    continue
 
                 await StreamController.join_call(
                     chat_id,
@@ -106,7 +109,7 @@ async def stream(
                     file_path if direct else f"vid_{vidid}",
                     title,
                     duration_min,
-                    user_name,
+                    safe_user,
                     vidid,
                     user_id,
                     "video" if is_video else "audio",
@@ -138,6 +141,8 @@ async def stream(
                     db[chat_id][0]["markup"] = "stream"
 
         if count == 0:
+            if failed_downloads > 0 and not await is_active_chat(chat_id):
+                raise AssistantErr(_["play_14"])
             return
         link = await ANNIEBIN(msg)
         lines = msg.count("\n")
@@ -188,7 +193,7 @@ async def stream(
                 file_path if direct else f"vid_{vidid}",
                 title,
                 duration_min,
-                user_name,
+                safe_user,
                 vidid,
                 user_id,
                 "video" if is_video else "audio",
@@ -216,7 +221,7 @@ async def stream(
                 file_path if direct else f"vid_{vidid}",
                 title,
                 duration_min,
-                user_name,
+                safe_user,
                 vidid,
                 user_id,
                 "video" if is_video else "audio",
@@ -261,7 +266,7 @@ async def stream(
                 file_path,
                 title,
                 duration_min,
-                user_name,
+                safe_user,
                 streamtype,
                 user_id,
                 "audio",
@@ -283,7 +288,7 @@ async def stream(
                 file_path,
                 title,
                 duration_min,
-                user_name,
+                safe_user,
                 streamtype,
                 user_id,
                 "audio",
@@ -325,7 +330,7 @@ async def stream(
                 file_path,
                 title,
                 duration_min,
-                user_name,
+                safe_user,
                 streamtype,
                 user_id,
                 "video" if is_video else "audio",
@@ -347,7 +352,7 @@ async def stream(
                 file_path,
                 title,
                 duration_min,
-                user_name,
+                safe_user,
                 streamtype,
                 user_id,
                 "video" if is_video else "audio",
@@ -388,7 +393,7 @@ async def stream(
                 f"live_{vidid}",
                 title,
                 duration_min,
-                user_name,
+                safe_user,
                 vidid,
                 user_id,
                 "video" if is_video else "audio",
@@ -422,7 +427,7 @@ async def stream(
                 f"live_{vidid}",
                 title,
                 duration_min,
-                user_name,
+                safe_user,
                 vidid,
                 user_id,
                 "video" if is_video else "audio",
@@ -467,7 +472,7 @@ async def stream(
                 "index_url",
                 title,
                 duration_min,
-                user_name,
+                safe_user,
                 link,
                 "video" if is_video else "audio",
             )
@@ -492,7 +497,7 @@ async def stream(
                 "index_url",
                 title,
                 duration_min,
-                user_name,
+                safe_user,
                 link,
                 "video" if is_video else "audio",
                 forceplay=forceplay,

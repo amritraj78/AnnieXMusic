@@ -62,6 +62,16 @@ async def braodcast_message(client, message, _):
         pin_loud = "-pinloud" in flags
         pin_silent = "-pin" in flags and not pin_loud
 
+        async def _send_once_with_floodwait(factory):
+            try:
+                return await factory()
+            except FloodWait as fw:
+                flood_time = int(fw.value)
+                if flood_time > 200:
+                    return None
+                await asyncio.sleep(flood_time + 1)
+                return await factory()
+
         if "-nobot" not in flags:
             sent = 0
             pin = 0
@@ -71,11 +81,13 @@ async def braodcast_message(client, message, _):
                 chats.append(int(chat["chat_id"]))
             for i in chats:
                 try:
-                    m = (
-                        await app.forward_messages(i, y, x)
+                    m = await _send_once_with_floodwait(
+                        (lambda cid=i: app.forward_messages(cid, y, x))
                         if message.reply_to_message
-                        else await app.send_message(i, text=query)
+                        else (lambda cid=i: app.send_message(cid, text=query))
                     )
+                    if not m:
+                        continue
                     if pin_loud:
                         try:
                             await m.pin(disable_notification=False)
@@ -90,11 +102,6 @@ async def braodcast_message(client, message, _):
                             pass
                     sent += 1
                     await asyncio.sleep(0.2)
-                except FloodWait as fw:
-                    flood_time = int(fw.value)
-                    if flood_time > 200:
-                        continue
-                    await asyncio.sleep(flood_time)
                 except Exception:
                     continue
             try:
@@ -110,18 +117,14 @@ async def braodcast_message(client, message, _):
                 served_users.append(int(user["user_id"]))
             for i in served_users:
                 try:
-                    m = (
-                        await app.forward_messages(i, y, x)
+                    m = await _send_once_with_floodwait(
+                        (lambda uid=i: app.forward_messages(uid, y, x))
                         if message.reply_to_message
-                        else await app.send_message(i, text=query)
+                        else (lambda uid=i: app.send_message(uid, text=query))
                     )
-                    susr += 1
-                    await asyncio.sleep(0.2)
-                except FloodWait as fw:
-                    flood_time = int(fw.value)
-                    if flood_time > 200:
-                        continue
-                    await asyncio.sleep(flood_time)
+                    if m:
+                        susr += 1
+                        await asyncio.sleep(0.2)
                 except Exception:
                     pass
             try:
@@ -141,18 +144,14 @@ async def braodcast_message(client, message, _):
                     continue
                 async for dialog in ub.get_dialogs():
                     try:
-                        await ub.forward_messages(
-                            dialog.chat.id, y, x
-                        ) if message.reply_to_message else await ub.send_message(
-                            dialog.chat.id, text=query
+                        m = await _send_once_with_floodwait(
+                            (lambda dcid=dialog.chat.id, client_ub=ub: client_ub.forward_messages(dcid, y, x))
+                            if message.reply_to_message
+                            else (lambda dcid=dialog.chat.id, client_ub=ub: client_ub.send_message(dcid, text=query))
                         )
-                        sent += 1
-                        await asyncio.sleep(3)
-                    except FloodWait as fw:
-                        flood_time = int(fw.value)
-                        if flood_time > 200:
-                            continue
-                        await asyncio.sleep(flood_time)
+                        if m:
+                            sent += 1
+                            await asyncio.sleep(3)
                     except Exception:
                         continue
                 text += _["broad_7"].format(num, sent)

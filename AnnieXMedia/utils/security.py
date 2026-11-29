@@ -10,6 +10,7 @@ from AnnieXMedia.core.security import (  # noqa: F401
     safe_path_under,
     sanitize_ext,
     sanitize_id_token,
+    sanitize_telegram_user_html,
     validate_github_username,
 )
 
@@ -23,5 +24,6 @@ __all__ = [
     "safe_path_under",
     "sanitize_ext",
     "sanitize_id_token",
+    "sanitize_telegram_user_html",
     "validate_github_username",
 ]

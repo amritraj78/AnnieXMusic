@@ -93,10 +93,10 @@ start_1 : "{0} zinda hai baby.\n\n<b>Uptime:</b> {1}"
 start_2 : "Arre {0}!\nMain hu {1}\n\nMere paas bohot saare mast features hai – music, image generate, translate, ban-kick-mute, welcome aur bohot kuch!\nCommands button daba ke dekh le!\n\nDeveloper: [ex_amrit](https://t.me/ex_amrit)"
 start_3 : "Hey {0},\nYe raha {1}\n\nThanks mujhe {2} mein add karne ke liye, ab {3} yaha gaane baja sakta hai."
 start_4 : "<b>Supergroup chahiye bhai</b>\n\nApna group supergroup bana le phir add karna.\nKaise? Chat history visible kar ek baar."
-start_5 : "<b>Ye chat blacklist mein hai</b>\n\nIs chat ko {0} ke database se blacklist kiya gaya hai.\nSudo user se request kar ya support chat join kar."
+start_5 : "<b>Ye chat blacklist mein hai</b>\n\nIs chat ko {0} ke database se blacklist kiya gaya hai.\n<a href={1}>Sudo user</a> se request kar ya <a href={2}>support chat</a> join kar."
 start_6 : "<b>Track ki full info</b>\n\n<b>Title:</b> {0}\n<b>Duration:</b> {1} minutes\n<b>Views:</b> <code>{2}</code>\n<b>Published:</b> {3}\n<b>Channel:</b> <a href={4}>{5}</a>\n\n<u><b>Powered by {6}</b></u>"
 
-help_1 : "Jo category chahiye uska button daba.\nDoubt ho to support chat mein puchh le.\nSaare commands / se bhi chalte hai."
+help_1 : "Jo category chahiye uska button daba.\nDoubt ho to <a href={0}>support chat</a> mein puchh le.\nSaare commands / se bhi chalte hai."
 help_2 : "Niche button daba, tera PM mein full help menu aa jayega."
 
 lang_1 : "Apne group ke liye default language choose kar le:"

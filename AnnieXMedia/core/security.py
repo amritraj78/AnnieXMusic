@@ -1,6 +1,7 @@
 # Authored By Certified Coders © 2025
 """Shared security, SSRF validation, filename sanitization, and secret-redaction helpers."""
 import asyncio
+import html
 import ipaddress
 import os
 import re
@@ -215,3 +216,16 @@ def redact_secrets(text: str) -> str:
         else:
             out = pat.sub("[REDACTED_TOKEN]", out)
     return out
+
+
+_TG_MENTION_RE = re.compile(r"""^<a\s+href=(["'])tg://user\?id=\d+\1>[^<>]{1,128}</a>$""", re.I)
+
+
+def sanitize_telegram_user_html(raw: object, default: str = "User") -> str:
+    """Keep valid Telegram tg://user mentions intact while HTML-escaping plain display names."""
+    s = str(raw or "").strip()
+    if not s:
+        return html.escape(default)
+    if _TG_MENTION_RE.match(s):
+        return s
+    return html.escape(s[:128])

@@ -40,6 +40,14 @@ _GAME_KEY_ALIASES = {
     "memory": "memory",
     "simon": "memory",
     "mem": "memory",
+    "tictactoe": "tictactoe",
+    "tictac": "tictactoe",
+    "ttt": "tictactoe",
+    "xo": "tictactoe",
+    "tic": "tictactoe",
+    "ludo": "ludo",
+    "chess": "chess",
+    "satranj": "chess",
 }
 
 
@@ -57,20 +65,23 @@ def build_private_webapp_markup() -> InlineKeyboardMarkup:
 
 
 def build_private_arcade_markup() -> InlineKeyboardMarkup:
-    """Return private-chat WebApp buttons for all 6 Neon Arcade games."""
+    """Return private-chat WebApp buttons for all 9 Neon Arcade games."""
     return InlineKeyboardMarkup(
         [
             [
                 InlineKeyboardButton("🎹 Beat Tiles", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=beats")),
-                InlineKeyboardButton("🐍 Neon Snake", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=snake")),
+                InlineKeyboardButton("🐍 Snake", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=snake")),
+                InlineKeyboardButton("⚡ Flappy", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=flappy")),
             ],
             [
-                InlineKeyboardButton("⚡ Flappy Beat", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=flappy")),
-                InlineKeyboardButton("🧱 Brick Breaker", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=breaker")),
+                InlineKeyboardButton("🧱 Breaker", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=breaker")),
+                InlineKeyboardButton("🔢 2048", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=g2048")),
+                InlineKeyboardButton("🧠 Memory", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=memory")),
             ],
             [
-                InlineKeyboardButton("🔢 2048 Neon", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=g2048")),
-                InlineKeyboardButton("🧠 Memory Beat", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=memory")),
+                InlineKeyboardButton("⭕ Tic-Tac-Toe", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=tictactoe")),
+                InlineKeyboardButton("🎲 Ludo Neon", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=ludo")),
+                InlineKeyboardButton("♟️ Chess Neon", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=chess")),
             ],
             [InlineKeyboardButton("🎵 Back to Music Mini App", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app"))],
         ]
@@ -85,7 +96,7 @@ async def cmd_app(_, message: Message):
             "🎵 **AnnieXMusic Mini App**\n\n"
             "• Live Voice Chat Player & Queue Controls\n"
             "• Instant Song Search & Queue into Group VC\n"
-            "• Built-in 6-in-1 Velvet Aurora Arcade & Leaderboards",
+            "• Built-in 9-in-1 Velvet Aurora Arcade & Leaderboards",
             reply_markup=build_private_webapp_markup(),
         )
 
@@ -99,12 +110,12 @@ async def cmd_app(_, message: Message):
     )
 
 
-@app.on_message(filters.command(["game", "arcade"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["game", "arcade", "chess", "ludo", "ttt", "tictactoe"]) & ~BANNED_USERS)
 async def cmd_game(_, message: Message):
     """Launch BotFather native game (if configured) or Neon Arcade Web App."""
     cmd = message.command[0].lower() if message.command else "game"
     arg = message.command[1].lower() if len(message.command or []) > 1 else ""
-    target_game = _GAME_KEY_ALIASES.get(arg, "")
+    target_game = _GAME_KEY_ALIASES.get(arg) or (_GAME_KEY_ALIASES.get(cmd) if cmd not in ("game", "arcade") else "") or ""
 
     # Try BotFather /newgame card when `/game` is called without a specific sub-game
     if cmd == "game" and not target_game and _GAME_NAME:
@@ -122,18 +133,28 @@ async def cmd_game(_, message: Message):
                 ),
             )
         return await message.reply_text(
-            "🕹️ **Neon Arcade (6 Games)**\n\n"
+            "🕹️ **Neon Arcade (9 Games)**\n\n"
             "Beat Tiles · Neon Snake · Flappy Beat\n"
             "Brick Breaker · 2048 Neon · Memory Beat\n"
+            "Tic-Tac-Toe · Ludo Neon · Chess Neon\n"
             "Compete for #1 on the live leaderboard!",
             reply_markup=build_private_arcade_markup(),
         )
 
     bot_user = getattr(app, "username", None) or config.BOT_USERNAME
+    if target_game:
+        game_label = GAME_LABELS.get(target_game, target_game.title())
+        return await message.reply_text(
+            f"🕹️ **{game_label}**\n\nTap below to play {game_label} and set high scores on the leaderboard!",
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton(f"🎮 Play {game_label}", url=f"https://t.me/{bot_user}?start=game_{target_game}")]]
+            ),
+        )
     return await message.reply_text(
-        "🕹️ **Neon Arcade (6 Games)**\n\n"
+        "🕹️ **Neon Arcade (9 Games)**\n\n"
         "Beat Tiles · Neon Snake · Flappy Beat\n"
         "Brick Breaker · 2048 Neon · Memory Beat\n"
+        "Tic-Tac-Toe · Ludo Neon · Chess Neon\n"
         "Tap below to play!",
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("🎮 Open Neon Arcade", url=f"https://t.me/{bot_user}?start=game")]]
