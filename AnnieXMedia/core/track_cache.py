@@ -46,26 +46,33 @@ def is_valid_vidid(vidid: str) -> bool:
     return bool(vidid and _YOUTUBE_ID_RE.match(str(vidid).strip()))
 
 
+def _norm_pin(path: str) -> str:
+    return os.path.realpath(path) if path else ""
+
+
 def pin_path(path: str) -> None:
-    if not path:
+    key = _norm_pin(path)
+    if not key:
         return
-    _pinned_paths[path] = _pinned_paths.get(path, 0) + 1
+    _pinned_paths[key] = _pinned_paths.get(key, 0) + 1
 
 
 def unpin_path(path: str) -> bool:
     """Decrement pin refcount; return True if now unpinned (safe for caller cleanup)."""
-    if not path:
+    key = _norm_pin(path)
+    if not key:
         return True
-    cur = _pinned_paths.get(path, 0)
+    cur = _pinned_paths.get(key, 0)
     if cur <= 1:
-        _pinned_paths.pop(path, None)
+        _pinned_paths.pop(key, None)
         return True
-    _pinned_paths[path] = cur - 1
+    _pinned_paths[key] = cur - 1
     return False
 
 
 def is_path_pinned(path: str) -> bool:
-    return bool(path and _pinned_paths.get(path, 0) > 0)
+    key = _norm_pin(path)
+    return bool(key and _pinned_paths.get(key, 0) > 0)
 
 
 def _remember(key: str, doc: Dict[str, Any]) -> None:

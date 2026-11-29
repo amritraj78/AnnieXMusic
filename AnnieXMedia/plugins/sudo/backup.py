@@ -147,7 +147,21 @@ async def daily_backup_task():
             await asyncio.sleep(60)
 
 
-try:
-    spawn_task(daily_backup_task(), name="daily_backup_task")
-except RuntimeError:
-    pass
+_backup_task: asyncio.Task | None = None
+
+
+def ensure_backup_task() -> bool:
+    """Start or restart the daily backup background task if stopped."""
+    global _backup_task
+    if _backup_task is not None and not _backup_task.done():
+        return False
+    try:
+        _backup_task = asyncio.get_running_loop().create_task(
+            daily_backup_task(), name="daily_backup_task"
+        )
+        return True
+    except RuntimeError:
+        return False
+
+
+ensure_backup_task()

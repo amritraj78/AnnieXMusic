@@ -323,6 +323,15 @@ async def _check_and_heal_runtime_services() -> None:
     except Exception:
         pass
 
+    try:
+        from AnnieXMedia.plugins.sudo.backup import ensure_backup_task
+
+        if ensure_backup_task():
+            health_state["recoveries"] += 1
+            log.info("🛡️ Restarted daily backup scheduler task.")
+    except Exception:
+        pass
+
 
 def _trim_dict_to(d: dict, limit: int = _MAX_CACHE_KEYS) -> int:
     trimmed = 0

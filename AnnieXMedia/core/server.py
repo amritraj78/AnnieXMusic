@@ -249,7 +249,9 @@ async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWr
 async def start_web_server(port: int = None):
     global _server
     if _server is not None:
-        return _server
+        if _server.is_serving():
+            return _server
+        await stop_web_server()
 
     if port is None:
         try:
