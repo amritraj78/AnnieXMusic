@@ -39,11 +39,12 @@ from config import BANNED_USERS, OWNER_ID
 @language
 async def settings_mar(client, message: Message, _):
     buttons = setting_markup(_)
-    chat_title = message.chat.title or "Group"
+    chat_title = html.escape(message.chat.title or "Group")
     await message.reply_text(
         _["setting_1"].format(app.mention, message.chat.id, chat_title),
         reply_markup=InlineKeyboardMarkup(buttons),
     )
+
 
 # ─── SETTINGS CALLBACK (HELPER) ─────────────────────────────────────
 
@@ -55,7 +56,8 @@ async def settings_cb(client, callback: CallbackQuery, _):
     except Exception:
         pass
     buttons = setting_markup(_)
-    text = _["setting_1"].format(app.mention, callback.message.chat.id, callback.message.chat.title or "Group")
+    chat_title = html.escape(callback.message.chat.title or "Group")
+    text = _["setting_1"].format(app.mention, callback.message.chat.id, chat_title)
     markup = InlineKeyboardMarkup(buttons)
     try:
         if callback.message.photo or callback.message.video:

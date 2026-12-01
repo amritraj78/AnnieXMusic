@@ -676,6 +676,11 @@ def _trim_all_runtime_caches(now: float) -> int:
                 _LYRICS_CACHE.pop(k, None)
                 trimmed += 1
         trimmed += _trim_dict_to(_RATE_BUCKETS, 1024)
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.utils.decorators import play as play_dec
+
+        trimmed += _trim_dict_to(play_dec.links, 1024)
+        trimmed += _trim_dict_to(play_dec._play_cooldown, 1024)
     return trimmed
 
 

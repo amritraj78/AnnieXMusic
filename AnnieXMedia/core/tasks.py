@@ -22,10 +22,9 @@ def _on_task_done(task: asyncio.Task) -> None:
     clean_err = redact_secrets(f"{type(exc).__name__}: {exc}")[:240]
     _log.warning(f"Background task {task.get_name()} failed: {clean_err}")
     try:
-        from AnnieXMedia.core.self_heal import health_state
+        from AnnieXMedia.core.self_heal import report_and_heal_error
 
-        health_state["unhandled_errors"] = int(health_state.get("unhandled_errors", 0)) + 1
-        health_state["last_error"] = clean_err
+        report_and_heal_error(exc, source=f"task:{task.get_name()}")
     except Exception:
         pass
 

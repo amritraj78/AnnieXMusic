@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import contextlib
 import html
 import time
 from datetime import datetime
@@ -114,8 +115,9 @@ async def groupdata_handler(client, message: Message):
         f"<b>⏱ Time taken</b>: <code>{took}s</code>"
     )
 
-    await status.edit(
-        text=text,
-        parse_mode=enums.ParseMode.HTML,
-        link_preview_options=LinkPreviewOptions(is_disabled=True),
-    )
+    with contextlib.suppress(Exception):
+        await status.edit(
+            text=text,
+            parse_mode=enums.ParseMode.HTML,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )

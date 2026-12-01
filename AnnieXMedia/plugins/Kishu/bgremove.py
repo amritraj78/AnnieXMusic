@@ -1,11 +1,14 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
+import html
 import os
 import uuid
 import aiofiles
 import aiohttp
 from pyrogram import filters
 from AnnieXMedia import app
+from AnnieXMedia.core.security import redact_secrets
 from AnnieXMedia.utils.downloader import get_http_session
 
 API_KEY = os.getenv("REMOVE_BG_API_KEY", "23nfCEipDijgVv6SH14oktJe")
@@ -80,7 +83,9 @@ async def remove_bg_command(client, message):
             pass
 
     except Exception as e:
-        await status.edit(f"❌ Failed to process the image.\nError: {e}")
+        safe_err = html.escape(redact_secrets(str(e)))
+        with contextlib.suppress(Exception):
+            await status.edit(f"❌ Failed to process the image.\nError: <code>{safe_err}</code>")
     finally:
         for p in (downloaded_photo, result):
             if p and isinstance(p, str) and os.path.exists(p):

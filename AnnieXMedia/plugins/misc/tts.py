@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import html
 import os
 import tempfile
 import time
@@ -13,6 +14,7 @@ from pyrogram.enums import ChatAction, ParseMode
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from AnnieXMedia import app
+from AnnieXMedia.core.security import redact_secrets
 
 _voice_sessions: OrderedDict[Tuple[int, int], Tuple[str, float]] = OrderedDict()
 _MAX_VOICE_SESSIONS = 2000
@@ -215,7 +217,8 @@ async def cmd_tts(client: Client, message: Message):
             parse_mode=ParseMode.MARKDOWN,
         )
     except Exception as exc:
-        await message.reply_text(f"⚠️ Failed to generate speech: {exc}")
+        safe_err = html.escape(redact_secrets(str(exc)))
+        await message.reply_text(f"⚠️ Failed to generate speech: <code>{safe_err}</code>", parse_mode=ParseMode.HTML)
     finally:
         await asyncio.to_thread(_cleanup, tmp)
 
@@ -354,7 +357,8 @@ async def cb_tts(client: Client, callback: CallbackQuery):
             )
             await callback.edit_message_text("✅ Audio generated successfully!")
         except Exception as exc:
-            await callback.message.reply_text(f"⚠️ Generation failed: {exc}")
+            safe_err = html.escape(redact_secrets(str(exc)))
+            await callback.message.reply_text(f"⚠️ Generation failed: <code>{safe_err}</code>", parse_mode=ParseMode.HTML)
         finally:
             await asyncio.to_thread(_cleanup, tmp)
             _voice_sessions.pop(key, None)
@@ -366,6 +370,8 @@ async def cb_tts(client: Client, callback: CallbackQuery):
 @app.on_message(filters.command("voiceall"))
 async def cmd_voiceall(client: Client, message: Message):
     await _init_voices()
+    if not _voices:
+        return await message.reply_text("⚠️ Voice list is temporarily unavailable. Try again shortly.")
 
     sorted_voices = sorted(_voices, key=lambda v: v["short_name"])
     lines = [

@@ -13,6 +13,7 @@ All commands accept reply, @username, or user‑ID, with graceful usage hints.
 """
 
 import asyncio
+import html
 from typing import Optional
 
 from pyrogram import filters, enums
@@ -81,7 +82,7 @@ async def _info(msg: Message, text: str):
     await msg.reply_text(text)
 
 def _format_success(action: str, chat: Message, uid: int, name: str, title: Optional[str] = None) -> str:
-    chat_name = chat.chat.title or "this chat"
+    chat_name = html.escape(chat.chat.title or "this chat")
     user_m    = mention(uid, name)
     if chat.from_user:
         admin_m = mention(chat.from_user.id, chat.from_user.first_name)
@@ -90,12 +91,12 @@ def _format_success(action: str, chat: Message, uid: int, name: str, title: Opti
     else:
         admin_m = "Admin"
     text = (
-        f"» {action} ᴀ ᴜsᴇʀ ɪɴ {chat_name}\n"
+        f"» {html.escape(action)} ᴀ ᴜsᴇʀ ɪɴ {chat_name}\n"
         f" ᴜsᴇʀ  : {user_m}\n"
         f" ᴀᴅᴍɪɴ : {admin_m}"
     )
     if title:
-        text += f"\nTitle: {title}"
+        text += f"\nTitle: {html.escape(title)}"
     return text
 
 # ────────────────────────────────────────────────────────────
@@ -236,7 +237,7 @@ async def tempadmin_command(client, message: Message):
         if not user:
             return await message.reply_text("I cannot promote a channel or anonymous admin.")
         time_arg = message.command[1]
-        title    = message.text.partition(time_arg)[2].strip() or None
+        title    = (message.text or message.caption or "").partition(time_arg)[2].strip() or None
     else:
         try:
             user = await client.get_users(message.command[1])
@@ -245,7 +246,7 @@ async def tempadmin_command(client, message: Message):
         if not user:
             return await message.reply_text("I can’t find that user.")
         time_arg = message.command[2]
-        title    = message.text.partition(time_arg)[2].strip() or None
+        title    = (message.text or message.caption or "").partition(time_arg)[2].strip() or None
 
     delta = parse_time(time_arg)
     if not delta or delta.total_seconds() <= 0:

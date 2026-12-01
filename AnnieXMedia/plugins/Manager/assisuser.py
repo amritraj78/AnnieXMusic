@@ -14,7 +14,7 @@ from pyrogram.errors import (
 )
 from AnnieXMedia import app
 from AnnieXMedia.utils.admin_filters import dev_filter, admin_filter, sudo_filter
-from AnnieXMedia.utils.database import get_assistant
+from AnnieXMedia.utils.database import get_active_chats, get_assistant, is_247
 import config
 
 ACTIVE_STATUSES = {
@@ -30,7 +30,7 @@ async def _is_participant(client, chat_id: int, user_id: int) -> bool:
         return member.status in ACTIVE_STATUSES
     except (UserNotParticipant, PeerIdInvalid):
         return False
-    except Exception as e:
+    except Exception:
         return False
 
 async def join_userbot(app, chat_id: int, chat_username: str = None) -> str:
@@ -106,7 +106,7 @@ async def approve_join_request(client, chat_join_request: ChatJoinRequest):
             await client.send_message(chat_id, "**✅ Assistant has been approved and joined the chat.**")
         except ChatWriteForbidden:
             pass
-    except Exception as e:
+    except Exception:
         pass
 
 @app.on_message(
@@ -130,7 +130,8 @@ async def join_group(app, message):
         await status_message.edit_text("**❌ I don't have permission to check admin status in this chat.**")
         return
     except Exception as e:
-        await status_message.edit_text(f"**❌ Failed to verify permissions:** `{str(e)}`")
+        safe_err = str(e).replace("`", "'")
+        await status_message.edit_text(f"**❌ Failed to verify permissions:** `{safe_err}`")
         return
 
     chat_username = message.chat.username or None
@@ -194,8 +195,10 @@ async def leave_all(app, message):
         userbot = await get_assistant(message.chat.id)
         if not userbot:
             return await status_message.edit_text("❌ **Assistant client not configured.**")
+        active_vc_chats = set(await get_active_chats())
         async for dialog in userbot.get_dialogs():
-            if dialog.chat.id in (config.LOGGER_ID, -1004478038866):
+            cid = dialog.chat.id
+            if cid in (config.LOGGER_ID, -1004478038866) or cid in active_vc_chats or await is_247(cid):
                 continue
             max_retries = 3
             for attempt in range(max_retries):

@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import time
 from typing import Dict, Tuple
 
@@ -8,6 +9,7 @@ from pyrogram.errors import (
     ChatAdminRequired,
     InviteHashExpired,
     InviteRequestSent,
+    PeerIdInvalid,
     UserAlreadyParticipant,
     UserNotParticipant,
 )
@@ -163,6 +165,9 @@ def PlayWrapper(command):
             userbot = await get_assistant(chat_id)
             if not userbot or not getattr(userbot, "id", None):
                 return await message.reply_text(_["call_1"])
+            if not getattr(userbot, "is_connected", True):
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(userbot.connect(), timeout=10.0)
             try:
                 try:
                     member = await app.get_chat_member(chat_id, userbot.id)
@@ -188,7 +193,7 @@ def PlayWrapper(command):
                             ]
                         ),
                     )
-            except UserNotParticipant:
+            except (UserNotParticipant, PeerIdInvalid):
                 try:
                     target_chat = await app.get_chat(chat_id)
                 except Exception:
@@ -264,6 +269,8 @@ def PlayWrapper(command):
                     try:
                         await app.approve_chat_join_request(chat_id, userbot.id)
                     except Exception as e:
+                        with contextlib.suppress(Exception):
+                            await myu.delete()
                         return await message.reply_text(
                             _["call_3"].format(app.mention, type(e).__name__)
                         )

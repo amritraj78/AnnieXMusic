@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 from datetime import datetime
+import html
 import aiohttp
 from pyrogram import Client, filters, enums
 from pyrogram.types import Message
@@ -44,9 +45,10 @@ async def handwrite(_, message: Message):
         )
 
     user_mention = message.from_user.mention if message.from_user else "User"
+    bot_user = html.escape(app.username or BOT_USERNAME or "")
     caption = (
         f"📝 𝒮𝓊𝒸𝒸𝑒𝓈𝓈!\n\n"
-        f"✨ 𝒲𝓇𝒾𝓉𝓉𝑒𝓃 𝒷𝓎: [𝐀𝐍𝐍𝐈𝐄](https://t.me/{app.username or BOT_USERNAME})\n"
+        f"✨ 𝒲𝓇𝒾𝓉𝓉𝑒𝓃 𝒷𝓎: <a href=\"https://t.me/{bot_user}\">𝐀𝐍𝐍𝐈𝐄</a>\n"
         f"🥀 𝑅𝑒𝓆𝓊𝑒𝓈𝓉𝑒𝒹 𝒷𝓎: {user_mention}"
     )
 
@@ -56,9 +58,16 @@ async def handwrite(_, message: Message):
         pass
 
     try:
-        await message.reply_photo(photo=image_url, caption=caption)
+        await message.reply_photo(
+            photo=image_url,
+            caption=caption,
+            parse_mode=enums.ParseMode.HTML,
+        )
     except Exception:
-        await message.reply_text(f"{caption}\n\n{image_url}")
+        await message.reply_text(
+            f"{caption}\n\n{html.escape(image_url)}",
+            parse_mode=enums.ParseMode.HTML,
+        )
 
 
 @app.on_message(filters.command("day"))

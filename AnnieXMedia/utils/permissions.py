@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import datetime as dt
+import html
 from typing import Tuple, Optional
 
 from pyrogram import Client
@@ -15,7 +16,8 @@ from AnnieXMedia.logging import LOGGER
 # tiny util
 # ────────────────────────────────────────────────────────────
 def mention(user_id: int, name: str) -> str:
-    return f"[{name}](tg://user?id={user_id})"
+    safe_name = html.escape(str(name or "User"))
+    return f"<a href='tg://user?id={int(user_id)}'>{safe_name}</a>"
 
 
 # ────────────────────────────────────────────────────────────

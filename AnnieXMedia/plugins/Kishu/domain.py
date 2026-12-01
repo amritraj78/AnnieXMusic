@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import ipaddress
 import json
 import socket
@@ -116,4 +117,5 @@ async def domain_lookup(_, message):
         return await status.edit("⚠️ Failed to retrieve WHOIS data.")
 
     response = await format_info(data, domain_name)
-    await status.edit(response)
+    with contextlib.suppress(Exception):
+        await status.edit(response)

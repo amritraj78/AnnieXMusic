@@ -6,7 +6,7 @@ import html
 import os
 import re
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 import aiofiles
 import aiohttp
@@ -382,23 +382,37 @@ async def _download_http_audio(
 
     try:
         session = await get_http_session()
-        async with session.get(
-            stream_url,
-            headers=headers,
-            allow_redirects=True,
-            timeout=aiohttp.ClientTimeout(total=90),
-        ) as resp:
-            if resp.status not in (200, 206):
+        current_url = stream_url
+        total = 0
+        for _hop in range(5):
+            if not await is_safe_http_url(current_url):
                 return None
-            total = 0
-            async with aiofiles.open(part_path, "wb") as f:
-                async for chunk in resp.content.iter_chunked(CHUNK_SIZE):
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > 256 * 1024 * 1024:
-                        raise ValueError("Remote audio exceeded 256MB safety limit")
-                    await f.write(chunk)
+            async with session.get(
+                current_url,
+                headers=headers,
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=90),
+            ) as resp:
+                if resp.status in (301, 302, 303, 307, 308):
+                    loc = resp.headers.get("Location")
+                    if not loc:
+                        return None
+                    current_url = urljoin(current_url, loc)
+                    continue
+                if resp.status not in (200, 206):
+                    return None
+                total = 0
+                async with aiofiles.open(part_path, "wb") as f:
+                    async for chunk in resp.content.iter_chunked(CHUNK_SIZE):
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > 256 * 1024 * 1024:
+                            raise ValueError("Remote audio exceeded 256MB safety limit")
+                        await f.write(chunk)
+                break
+        else:
+            return None
         if total < 16384:
             await asyncio.to_thread(lambda: os.remove(part_path) if os.path.exists(part_path) else None)
             return None

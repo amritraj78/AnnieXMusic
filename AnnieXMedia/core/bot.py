@@ -38,7 +38,7 @@ class MusicBotClient(Client):
             api_id=config.API_ID,
             api_hash=config.API_HASH,
             bot_token=config.BOT_TOKEN,
-            workers=16,
+            workers=8,
             max_concurrent_transmissions=4,
         )
         self.id = 0

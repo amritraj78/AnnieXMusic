@@ -9,7 +9,7 @@ import asyncio
 import pyshorteners
 
 
-shortener = pyshorteners.Shortener()
+shortener = pyshorteners.Shortener(timeout=8)
 
 
 def _shorten_sync(link: str) -> list[tuple[str, str]]:

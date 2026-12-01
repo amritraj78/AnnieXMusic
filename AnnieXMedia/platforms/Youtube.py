@@ -205,7 +205,7 @@ class YouTubeAPI:
         ds = int(time_to_seconds(dt)) if dt else 0
         thumb = (
             info.get("thumbnail")
-            or info.get("thumbnails", [{}])[-1].get("url", "")
+            or (info.get("thumbnails") or [{}])[-1].get("url", "")
         ).split("?")[0]
 
         return info.get("title", ""), dt, ds, thumb, info.get("id", "")
@@ -225,7 +225,7 @@ class YouTubeAPI:
         info = await self._fetch_video_info(self._prepare_link(link, videoid))
         return (
             info.get("thumbnail")
-            or info.get("thumbnails", [{}])[-1].get("url", "")
+            or (info.get("thumbnails") or [{}])[-1].get("url", "")
         ).split("?")[0] if info else ""
 
     async def _fetch_oembed_info(self, url: str) -> Optional[Dict]:
@@ -301,7 +301,7 @@ class YouTubeAPI:
 
         thumb = (
             info.get("thumbnail")
-            or info.get("thumbnails", [{}])[-1].get("url", "")
+            or (info.get("thumbnails") or [{}])[-1].get("url", "")
         ).split("?")[0]
 
         details = {

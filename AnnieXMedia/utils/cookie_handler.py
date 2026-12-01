@@ -8,7 +8,6 @@ from urllib.parse import urlsplit
 
 from config import COOKIE_URL
 from AnnieXMedia.core.security import fetch_url_limited
-from AnnieXMedia.utils.errors import capture_internal_err
 
 COOKIE_PATH = Path("AnnieXMedia/assets/cookies.txt")
 _NETSCAPE_HEADERS = ("# Netscape", "# HTTP Cookie File")
@@ -61,7 +60,6 @@ def resolve_raw_cookie_url(url: str) -> str:
     return url
 
 
-@capture_internal_err
 async def fetch_and_store_cookies():
     if not COOKIE_URL:
         if is_valid_cookie_file(COOKIE_PATH):
