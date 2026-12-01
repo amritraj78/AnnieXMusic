@@ -63,7 +63,7 @@ async def _read_http_request(
 ) -> Optional[Tuple[str, str, str, Dict[str, str], bytes]]:
     try:
         line = await asyncio.wait_for(reader.readline(), timeout=5.0)
-    except (asyncio.TimeoutError, asyncio.LimitOverrunError):
+    except (asyncio.TimeoutError, asyncio.LimitOverrunError, ValueError):
         return None
     if not line:
         return None
@@ -82,7 +82,7 @@ async def _read_http_request(
     for _ in range(64):
         try:
             header_line = await asyncio.wait_for(reader.readline(), timeout=2.0)
-        except (asyncio.TimeoutError, asyncio.LimitOverrunError):
+        except (asyncio.TimeoutError, asyncio.LimitOverrunError, ValueError):
             return None
         if not header_line or header_line in (b"\r\n", b"\n", b""):
             break
@@ -200,10 +200,11 @@ async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWr
             try:
                 code, payload = await handle_api_request(method, path, query_str, headers, body_bytes)
             except Exception as api_exc:
-                log.warning(f"API handler error on {path}: {api_exc}")
                 with contextlib.suppress(Exception):
                     from AnnieXMedia.core.self_heal import report_and_heal_error
+                    from AnnieXMedia.core.security import redact_secrets
 
+                    log.warning(f"API handler error on {path}: {redact_secrets(str(api_exc))[:220]}")
                     report_and_heal_error(api_exc, source=f"api:{path}")
                 code, payload = 500, {"error": "Internal server error."}
             body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
@@ -262,9 +263,10 @@ async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWr
     finally:
         try:
             writer.close()
-            await writer.wait_closed()
+            await asyncio.wait_for(writer.wait_closed(), timeout=2.0)
         except Exception:
-            pass
+            with contextlib.suppress(Exception):
+                writer.transport.abort()
 
 
 async def start_web_server(port: int = None):

@@ -110,7 +110,13 @@ SPOTIFY_ARTIST_IMG_URL = SPOTIFY_ALBUM_IMG_URL = SPOTIFY_PLAYLIST_IMG_URL = YOUT
 # ── Helpers ────────────────────────────────────────────────────────────────────
 def time_to_seconds(time: str) -> int:
     try:
-        return sum(int(float(x)) * 60**i for i, x in enumerate(reversed(str(time).split(":"))))
+        factors = (1, 60, 3600, 86400)
+        parts = list(reversed(str(time).split(":")))
+        total = 0
+        for i, x in enumerate(parts):
+            mult = factors[i] if i < len(factors) else 86400 * (60 ** (i - 3))
+            total += int(float(x)) * mult
+        return total
     except Exception:
         return 0
 

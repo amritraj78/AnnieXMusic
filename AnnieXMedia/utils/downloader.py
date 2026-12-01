@@ -5,6 +5,8 @@ import glob
 import html
 import os
 import re
+import shutil
+import tempfile
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import quote, urljoin
 
@@ -67,11 +69,16 @@ def get_cookie_file() -> Optional[str]:
 def find_cached_file(video_id: str, media_type: str = "audio") -> Optional[str]:
     if not video_id:
         return None
-    exts = ("mp4", "mkv", "webm") if media_type == "video" else ("mp3", "m4a", "webm", "mp4", "mkv")
-    for ext in exts:
-        path = f"{DOWNLOAD_DIR}/{video_id}.{ext}"
-        if os.path.exists(path):
-            return path
+    if media_type == "video":
+        candidates = [f"{DOWNLOAD_DIR}/{video_id}.v.{ext}" for ext in ("mp4", "mkv", "webm")]
+    else:
+        candidates = [f"{DOWNLOAD_DIR}/{video_id}.{ext}" for ext in ("mp3", "m4a", "webm", "ogg", "mp4", "mkv")]
+    for path in candidates:
+        try:
+            if os.path.isfile(path) and os.path.getsize(path) >= 2048:
+                return path
+        except OSError:
+            continue
     return None
 
 
@@ -92,41 +99,130 @@ def get_ytdlp_base_opts() -> Dict[str, object]:
         "cachedir": str(CACHE_DIR),
         "ignoreerrors": False,
         "merge_output_format": "mp4",
+        "max_filesize": 512 * 1024 * 1024,
     }
     if cookiefile := get_cookie_file():
         opts["cookiefile"] = cookiefile
     return opts
 
 
-async def download_file(url: str, out_path: str) -> Optional[str]:
+async def _stream_http_to_file(
+    url: str,
+    out_path: str,
+    headers: Optional[Dict[str, str]] = None,
+    max_bytes: int = 512 * 1024 * 1024,
+    min_bytes: int = 4096,
+    timeout_sec: int = 120,
+) -> Optional[str]:
+    """Stream HTTP(S) media safely (per-hop SSRF check, size bounds, atomic rename, cancel cleanup)."""
     if not url or not await is_safe_http_url(url):
         return None
-    os.makedirs(os.path.dirname(out_path) or DOWNLOAD_DIR, exist_ok=True)
+    await asyncio.to_thread(os.makedirs, os.path.dirname(out_path) or DOWNLOAD_DIR, exist_ok=True)
     part_path = f"{out_path}.part"
+    succeeded = False
     try:
         session = await get_http_session()
-        async with session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as resp:
-            if resp.status != 200:
+        current_url = url
+        total = 0
+        for _hop in range(5):
+            if not await is_safe_http_url(current_url):
                 return None
-            total = 0
-            async with aiofiles.open(part_path, "wb") as f:
-                async for chunk in resp.content.iter_chunked(CHUNK_SIZE):
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > 512 * 1024 * 1024:
-                        raise ValueError("Remote media exceeded 512MB limit")
-                    await f.write(chunk)
-        if total < 4096:
-            with contextlib.suppress(OSError):
-                os.remove(part_path)
+            async with session.get(
+                current_url,
+                headers=headers,
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=timeout_sec),
+            ) as resp:
+                if resp.status in (301, 302, 303, 307, 308):
+                    loc = resp.headers.get("Location")
+                    if not loc:
+                        return None
+                    current_url = urljoin(current_url, loc)
+                    continue
+                if resp.status not in (200, 206):
+                    return None
+                total = 0
+                async with aiofiles.open(part_path, "wb") as f:
+                    async for chunk in resp.content.iter_chunked(CHUNK_SIZE):
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > max_bytes:
+                            raise ValueError("Remote media exceeded safety limit")
+                        await f.write(chunk)
+                break
+        else:
             return None
-        os.replace(part_path, out_path)
-        return out_path if os.path.exists(out_path) else None
+        if total < min_bytes:
+            return None
+        await asyncio.to_thread(os.replace, part_path, out_path)
+        exists = await asyncio.to_thread(os.path.exists, out_path)
+        succeeded = bool(exists)
+        return out_path if exists else None
+    except asyncio.CancelledError:
+        raise
     except Exception:
-        with contextlib.suppress(OSError):
-            if os.path.exists(part_path):
-                os.remove(part_path)
+        return None
+    finally:
+        if not succeeded:
+            with contextlib.suppress(OSError):
+                if await asyncio.to_thread(os.path.exists, part_path):
+                    await asyncio.to_thread(os.remove, part_path)
+
+
+async def download_file(url: str, out_path: str) -> Optional[str]:
+    return await _stream_http_to_file(
+        url,
+        out_path,
+        max_bytes=512 * 1024 * 1024,
+        min_bytes=4096,
+        timeout_sec=120,
+    )
+
+
+async def _poll_api_download(
+    poll_url: str,
+    vid: str,
+    is_video: bool,
+    allowed_exts: Tuple[str, ...],
+    default_ext: str,
+) -> Optional[str]:
+    try:
+        session = await get_http_session()
+        retries = 0
+        transient_errs = 0
+        while retries < 45:
+            retries += 1
+            async with session.get(poll_url, timeout=aiohttp.ClientTimeout(total=15)) as r:
+                if r.status in (429, 500, 502, 503, 504) and transient_errs < 3:
+                    transient_errs += 1
+                    await asyncio.sleep(1.5 * transient_errs)
+                    continue
+                if r.status != 200:
+                    return None
+                try:
+                    data = await r.json(content_type=None)
+                except Exception:
+                    return None
+                if not isinstance(data, dict):
+                    return None
+                status = str(data.get("status", "")).lower()
+                if status == "downloading":
+                    await asyncio.sleep(1.0)
+                    continue
+                if status != "done":
+                    return None
+                dl_url = data.get("link")
+                fmt = sanitize_ext(
+                    f"x.{data.get('format', default_ext)}",
+                    allowed=allowed_exts,
+                    default=default_ext,
+                )
+                suffix = ".v" if is_video else ""
+                out_path = f"{DOWNLOAD_DIR}/{vid}{suffix}.{fmt}"
+                return await download_file(dl_url, out_path)
+        return None
+    except Exception:
         return None
 
 
@@ -137,35 +233,13 @@ async def api_download_audio(link: str) -> Optional[str]:
     if not vid:
         return None
     poll_url = f"{API_URL}/song/{vid}?api={API_KEY}"
-    try:
-        session = await get_http_session()
-        retries = 0
-        while retries < 45:
-            retries += 1
-            async with session.get(poll_url, timeout=aiohttp.ClientTimeout(total=15)) as r:
-                if r.status != 200:
-                    return None
-                try:
-                    data = await r.json()
-                except Exception:
-                    return None
-                status = str(data.get("status", "")).lower()
-                if status == "downloading":
-                    await asyncio.sleep(1.0)
-                    continue
-                if status != "done":
-                    return None
-                dl_url = data.get("link")
-                fmt = sanitize_ext(
-                    f"x.{data.get('format', 'webm')}",
-                    allowed=("mp3", "m4a", "webm", "ogg", "opus", "mp4"),
-                    default="webm",
-                )
-                out_path = f"{DOWNLOAD_DIR}/{vid}.{fmt}"
-                return await download_file(dl_url, out_path)
-        return None
-    except Exception:
-        return None
+    return await _poll_api_download(
+        poll_url,
+        vid,
+        is_video=False,
+        allowed_exts=("mp3", "m4a", "webm", "ogg", "opus", "mp4"),
+        default_ext="webm",
+    )
 
 
 async def api_download_video(link: str) -> Optional[str]:
@@ -175,54 +249,61 @@ async def api_download_video(link: str) -> Optional[str]:
     if not vid:
         return None
     poll_url = f"{VIDEO_API_URL}/video/{vid}?api={API_KEY}"
+    return await _poll_api_download(
+        poll_url,
+        vid,
+        is_video=True,
+        allowed_exts=("mp4", "mkv", "webm"),
+        default_ext="mp4",
+    )
+
+
+def _is_valid_completed_media(path: str) -> bool:
+    if not path:
+        return False
+    low = os.path.basename(path).lower()
+    if ".part" in low or low.endswith((".tgpart", ".ytdl", ".temp", ".json")):
+        return False
     try:
-        session = await get_http_session()
-        retries = 0
-        while retries < 45:
-            retries += 1
-            async with session.get(poll_url, timeout=aiohttp.ClientTimeout(total=15)) as r:
-                if r.status != 200:
-                    return None
-                try:
-                    data = await r.json()
-                except Exception:
-                    return None
-                status = str(data.get("status", "")).lower()
-                if status == "downloading":
-                    await asyncio.sleep(1.0)
-                    continue
-                if status != "done":
-                    return None
-                dl_url = data.get("link")
-                fmt = sanitize_ext(
-                    f"x.{data.get('format', 'mp4')}",
-                    allowed=("mp4", "mkv", "webm"),
-                    default="mp4",
-                )
-                out_path = f"{DOWNLOAD_DIR}/{vid}.{fmt}"
-                return await download_file(dl_url, out_path)
-        return None
-    except Exception:
-        return None
+        return os.path.isfile(path) and os.path.getsize(path) >= 2048
+    except OSError:
+        return False
 
 
-def get_final_path_from_info(info: Optional[Dict], vid_override: Optional[str] = None) -> Optional[str]:
+def get_final_path_from_info(
+    info: Optional[Dict],
+    vid_override: Optional[str] = None,
+    search_dir: str = DOWNLOAD_DIR,
+) -> Optional[str]:
     if not isinstance(info, dict):
         return None
+    req_dls = info.get("requested_downloads")
+    if isinstance(req_dls, list):
+        for item in req_dls:
+            fp = item.get("filepath") if isinstance(item, dict) else None
+            if isinstance(fp, str) and _is_valid_completed_media(fp):
+                return fp
+
     vid = vid_override or info.get("id")
     if not vid:
         return None
     ext = info.get("ext")
     if ext:
-        p = f"{DOWNLOAD_DIR}/{vid}.{ext}"
-        if os.path.exists(p):
+        p = os.path.join(search_dir, f"{vid}.{ext}")
+        if _is_valid_completed_media(p):
             return p
-    matches = sorted(
-        glob.glob(f"{DOWNLOAD_DIR}/{vid}.*"),
-        key=os.path.getmtime,
-        reverse=True,
-    )
-    return matches[0] if matches else None
+
+    raw_matches = glob.glob(os.path.join(search_dir, f"{glob.escape(str(vid))}.*"))
+    candidates = []
+    for mp in raw_matches:
+        if not _is_valid_completed_media(mp):
+            continue
+        try:
+            candidates.append((os.path.getmtime(mp), mp))
+        except OSError:
+            continue
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1] if candidates else None
 
 
 _NOISE_BRACKETS_RE = re.compile(
@@ -374,53 +455,16 @@ async def _download_http_audio(
 ) -> Optional[str]:
     safe_vid = sanitize_id_token(vid)
     safe_ext = sanitize_ext(f"x.{ext}", allowed=("mp3", "m4a", "webm", "ogg", "opus", "mp4"), default="mp3")
-    if not stream_url or not safe_vid or not await is_safe_http_url(stream_url):
+    if not stream_url or not safe_vid:
         return None
-    await asyncio.to_thread(os.makedirs, DOWNLOAD_DIR, exist_ok=True)
-    out_path = f"{DOWNLOAD_DIR}/{safe_vid}.{safe_ext}"
-    part_path = f"{out_path}.part"
-
-    try:
-        session = await get_http_session()
-        current_url = stream_url
-        total = 0
-        for _hop in range(5):
-            if not await is_safe_http_url(current_url):
-                return None
-            async with session.get(
-                current_url,
-                headers=headers,
-                allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=90),
-            ) as resp:
-                if resp.status in (301, 302, 303, 307, 308):
-                    loc = resp.headers.get("Location")
-                    if not loc:
-                        return None
-                    current_url = urljoin(current_url, loc)
-                    continue
-                if resp.status not in (200, 206):
-                    return None
-                total = 0
-                async with aiofiles.open(part_path, "wb") as f:
-                    async for chunk in resp.content.iter_chunked(CHUNK_SIZE):
-                        if not chunk:
-                            break
-                        total += len(chunk)
-                        if total > 256 * 1024 * 1024:
-                            raise ValueError("Remote audio exceeded 256MB safety limit")
-                        await f.write(chunk)
-                break
-        else:
-            return None
-        if total < 16384:
-            await asyncio.to_thread(lambda: os.remove(part_path) if os.path.exists(part_path) else None)
-            return None
-        await asyncio.to_thread(os.replace, part_path, out_path)
-        return out_path if os.path.exists(out_path) else None
-    except Exception:
-        await asyncio.to_thread(lambda: os.remove(part_path) if os.path.exists(part_path) else None)
-        return None
+    return await _stream_http_to_file(
+        stream_url,
+        f"{DOWNLOAD_DIR}/{safe_vid}.{safe_ext}",
+        headers=headers,
+        max_bytes=256 * 1024 * 1024,
+        min_bytes=16384,
+        timeout_sec=90,
+    )
 
 
 async def _download_audius_track(vid: str, track: Dict) -> Optional[str]:
@@ -518,7 +562,8 @@ async def _search_jiosaavn_best(
             if not isinstance(song, dict):
                 continue
             dl_urls = song.get("downloadUrl") or []
-            best_dl = dl_urls[-1].get("url") if isinstance(dl_urls, list) and dl_urls else None
+            last_item = dl_urls[-1] if isinstance(dl_urls, list) and dl_urls else None
+            best_dl = last_item.get("url") if isinstance(last_item, dict) else None
             if not best_dl:
                 continue
             try:
@@ -526,10 +571,11 @@ async def _search_jiosaavn_best(
             except (ValueError, TypeError):
                 dur = 0
             title = html.unescape(str(song.get("name") or ""))
-            artists_obj = (song.get("artists") or {}).get("primary") or []
+            artists_raw = song.get("artists")
+            artists_obj = (artists_raw.get("primary") or []) if isinstance(artists_raw, dict) else []
             artist = ", ".join(
                 html.unescape(str(a.get("name") or ""))
-                for a in artists_obj[:3]
+                for a in (artists_obj[:3] if isinstance(artists_obj, list) else ())
                 if isinstance(a, dict)
             )
             sc = _score_track_candidate(q, raw_title, title, dur, artist)
@@ -539,7 +585,7 @@ async def _search_jiosaavn_best(
         if best and best[0] >= 2.0:
             return best
 
-    if best is not None:
+    if best is not None and best[0] >= 0.0:
         return best
 
     # 2. Backup: official www.jiosaavn.com search -> generateAuthToken for top match
@@ -705,7 +751,8 @@ def _dailymotion_fallback_sync(
 
     dl_opts = get_ytdlp_base_opts()
     dl_opts.pop("cookiefile", None)
-    dl_opts["outtmpl"] = f"{DOWNLOAD_DIR}/{vid}.%(ext)s"
+    vid_tag = f"{vid}.v" if media_type == "video" else vid
+    dl_opts["outtmpl"] = f"{DOWNLOAD_DIR}/{vid_tag}.%(ext)s"
     dl_opts["format"] = (
         "bestaudio/best"
         if media_type == "audio"
@@ -714,7 +761,7 @@ def _dailymotion_fallback_sync(
     try:
         with YoutubeDL(dl_opts) as ydl:
             info = ydl.extract_info(best[1], download=True)
-            return get_final_path_from_info(info, vid_override=vid)
+            return get_final_path_from_info(info, vid_override=vid_tag)
     except Exception as e:
         LOGGER.warning(f"Dailymotion {media_type} fallback error for {vid}: {e}")
         return None
@@ -766,33 +813,47 @@ async def _fallback_download_audio(vid: str, title: str) -> Optional[Tuple[str, 
     return None
 
 
-def download_with_ytdlp_sync(link: str, fmt: str) -> Optional[str]:
+def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio") -> Optional[str]:
     base_opts = get_ytdlp_base_opts()
     has_cookies = "cookiefile" in base_opts
     client_profiles = [None, ["web", "tv"]] if has_cookies else [None, ["android_vr"]]
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+    work_dir = tempfile.mkdtemp(dir=CACHE_DIR, prefix="ytdl_")
 
     last_err: Optional[Exception] = None
-    for players in client_profiles:
-        opts = dict(base_opts)
-        opts["format"] = fmt
-        if players:
-            opts["extractor_args"] = {"youtube": {"player_client": players}}
-        try:
-            with YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(link, download=True)
-                path = get_final_path_from_info(info)
-                if path:
-                    return path
-        except Exception as e:
-            last_err = e
-            err_low = str(e).lower()
-            if not has_cookies and players is not None and ("sign in" in err_low or "not a bot" in err_low or "cookies" in err_low):
-                break
+    try:
+        for players in client_profiles:
+            opts = dict(base_opts)
+            opts["format"] = fmt
+            opts["outtmpl"] = f"{work_dir}/%(id)s.%(ext)s"
+            if players:
+                opts["extractor_args"] = {"youtube": {"player_client": players}}
+            try:
+                with YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(link, download=True)
+                    src_path = get_final_path_from_info(info, search_dir=work_dir)
+                    if src_path:
+                        vid_id = extract_video_id(link) or (info.get("id") if isinstance(info, dict) else "") or "media"
+                        ext = sanitize_ext(os.path.splitext(src_path)[1].lstrip(".") or ("mp4" if media_type == "video" else "webm"))
+                        suffix = ".v" if media_type == "video" else ""
+                        dest_path = os.path.join(DOWNLOAD_DIR, f"{vid_id}{suffix}.{ext}")
+                        if os.path.exists(dest_path) and os.path.getsize(dest_path) >= 2048:
+                            return dest_path
+                        shutil.move(src_path, dest_path)
+                        return dest_path
+            except Exception as e:
+                last_err = e
+                err_low = str(e).lower()
+                if not has_cookies and players is None and ("sign in" in err_low or "not a bot" in err_low or "cookies" in err_low):
+                    break
 
-    LOGGER.warning(
-        f"yt-dlp download error for {link}: {last_err or 'no downloadable format found'}"
-    )
-    return None
+        LOGGER.warning(
+            f"yt-dlp download error for {link}: {last_err or 'no downloadable format found'}"
+        )
+        return None
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 async def run_with_semaphore(coro):
@@ -802,7 +863,7 @@ async def run_with_semaphore(coro):
 
 async def run_sync_with_semaphore(func, *args):
     async with SEM:
-        return await asyncio.to_thread(func, *args)
+        return await asyncio.wait_for(asyncio.to_thread(func, *args), timeout=180.0)
 
 
 async def deduplicate_download(key: str, runner):
@@ -816,7 +877,7 @@ async def deduplicate_download(key: str, runner):
 
     if existing_fut is not None:
         try:
-            return await existing_fut
+            return await asyncio.shield(existing_fut)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -883,7 +944,7 @@ async def _download_with_fallback(
     api_coro,
 ) -> Optional[str]:
     ytdlp_task = asyncio.create_task(
-        run_sync_with_semaphore(download_with_ytdlp_sync, link, fmt)
+        run_sync_with_semaphore(download_with_ytdlp_sync, link, fmt, media_type)
     )
     api_task = asyncio.create_task(api_coro) if api_coro is not None else None
     if api_task:
@@ -915,6 +976,7 @@ async def _download_with_fallback(
                                 download_with_ytdlp_sync,
                                 f"https://www.youtube.com/watch?v={alt_vid}",
                                 fmt,
+                                media_type,
                             )
                             if alt_path:
                                 log_download_source(title, "YouTube-Alt")
@@ -941,15 +1003,18 @@ async def _download_with_fallback(
 
 
 async def yt_dlp_download(link: str, type: str, title: str = "") -> Optional[str]:
+    if not link or not await is_safe_http_url(link):
+        return None
     vid = extract_video_id(link)
     if cached := find_cached_file(vid, media_type=type):
         if title:
             LOGGER.info(f"Track '{title}' - Served from cache")
         return cached
 
+    dedup_id = vid or link
     if type == "audio":
         return await deduplicate_download(
-            f"audio:{link}",
+            f"audio:{dedup_id}",
             lambda: _download_with_fallback(
                 link,
                 "bestaudio[ext=webm][acodec=opus]/bestaudio/best",
@@ -962,7 +1027,7 @@ async def yt_dlp_download(link: str, type: str, title: str = "") -> Optional[str
 
     if type == "video":
         return await deduplicate_download(
-            f"video:{link}",
+            f"video:{dedup_id}",
             lambda: _download_with_fallback(
                 link,
                 "(bestvideo[height<=?720][width<=?1280][ext=mp4]/bestvideo[height<=?720])+(bestaudio[ext=m4a]/bestaudio)/best[height<=?720]/best",

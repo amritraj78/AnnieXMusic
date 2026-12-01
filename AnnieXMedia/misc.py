@@ -13,6 +13,7 @@ from .logging import LOGGER
 SUDOERS = filters.user()
 COMMANDERS = [ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER]
 HAPP = None
+db = {}
 _boot_ = time.time()
 
 def is_heroku():
@@ -27,18 +28,28 @@ def dbb():
 async def sudo():
     global SUDOERS
     SUDOERS.add(OWNER_ID)
-    sudoersdb = mongodb.sudoers
-    data = await sudoersdb.find_one({"sudo": "sudo"}) or {}
-    sudoers = data.get("sudoers", [])
+    try:
+        sudoersdb = mongodb.sudoers
+        data = await sudoersdb.find_one({"sudo": "sudo"}) or {}
+        raw_sudo = data.get("sudoers")
+        sudoers = list(raw_sudo) if isinstance(raw_sudo, (list, tuple, set)) else []
 
-    if OWNER_ID not in sudoers:
-        sudoers.append(OWNER_ID)
-        await sudoersdb.update_one(
-            {"sudo": "sudo"}, {"$set": {"sudoers": sudoers}}, upsert=True
-        )
+        if OWNER_ID not in sudoers:
+            sudoers.append(OWNER_ID)
+            await sudoersdb.update_one(
+                {"sudo": "sudo"}, {"$set": {"sudoers": sudoers}}, upsert=True
+            )
 
-    for user_id in sudoers:
-        SUDOERS.add(user_id)
+        for user_id in sudoers:
+            SUDOERS.add(user_id)
+    except Exception as exc:
+        LOGGER(__name__).warning(f"Sudoers DB fallback to OWNER_ID ({type(exc).__name__})")
+        try:
+            from AnnieXMedia.core.self_heal import report_and_heal_error
+
+            report_and_heal_error(exc, source="sudo_boot")
+        except Exception:
+            pass
 
     LOGGER(__name__).info("sᴜᴅᴏ ᴜsᴇʀs ᴅᴏɴᴇ..")
 

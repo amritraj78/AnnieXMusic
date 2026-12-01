@@ -5,6 +5,8 @@ from pyrogram import filters
 from pyrogram.types import Message
 
 from AnnieXMedia import app
+from AnnieXMedia.core.prefetch import schedule_prefetch_next
+from AnnieXMedia.core.vc_state import schedule_snapshot_save
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils.decorators import AdminRightsCheck
 from AnnieXMedia.utils.inline import close_markup
@@ -29,6 +31,8 @@ async def admins(Client, message: Message, _, chat_id):
         return await message.reply_text(_["admin_15"], reply_markup=close_markup(_))
     random.shuffle(check)
     check.insert(0, popped)
+    schedule_snapshot_save(chat_id, force=True)
+    schedule_prefetch_next(chat_id)
     user_mention = message.from_user.mention if message.from_user else "Admin"
     await message.reply_text(
         _["admin_16"].format(user_mention), reply_markup=close_markup(_)

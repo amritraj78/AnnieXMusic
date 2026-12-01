@@ -79,40 +79,43 @@ async def init():
     except Exception as e:
         LOGGER("AnnieXMedia").warning(f"Failed to preload banned users: {e}")
 
-    await acquire_instance_lease()
-    await app.start()
-    for all_module in ALL_MODULES:
-        importlib.import_module("AnnieXMedia.plugins" + all_module)
-
-    LOGGER("AnnieXMedia.plugins").info("ᴀɴɴɪᴇ's ᴍᴏᴅᴜʟᴇs ʟᴏᴀᴅᴇᴅ...")
-
-    await StreamController.start()
-    await userbot.start()
-
+    cleanup_task = None
     try:
-        await StreamController.stream_call("http://docs.evostream.com/sample_content/assets/sintel1m720p.mp4")
-    except NoActiveGroupCall:
-        LOGGER("AnnieXMedia").warning(
-            "Voice chat in LOGGER_ID is not active. Group calls will be joined on-demand."
+        await acquire_instance_lease()
+        await app.start()
+        for all_module in ALL_MODULES:
+            importlib.import_module("AnnieXMedia.plugins" + all_module)
+
+        LOGGER("AnnieXMedia.plugins").info("ᴀɴɴɪᴇ's ᴍᴏᴅᴜʟᴇs ʟᴏᴀᴅᴇᴅ...")
+
+        await StreamController.start()
+        await userbot.start()
+
+        try:
+            await StreamController.stream_call("http://docs.evostream.com/sample_content/assets/sintel1m720p.mp4")
+        except NoActiveGroupCall:
+            LOGGER("AnnieXMedia").warning(
+                "Voice chat in LOGGER_ID is not active. Group calls will be joined on-demand."
+            )
+        except Exception as e:
+            detail = f"{type(e).__name__}: {e}".strip(": ") if str(e).strip() else type(e).__name__
+            LOGGER("AnnieXMedia").warning(f"Initial logger call test skipped: {detail}")
+
+        await StreamController.decorators()
+        start_self_heal()
+        spawn_task(restore_vc_sessions(), name="vc_auto_resume")
+        cleanup_task = asyncio.create_task(_periodic_storage_cleanup())
+        LOGGER("AnnieXMedia").info(
+            "\x41\x6e\x6e\x69\x65\x20\x4d\x75\x73\x69\x63\x20\x52\x6f\x62\x6f\x74\x20\x53\x74\x61\x72\x74\x65\x64\x20\x53\x75\x63\x63\x65\x73\x73\x66\x75\x6c\x6c\x79\x2e\x2e\x2e"
         )
-    except Exception as e:
-        detail = f"{type(e).__name__}: {e}".strip(": ") if str(e).strip() else type(e).__name__
-        LOGGER("AnnieXMedia").warning(f"Initial logger call test skipped: {detail}")
-
-    await StreamController.decorators()
-    start_self_heal()
-    spawn_task(restore_vc_sessions(), name="vc_auto_resume")
-    cleanup_task = asyncio.create_task(_periodic_storage_cleanup())
-    LOGGER("AnnieXMedia").info(
-        "\x41\x6e\x6e\x69\x65\x20\x4d\x75\x73\x69\x63\x20\x52\x6f\x62\x6f\x74\x20\x53\x74\x61\x72\x74\x65\x64\x20\x53\x75\x63\x63\x65\x73\x73\x66\x75\x6c\x6c\x79\x2e\x2e\x2e"
-    )
-    try:
         await idle()
     finally:
-        cleanup_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await cleanup_task
-        await stop_self_heal()
+        if cleanup_task is not None:
+            cleanup_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await cleanup_task
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(stop_self_heal(), timeout=5.0)
         for step in (
             StreamController.stop,
             app.stop,
@@ -122,7 +125,7 @@ async def init():
             stop_web_server,
         ):
             with contextlib.suppress(Exception):
-                await step()
+                await asyncio.wait_for(step(), timeout=6.0)
         await release_instance_lease()
         LOGGER("AnnieXMedia").info("sᴛᴏᴘᴘɪɴɢ ᴀɴɴɪᴇ ᴍᴜsɪᴄ ʙᴏᴛ ...")
 

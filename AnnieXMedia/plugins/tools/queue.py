@@ -4,7 +4,7 @@ import html
 import os
 
 from pyrogram import filters
-from pyrogram.errors import FloodWait
+from pyrogram.errors import FloodWait, MessageIdInvalid, MessageNotModified
 from pyrogram.types import CallbackQuery, InputMediaPhoto, Message
 
 import config
@@ -120,19 +120,26 @@ async def get_queue(client, message: Message, _):
                     if basic.get((chat_id, videoid)) and db.get(chat_id):
                         if await is_music_playing(chat_id):
                             try:
+                                cur = (db.get(chat_id) or [None])[0]
+                                if not isinstance(cur, dict):
+                                    break
                                 buttons = queue_markup(
                                     _,
                                     DUR,
                                     "c" if cplay else "g",
                                     videoid,
-                                    seconds_to_min(db[chat_id][0]["played"]),
-                                    db[chat_id][0]["dur"],
+                                    seconds_to_min(cur.get("played", 0)),
+                                    cur.get("dur", "0:00"),
                                 )
                                 await mystic.edit_reply_markup(reply_markup=buttons)
                             except FloodWait as fw:
                                 await asyncio.sleep(min(int(fw.value), 60))
-                            except Exception:
+                            except MessageNotModified:
                                 pass
+                            except MessageIdInvalid:
+                                break
+                            except Exception:
+                                break
                         else:
                             pass
                     else:
@@ -186,12 +193,15 @@ async def queued_tracks(client, CallbackQuery: CallbackQuery, _):
         pass
     msg = ""
     for j, x in enumerate(got, 1):
+        safe_x_title = html.escape(str(x.get("title") or "Unknown"))
+        safe_x_dur = html.escape(str(x.get("dur") or "0:00"))
+        safe_x_by = str(x.get("by") or "User")
         if j == 1:
-            msg += f'Streaming :\n\n✨ Title : {x["title"]}\nDuration : {x["dur"]}\nBy : {x["by"]}\n\n'
+            msg += f'Streaming :\n\n✨ Title : {safe_x_title}\nDuration : {safe_x_dur}\nBy : {safe_x_by}\n\n'
         elif j == 2:
-            msg += f'Queued :\n\n✨ Title : {x["title"]}\nDuration : {x["dur"]}\nBy : {x["by"]}\n\n'
+            msg += f'Queued :\n\n✨ Title : {safe_x_title}\nDuration : {safe_x_dur}\nBy : {safe_x_by}\n\n'
         else:
-            msg += f'✨ Title : {x["title"]}\nDuration : {x["dur"]}\nBy : {x["by"]}\n\n'
+            msg += f'✨ Title : {safe_x_title}\nDuration : {safe_x_dur}\nBy : {safe_x_by}\n\n'
     if "Queued" in msg and len(msg) >= 950:
         if "✨" in msg:
             msg = msg.replace("✨", "")

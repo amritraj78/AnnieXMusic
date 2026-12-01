@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import contextlib
 import html
 from pyrogram import filters
 from pyrogram.types import Message
@@ -84,15 +85,24 @@ async def authusers(client, message: Message, _):
         text = _["auth_7"].format(html.escape(message.chat.title or "Chat"))
         for umm in _wtf:
             _umm = await get_authuser(message.chat.id, umm)
-            user_id = _umm["auth_user_id"]
-            admin_id = _umm["admin_id"]
-            admin_name = html.escape(str(_umm["admin_name"] or "Admin"))
+            if not isinstance(_umm, dict):
+                continue
+            user_id = _umm.get("auth_user_id")
+            admin_id = _umm.get("admin_id")
+            if user_id is None or admin_id is None:
+                continue
+            admin_name = html.escape(str(_umm.get("admin_name") or "Admin"))
             try:
                 user = html.escape((await app.get_users(user_id)).first_name or str(user_id))
                 j += 1
             except Exception:
                 continue
-            text += f"{j}➤ {user}[<code>{user_id}</code>]\n"
-            text += f"   {_['auth_8']} {admin_name}[<code>{admin_id}</code>]\n\n"
-        await mystic.edit_text(text, reply_markup=close_markup(_))
+            entry = (
+                f"{j}➤ {user}[<code>{user_id}</code>]\n"
+                f"   {_['auth_8']} {admin_name}[<code>{admin_id}</code>]\n\n"
+            )
+            if len(text) + len(entry) < 3900:
+                text += entry
+        with contextlib.suppress(Exception):
+            await mystic.edit_text(text, reply_markup=close_markup(_))
     

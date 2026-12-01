@@ -1,11 +1,13 @@
 # Authored By Certified Coders © 2025
 """Shared assistant membership check & auto-invite helper for Mini App and auto-resume."""
 import asyncio
+import contextlib
 from typing import Optional, Tuple
 
 from pyrogram.enums import ChatMemberStatus
 from pyrogram.errors import (
     ChatAdminRequired,
+    FloodWait,
     InviteHashExpired,
     InviteRequestSent,
     UserAlreadyParticipant,
@@ -27,24 +29,49 @@ async def _approve_join(chat_id: int, user_id: int) -> Tuple[bool, Optional[str]
         return False, f"Failed to approve assistant join request ({type(exc).__name__})."
 
 
-async def ensure_assistant_in_chat(chat_id: int) -> Tuple[bool, Optional[str]]:
-    """Ensure the assigned assistant userbot is present (auto-inviting if missing)."""
+async def _ensure_ub_connected(userbot) -> None:
+    if not getattr(userbot, "is_connected", False):
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(userbot.connect(), timeout=12.0)
+
+
+async def ensure_assistant_in_chat(chat_id: int, _allow_failover: bool = True) -> Tuple[bool, Optional[str]]:
+    """Ensure the assigned assistant userbot is present (auto-unbanning, switching, or inviting if needed)."""
     userbot = await get_assistant(chat_id)
     if not userbot or not getattr(userbot, "id", None):
         return False, "No assistant account is available right now."
 
     try:
         member = await app.get_chat_member(chat_id, userbot.id)
-        if member.status in (ChatMemberStatus.BANNED, ChatMemberStatus.RESTRICTED):
-            return False, (
-                f"Assistant (@{getattr(userbot, 'username', None) or userbot.id}) is banned or "
-                "restricted in that group. Please unban it first."
-            )
-        try:
-            await userbot.resolve_peer(chat_id)
-        except Exception:
-            pass
-        return True, None
+        is_non_member = member.status == ChatMemberStatus.LEFT or (
+            member.status == ChatMemberStatus.RESTRICTED
+            and getattr(member, "is_member", True) is False
+        )
+        if member.status == ChatMemberStatus.BANNED:
+            unbanned = False
+            with contextlib.suppress(Exception):
+                await app.unban_chat_member(chat_id, userbot.id)
+                unbanned = True
+            if not unbanned and _allow_failover:
+                from AnnieXMedia.utils.database import _healthy_assistant_slots, set_calls_assistant
+
+                if len(_healthy_assistant_slots()) > 1:
+                    await set_calls_assistant(chat_id)
+                    other = await get_assistant(chat_id)
+                    if other is not None and getattr(other, "id", None) != userbot.id:
+                        return await ensure_assistant_in_chat(chat_id, _allow_failover=False)
+            if not unbanned:
+                return False, (
+                    f"Assistant (@{getattr(userbot, 'username', None) or userbot.id}) is banned or "
+                    "restricted in that group. Please unban it first."
+                )
+            is_non_member = True
+
+        if not is_non_member:
+            await _ensure_ub_connected(userbot)
+            with contextlib.suppress(Exception):
+                await userbot.resolve_peer(chat_id)
+            return True, None
     except ChatAdminRequired:
         return False, "Bot needs admin permission to invite its assistant to Voice Chat."
     except UserNotParticipant:
@@ -53,15 +80,15 @@ async def ensure_assistant_in_chat(chat_id: int) -> Tuple[bool, Optional[str]]:
         # Proceed to invite fallback if member probe failed transiently
         pass
 
+    await _ensure_ub_connected(userbot)
     invitelink: Optional[str] = None
+    used_cached = False
     try:
         target_chat = await app.get_chat(chat_id)
         if getattr(target_chat, "username", None):
             invitelink = str(target_chat.username)
-            try:
+            with contextlib.suppress(Exception):
                 await userbot.resolve_peer(invitelink)
-            except Exception:
-                pass
     except Exception:
         pass
 
@@ -69,6 +96,7 @@ async def ensure_assistant_in_chat(chat_id: int) -> Tuple[bool, Optional[str]]:
         cached_link = _invite_links.get(chat_id)
         if isinstance(cached_link, str) and cached_link:
             invitelink = cached_link
+            used_cached = True
         else:
             try:
                 invitelink = await app.export_chat_invite_link(chat_id)
@@ -80,41 +108,47 @@ async def ensure_assistant_in_chat(chat_id: int) -> Tuple[bool, Optional[str]]:
     if invitelink and invitelink.startswith("https://t.me/+"):
         invitelink = invitelink.replace("https://t.me/+", "https://t.me/joinchat/", 1)
 
-    try:
-        await asyncio.sleep(0.5)
-        await userbot.join_chat(invitelink)
-    except UserAlreadyParticipant:
-        pass
-    except InviteHashExpired:
-        _invite_links.pop(chat_id, None)
+    for attempt in range(2):
         try:
-            invitelink = await app.export_chat_invite_link(chat_id)
-            if invitelink and invitelink.startswith("https://t.me/+"):
-                invitelink = invitelink.replace("https://t.me/+", "https://t.me/joinchat/", 1)
+            await asyncio.sleep(0.5)
             await userbot.join_chat(invitelink)
+            break
         except UserAlreadyParticipant:
-            pass
+            break
         except InviteRequestSent:
             ok_req, err_req = await _approve_join(chat_id, userbot.id)
             if not ok_req:
                 return False, err_req
+            break
+        except FloodWait as fw:
+            wait_s = int(getattr(fw, "value", 0) or 0)
+            if attempt == 0 and wait_s <= 8:
+                await asyncio.sleep(max(wait_s, 1) + 0.5)
+                continue
+            return False, f"Rate limited while joining group ({wait_s}s)."
         except Exception as exc:
+            _invite_links.pop(chat_id, None)
+            if attempt == 0 and (isinstance(exc, InviteHashExpired) or used_cached or "INVITE_HASH" in type(exc).__name__.upper()):
+                used_cached = False
+                try:
+                    invitelink = await app.export_chat_invite_link(chat_id)
+                    if invitelink and invitelink.startswith("https://t.me/+"):
+                        invitelink = invitelink.replace("https://t.me/+", "https://t.me/joinchat/", 1)
+                    continue
+                except Exception as refresh_exc:
+                    return False, f"Assistant could not join chat ({type(refresh_exc).__name__})."
+            with contextlib.suppress(Exception):
+                from AnnieXMedia.core.self_heal import report_and_heal_error
+
+                report_and_heal_error(exc, source="assistant_join", chat_id=chat_id)
             return False, f"Assistant could not join chat ({type(exc).__name__})."
-    except InviteRequestSent:
-        ok_req, err_req = await _approve_join(chat_id, userbot.id)
-        if not ok_req:
-            return False, err_req
-    except Exception as exc:
-        return False, f"Assistant could not join group ({type(exc).__name__})."
 
     if invitelink:
         if len(_invite_links) > 2048:
             _invite_links.clear()
         _invite_links[chat_id] = invitelink
 
-    try:
+    with contextlib.suppress(Exception):
         await userbot.resolve_peer(chat_id)
-    except Exception:
-        pass
 
     return True, None

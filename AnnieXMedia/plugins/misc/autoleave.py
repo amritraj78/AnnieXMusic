@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Optional
 
 from pyrogram.enums import ChatType
+from pyrogram.errors import FloodWait
 
 import config
 from AnnieXMedia import app
@@ -23,7 +24,7 @@ async def auto_leave():
 
             for num in list(assistants):
                 client = await get_client(num)
-                if not client:
+                if not client or not getattr(client, "is_connected", False):
                     continue
                 left = 0
                 try:
@@ -42,6 +43,12 @@ async def auto_leave():
                                     try:
                                         await client.leave_chat(i.chat.id)
                                         left += 1
+                                    except FloodWait as fw:
+                                        wait_s = int(getattr(fw, "value", 0) or 0)
+                                        if wait_s <= 15:
+                                            await asyncio.sleep(max(wait_s, 1))
+                                            continue
+                                        break
                                     except Exception:
                                         continue
                 except Exception:

@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import asyncio
 import html
 from pyrogram import Client, errors
 from pyrogram.enums import ChatMemberStatus
@@ -81,7 +82,19 @@ class MusicBotClient(Client):
             LOGGER(__name__).debug(f"Bot command menu registration skipped: {redact_secrets(str(exc))}")
 
     async def start(self):
-        await super().start()
+        for attempt in range(3):
+            try:
+                await super().start()
+                break
+            except errors.FloodWait as fw:
+                wait_s = int(getattr(fw, "value", 0) or 0)
+                if attempt >= 2 or wait_s > 20:
+                    raise
+                await asyncio.sleep(max(wait_s, 1) + 0.5)
+            except (asyncio.TimeoutError, OSError, errors.RPCError):
+                if attempt >= 2:
+                    raise
+                await asyncio.sleep(2.0 * (attempt + 1))
         me = await self.get_me()
         self.username, self.id = me.username, me.id
         self.name = f"{me.first_name} {me.last_name or ''}".strip()

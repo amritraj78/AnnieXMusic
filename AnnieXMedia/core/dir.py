@@ -20,7 +20,7 @@ def _collect_queued_paths() -> set[str]:
         for q in list(db.values()):
             if not isinstance(q, list):
                 continue
-            for entry in q:
+            for entry in list(q):
                 if not isinstance(entry, dict):
                     continue
                 for key in ("file", "speed_path"):
@@ -45,9 +45,10 @@ def prune_storage_cache(
     folders = [DOWNLOAD_DIR, CACHE_DIR, COUPLE_DIR]
     if os.path.isdir(PLAYBACK_DIR):
         try:
-            for sub in os.scandir(PLAYBACK_DIR):
-                if sub.is_dir():
-                    folders.append(sub.path)
+            with os.scandir(PLAYBACK_DIR) as subs:
+                for sub in subs:
+                    if sub.is_dir():
+                        folders.append(sub.path)
         except OSError:
             pass
 
@@ -56,30 +57,35 @@ def prune_storage_cache(
             continue
         age_limit = 172800 if folder == COUPLE_DIR else max_age_seconds
         try:
-            for entry in os.scandir(folder):
-                if not entry.is_file() or entry.name.endswith(".part") or entry.name.endswith(".tgpart"):
-                    continue
-                try:
-                    from AnnieXMedia.core.track_cache import is_path_pinned
-
-                    if is_path_pinned(entry.path):
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if (
+                        not entry.is_file()
+                        or ".part" in entry.name
+                        or entry.name.endswith((".tgpart", ".ytdl", ".temp"))
+                    ):
                         continue
-                except Exception:
-                    pass
-                if os.path.realpath(entry.path) in queued_paths:
-                    continue
-                try:
-                    st = entry.stat()
-                except OSError:
-                    continue
-                if now - st.st_mtime > age_limit:
                     try:
-                        os.remove(entry.path)
-                        removed += 1
-                    except OSError:
+                        from AnnieXMedia.core.track_cache import is_path_pinned
+
+                        if is_path_pinned(entry.path):
+                            continue
+                    except Exception:
                         pass
-                else:
-                    files.append((st.st_mtime, st.st_size, entry.path))
+                    if os.path.realpath(entry.path) in queued_paths:
+                        continue
+                    try:
+                        st = entry.stat()
+                    except OSError:
+                        continue
+                    if now - st.st_mtime > age_limit:
+                        try:
+                            os.remove(entry.path)
+                            removed += 1
+                        except OSError:
+                            pass
+                    else:
+                        files.append((st.st_mtime, st.st_size, entry.path))
         except OSError:
             continue
 

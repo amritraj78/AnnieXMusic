@@ -4,6 +4,7 @@ import contextlib
 import html
 import os
 import time
+import uuid
 from datetime import datetime, timedelta
 from typing import Optional, Union
 
@@ -196,6 +197,10 @@ class Call:
         self._locks: dict[int, asyncio.Lock] = {}
         self._bg_tasks: set[asyncio.Task] = set()
         self._last_transition_ts: dict[int, float] = {}
+        self._fail_streaks: dict[int, int] = {}
+
+    def _bot_username(self) -> str:
+        return getattr(app, "username", None) or config.BOT_USERNAME
 
     def _mark_transition(self, chat_id: int) -> None:
         if len(self._last_transition_ts) > 2048:
@@ -281,11 +286,11 @@ class Call:
             LOGGER(__name__).warning(
                 f"Retrying group call join in {chat_id} after {_format_call_error(first_exc)[:180]}"
             )
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(assistant.leave_call(chat_id), timeout=5.0)
             if _UNMUTE_ERRORS and isinstance(first_exc, _UNMUTE_ERRORS):
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(assistant.unmute(chat_id), timeout=5.0)
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(assistant.leave_call(chat_id), timeout=5.0)
             await asyncio.sleep(1.0)
             await self._prepare_ub_for_call(ub, chat_id)
             await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
@@ -302,21 +307,37 @@ class Call:
         return lock
 
     async def _abort_failed_track(self, client, chat_id: int, pop_front: bool = True) -> None:
+        if len(self._fail_streaks) > 2048:
+            self._fail_streaks.pop(next(iter(self._fail_streaks)), None)
+        streak = self._fail_streaks.get(chat_id, 0) + 1
+        self._fail_streaks[chat_id] = streak
+
         check = db.get(chat_id)
         if await get_loop(chat_id) > 0:
             await set_loop(chat_id, 0)
         autoplay_on = await is_autoplay(chat_id)
+
+        async def _stop_aborted_call() -> None:
+            self._fail_streaks.pop(chat_id, None)
+            await _clear_(chat_id)
+            autoend.pop(chat_id, None)
+            if chat_id in self.active_calls:
+                if client is not None:
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(client.leave_call(chat_id), timeout=5.0)
+                self.active_calls.discard(chat_id)
+
+        # Prevent infinite Autoplay/retry error loops if VC or downloader fails repeatedly
+        if client is None or streak >= 2:
+            if check and pop_front:
+                popped = check.pop(0)
+                await auto_clean(popped)
+            await _stop_aborted_call()
+            return
+
         if not pop_front:
             if not check and not autoplay_on:
-                await _clear_(chat_id)
-                autoend.pop(chat_id, None)
-                if chat_id in self.active_calls:
-                    try:
-                        await asyncio.wait_for(client.leave_call(chat_id), timeout=5.0)
-                    except Exception:
-                        pass
-                    finally:
-                        self.active_calls.discard(chat_id)
+                await _stop_aborted_call()
                 return
             spawn_task(self.play(client, chat_id), name=f"retry_play_{chat_id}")
             return
@@ -327,15 +348,7 @@ class Call:
             if check:
                 popped = check.pop(0)
                 await auto_clean(popped)
-            await _clear_(chat_id)
-            autoend.pop(chat_id, None)
-            if chat_id in self.active_calls:
-                try:
-                    await asyncio.wait_for(client.leave_call(chat_id), timeout=5.0)
-                except Exception:
-                    pass
-                finally:
-                    self.active_calls.discard(chat_id)
+            await _stop_aborted_call()
             return
         spawn_task(self.play(client, chat_id), name=f"retry_play_{chat_id}")
 
@@ -377,7 +390,7 @@ class Call:
                 self.active_calls.discard(chat_id)
                 return
             try:
-                await assistant.leave_call(chat_id)
+                await asyncio.wait_for(assistant.leave_call(chat_id), timeout=5.0)
             except Exception:
                 pass
             finally:
@@ -421,26 +434,31 @@ class Call:
         if assistant is None:
             return []
         participants = await assistant.get_participants(chat_id)
-        return [p.user_id for p in participants if not p.is_muted]
+        return [
+            p.user_id
+            for p in participants
+            if not getattr(p, "muted", getattr(p, "is_muted", False))
+        ]
 
     @capture_internal_err
     async def seek_stream(self, chat_id: int, file_path: str, to_seek: str, duration: str, mode: str) -> None:
-        assistant = await group_assistant(self, chat_id)
-        if assistant is None:
-            return
-        self._mark_transition(chat_id)
-        ffmpeg_params = f"-ss {to_seek} -to {duration}"
-        is_video = mode == "video"
-        stream = dynamic_media_stream(
-            path=file_path,
-            video=is_video,
-            ffmpeg_params=ffmpeg_params,
-            chat_id=chat_id,
-        )
-        await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
-        self._mark_transition(chat_id)
-        if db.get(chat_id) and isinstance(db[chat_id][0], dict):
-            db[chat_id][0]["played_started_at"] = time.time()
+        async with self._lock_for(chat_id):
+            assistant = await group_assistant(self, chat_id)
+            if assistant is None:
+                return
+            self._mark_transition(chat_id)
+            ffmpeg_params = f"-ss {to_seek} -to {duration}"
+            is_video = mode == "video"
+            stream = dynamic_media_stream(
+                path=file_path,
+                video=is_video,
+                ffmpeg_params=ffmpeg_params,
+                chat_id=chat_id,
+            )
+            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+            self._mark_transition(chat_id)
+            if db.get(chat_id) and isinstance(db[chat_id][0], dict):
+                db[chat_id][0]["played_started_at"] = time.time()
 
     @capture_internal_err
     async def apply_audio_settings(
@@ -473,7 +491,12 @@ class Call:
             file_path = str(track.get("speed_path") or track.get("file") or "")
             vidid = str(track.get("vidid") or "")
             is_video = str(track.get("streamtype") or "audio") == "video"
-            if "vid_" in file_path and is_valid_vidid(vidid):
+            if "live_" in file_path and vidid:
+                n, live_link = await YouTube.video(vidid, True)
+                if n == 0 or not live_link:
+                    raise AssistantErr("Could not reload live stream for audio settings.")
+                file_path = live_link
+            elif "vid_" in file_path and is_valid_vidid(vidid):
                 dl_path, _ = await YouTube.download(
                     vidid, None, video=is_video, videoid=vidid, title=str(track.get("title") or "")
                 )
@@ -522,83 +545,93 @@ class Call:
         if not (0.5 <= spd <= 2.0):
             raise AssistantErr("Speed must be between 0.5x and 2.0x.")
 
-        assistant = await group_assistant(self, chat_id)
-        base = os.path.basename(file_path)
-        chatdir = os.path.join("playback", str(spd))
-        os.makedirs(chatdir, exist_ok=True)
-        out = os.path.join(chatdir, base)
-        is_video = playing[0].get("streamtype") == "video"
+        async with self._lock_for(chat_id):
+            assistant = await group_assistant(self, chat_id)
+            if assistant is None:
+                raise AssistantErr("No assistant connected.")
+            base = os.path.basename(file_path)
+            chatdir = os.path.join("playback", str(spd))
+            await asyncio.to_thread(os.makedirs, chatdir, exist_ok=True)
+            out = os.path.join(chatdir, base)
+            is_video = playing[0].get("streamtype") == "video"
 
-        if not os.path.exists(out):
-            part_out = f"{out}.part.{os.getpid()}"
-            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", file_path]
-            if is_video:
-                cmd.extend(["-filter:v", f"setpts={1.0 / spd:.4f}*PTS"])
-            cmd.extend(["-filter:a", f"atempo={spd}", part_out])
+            if not os.path.exists(out):
+                stem, ext = os.path.splitext(out)
+                part_out = f"{stem}.part.{uuid.uuid4().hex[:8]}{ext or '.mp3'}"
+                cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", file_path]
+                if is_video:
+                    cmd.extend(["-filter:v", f"setpts={1.0 / spd:.4f}*PTS"])
+                cmd.extend(["-filter:a", f"atempo={spd}", part_out])
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
+                proc = await asyncio.create_subprocess_exec(
+                    *cmd,
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                try:
+                    _, stderr = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+                except asyncio.TimeoutError:
+                    with contextlib.suppress(Exception):
+                        proc.kill()
+                        await proc.communicate()
+                    if os.path.exists(part_out):
+                        with contextlib.suppress(OSError):
+                            os.remove(part_out)
+                    raise AssistantErr("Audio speed processing timed out.")
+
+                if proc.returncode != 0 or not os.path.exists(part_out):
+                    if os.path.exists(part_out):
+                        with contextlib.suppress(OSError):
+                            os.remove(part_out)
+                    err_txt = stderr.decode("utf-8", errors="ignore")[:200] if stderr else "Unknown ffmpeg error"
+                    raise AssistantErr(f"Speed conversion failed: {err_txt}")
+                await asyncio.to_thread(os.replace, part_out, out)
+
+            dur_res = await asyncio.to_thread(check_duration, out)
             try:
-                _, stderr = await asyncio.wait_for(proc.communicate(), timeout=120.0)
-            except asyncio.TimeoutError:
-                proc.kill()
-                await proc.communicate()
-                if os.path.exists(part_out):
-                    os.remove(part_out)
-                raise AssistantErr("Audio speed processing timed out.")
+                dur = int(float(dur_res))
+            except (ValueError, TypeError):
+                dur = 0
+            cur_speed = float(playing[0].get("speed") or 1.0)
+            base_played = int(float(playing[0].get("played") or 0) * cur_speed)
+            played, con_seconds = speed_converter(base_played, spd)
+            duration_min = seconds_to_min(dur)
+            ffmpeg_params = (
+                f"-ss {played} -to {duration_min}"
+                if duration_min not in ("-", "00:00") and played != "-"
+                else None
+            )
+            stream = dynamic_media_stream(path=out, video=is_video, ffmpeg_params=ffmpeg_params, chat_id=chat_id)
 
-            if proc.returncode != 0 or not os.path.exists(part_out):
-                if os.path.exists(part_out):
-                    os.remove(part_out)
-                err_txt = stderr.decode("utf-8", errors="ignore")[:200] if stderr else "Unknown ffmpeg error"
-                raise AssistantErr(f"Speed conversion failed: {err_txt}")
-            os.replace(part_out, out)
-
-        dur_res = await asyncio.get_running_loop().run_in_executor(None, check_duration, out)
-        try:
-            dur = int(float(dur_res))
-        except (ValueError, TypeError):
-            dur = 0
-        played, con_seconds = speed_converter(playing[0].get("played", 0), spd)
-        duration_min = seconds_to_min(dur)
-        ffmpeg_params = (
-            f"-ss {played} -to {duration_min}"
-            if duration_min not in ("-", "00:00") and played != "-"
-            else None
-        )
-        stream = dynamic_media_stream(path=out, video=is_video, ffmpeg_params=ffmpeg_params, chat_id=chat_id)
-
-        if chat_id in db and db[chat_id] and db[chat_id][0].get("file") == file_path:
-            self._mark_transition(chat_id)
-            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
-            self._mark_transition(chat_id)
-            db[chat_id][0].update({
-                "played": con_seconds,
-                "dur": duration_min,
-                "seconds": dur,
-                "speed_path": out,
-                "speed": spd,
-                "old_dur": db[chat_id][0].get("dur"),
-                "old_second": db[chat_id][0].get("seconds"),
-            })
-        else:
-            raise AssistantErr("Stream mismatch during speedup.")
+            if chat_id in db and db[chat_id] and db[chat_id][0].get("file") == file_path:
+                self._mark_transition(chat_id)
+                await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+                self._mark_transition(chat_id)
+                db[chat_id][0].setdefault("old_dur", db[chat_id][0].get("dur"))
+                db[chat_id][0].setdefault("old_second", db[chat_id][0].get("seconds"))
+                db[chat_id][0].update({
+                    "played": con_seconds,
+                    "played_started_at": time.time(),
+                    "dur": duration_min,
+                    "seconds": dur,
+                    "speed_path": out,
+                    "speed": spd,
+                })
+            else:
+                raise AssistantErr("Stream mismatch during speedup.")
 
 
     async def stream_call(self, link: str) -> None:
         assistant = await group_assistant(self, config.LOGGER_ID)
+        if assistant is None:
+            return
         try:
-            await assistant.play(config.LOGGER_ID, MediaStream(link))
+            await asyncio.wait_for(assistant.play(config.LOGGER_ID, MediaStream(link)), timeout=15.0)
             await asyncio.sleep(8)
         finally:
-            try:
-                await assistant.leave_call(config.LOGGER_ID)
-            except Exception:
-                pass
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(assistant.leave_call(config.LOGGER_ID), timeout=5.0)
 
     def _slot_index_for(self, assistant) -> Optional[int]:
         for idx, slot in enumerate(
@@ -663,6 +696,10 @@ class Call:
                                 LOGGER(__name__).warning(
                                     f"Failover in {chat_id}: switching to assistant slot {self._slot_index_for(failover)}"
                                 )
+                                with contextlib.suppress(Exception):
+                                    from AnnieXMedia.core.assistant_helper import ensure_assistant_in_chat
+
+                                    await ensure_assistant_in_chat(chat_id, _allow_failover=False)
                                 assistant = failover
                                 continue
                         raise AssistantErr(
@@ -675,6 +712,7 @@ class Call:
                     raise AssistantErr(
                         f"ᴜɴᴀʙʟᴇ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ɢʀᴏᴜᴘ ᴄᴀʟʟ.\nRᴇᴀsᴏɴ: {reason}"
                     )
+            self._fail_streaks.pop(chat_id, None)
             self.active_calls.add(chat_id)
             await add_active_chat(chat_id)
             await music_on(chat_id)
@@ -696,6 +734,13 @@ class Call:
             await self._play_unlocked(client, chat_id)
 
     async def _play_unlocked(self, client, chat_id: int) -> None:
+        if client is None:
+            client = await group_assistant(self, chat_id)
+        if client is None:
+            await _clear_(chat_id)
+            self.active_calls.discard(chat_id)
+            return
+
         check = db.get(chat_id)
         popped = None
         loop = await get_loop(chat_id)
@@ -704,7 +749,7 @@ class Call:
                 await _clear_(chat_id)
                 if chat_id in self.active_calls:
                     try:
-                        await client.leave_call(chat_id)
+                        await asyncio.wait_for(client.leave_call(chat_id), timeout=5.0)
                     except Exception:
                         pass
                     finally:
@@ -729,7 +774,7 @@ class Call:
                 await _clear_(chat_id)
                 if chat_id in self.active_calls:
                     try:
-                        await client.leave_call(chat_id)
+                        await asyncio.wait_for(client.leave_call(chat_id), timeout=5.0)
                     except Exception:
                         pass
                     finally:
@@ -739,7 +784,7 @@ class Call:
             try:
                 await _clear_(chat_id)
                 if chat_id in self.active_calls:
-                    await client.leave_call(chat_id)
+                    await asyncio.wait_for(client.leave_call(chat_id), timeout=5.0)
             except Exception:
                 pass
             finally:
@@ -784,6 +829,7 @@ class Call:
                     self._mark_transition(chat_id)
                     if chat_id in db and db[chat_id]:
                         db[chat_id][0]["played_started_at"] = time.time()
+                    self._fail_streaks.pop(chat_id, None)
                 except Exception:
                     with contextlib.suppress(Exception):
                         await app.send_message(original_chat_id, text=_["call_6"])
@@ -797,7 +843,7 @@ class Call:
                         chat_id=original_chat_id,
                         photo=img,
                         caption=_["stream_1"].format(
-                            f"https://t.me/{app.username}?start=info_{videoid}",
+                            f"https://t.me/{self._bot_username()}?start=info_{videoid}",
                             safe_title,
                             check[0]["dur"],
                             user,
@@ -809,7 +855,7 @@ class Call:
                         run = await app.send_message(
                             chat_id=original_chat_id,
                             text=_["stream_1"].format(
-                                f"https://t.me/{app.username}?start=info_{videoid}",
+                                f"https://t.me/{self._bot_username()}?start=info_{videoid}",
                                 safe_title,
                                 check[0]["dur"],
                                 user,
@@ -849,6 +895,7 @@ class Call:
                     self._mark_transition(chat_id)
                     if chat_id in db and db[chat_id]:
                         db[chat_id][0]["played_started_at"] = time.time()
+                    self._fail_streaks.pop(chat_id, None)
                 except Exception:
                     if mystic:
                         with contextlib.suppress(Exception):
@@ -869,7 +916,7 @@ class Call:
                         chat_id=original_chat_id,
                         photo=img,
                         caption=_["stream_1"].format(
-                            f"https://t.me/{app.username}?start=info_{videoid}",
+                            f"https://t.me/{self._bot_username()}?start=info_{videoid}",
                             safe_title,
                             check[0]["dur"],
                             user,
@@ -881,7 +928,7 @@ class Call:
                         run = await app.send_message(
                             chat_id=original_chat_id,
                             text=_["stream_1"].format(
-                                f"https://t.me/{app.username}?start=info_{videoid}",
+                                f"https://t.me/{self._bot_username()}?start=info_{videoid}",
                                 safe_title,
                                 check[0]["dur"],
                                 user,
@@ -900,6 +947,7 @@ class Call:
                     self._mark_transition(chat_id)
                     if chat_id in db and db[chat_id]:
                         db[chat_id][0]["played_started_at"] = time.time()
+                    self._fail_streaks.pop(chat_id, None)
                 except Exception:
                     with contextlib.suppress(Exception):
                         await app.send_message(original_chat_id, text=_["call_6"])
@@ -947,6 +995,7 @@ class Call:
                     self._mark_transition(chat_id)
                     if chat_id in db and db[chat_id]:
                         db[chat_id][0]["played_started_at"] = time.time()
+                    self._fail_streaks.pop(chat_id, None)
                 except Exception:
                     with contextlib.suppress(Exception):
                         await app.send_message(original_chat_id, text=_["call_6"])
@@ -1015,7 +1064,7 @@ class Call:
                             chat_id=original_chat_id,
                             photo=img,
                             caption=_["stream_1"].format(
-                                f"https://t.me/{app.username}?start=info_{videoid}",
+                                f"https://t.me/{self._bot_username()}?start=info_{videoid}",
                                 safe_title,
                                 check[0]["dur"],
                                 user,
@@ -1031,7 +1080,7 @@ class Call:
                                 chat_id=original_chat_id,
                                 photo=img,
                                 caption=_["stream_1"].format(
-                                    f"https://t.me/{app.username}?start=info_{videoid}",
+                                    f"https://t.me/{self._bot_username()}?start=info_{videoid}",
                                     safe_title,
                                     check[0]["dur"],
                                     user,
@@ -1043,7 +1092,7 @@ class Call:
                                 run = await app.send_message(
                                     chat_id=original_chat_id,
                                     text=_["stream_1"].format(
-                                        f"https://t.me/{app.username}?start=info_{videoid}",
+                                        f"https://t.me/{self._bot_username()}?start=info_{videoid}",
                                         safe_title,
                                         check[0]["dur"],
                                         user,
@@ -1055,7 +1104,7 @@ class Call:
                             run = await app.send_message(
                                 chat_id=original_chat_id,
                                 text=_["stream_1"].format(
-                                    f"https://t.me/{app.username}?start=info_{videoid}",
+                                    f"https://t.me/{self._bot_username()}?start=info_{videoid}",
                                     safe_title,
                                     check[0]["dur"],
                                     user,

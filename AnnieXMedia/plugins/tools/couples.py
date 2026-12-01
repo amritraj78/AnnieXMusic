@@ -82,7 +82,10 @@ def _compose_couple_image(p1: Path, p2: Path, out_path: Path):
 
 
 async def generate_image(chat_id: int, uid1: int, uid2: int, date: str) -> str:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        await asyncio.to_thread(OUT_DIR.mkdir, parents=True, exist_ok=True)
+    except Exception:
+        pass
     tok = uuid.uuid4().hex[:8]
     p1 = await safe_photo(uid1, f"pfp1_{chat_id}_{uid1}_{tok}.png")
     p2 = await safe_photo(uid2, f"pfp2_{chat_id}_{uid2}_{tok}.png")
@@ -150,14 +153,7 @@ async def couples_handler(_, message: Message):
         f"💌 **ᴛᴏᴅᴀʏ'ꜱ ᴄᴏᴜᴘʟᴇ:**\n⤷ {user1.mention} 💞 {user2.mention}\n"
         "╚═══✿═══❀═══✿═══╝\n\n"
         f"📅 **ɴᴇxᴛ ꜱᴇʟᴇᴄᴛɪᴏɴ:** `{tomorrow()}`\n\n"
-        "💗 **ᴛᴀɢ ʏᴏʀ ᴄʀᴜꜱʜ — ʏᴏᴜ ᴍɪɢʜᴛ ʙᴇ ɴᴇxᴛ!** 😉" if False else (
-        "💌 **ᴄᴏᴜᴘʟᴇ ᴏꜰ ᴛʜᴇ ᴅᴀʏ!** 💗\n\n"
-        "╔═══✿═══❀═══✿═══╗\n"
-        f"💌 **ᴛᴏᴅᴀʏ'ꜱ ᴄᴏᴜᴘʟᴇ:**\n⤷ {user1.mention} 💞 {user2.mention}\n"
-        "╚═══✿═══❀═══✿═══╝\n\n"
-        f"📅 **ɴᴇxᴛ ꜱᴇʟᴇᴄᴛɪᴏɴ:** `{tomorrow()}`\n\n"
         "💗 **ᴛᴀɢ ʏᴏᴜʀ ᴄʀᴜꜱʜ — ʏᴏᴜ ᴍɪɢʜᴛ ʙᴇ ɴᴇxᴛ!** 😉"
-        )
     )
 
     try:

@@ -121,9 +121,13 @@ async def _invalidate_cached_track(vidid: str, is_video: bool) -> None:
 def find_local_media(vidid: str, is_video: bool = False) -> Optional[str]:
     if not is_valid_vidid(vidid):
         return None
-    exts = ("mp4", "mkv", "webm") if is_video else ("mp3", "m4a", "webm", "ogg", "mp4", "mkv")
-    for ext in exts:
-        path = os.path.join(DOWNLOAD_DIR, f"{vidid}.{ext}")
+    if is_video:
+        exts = ("mp4", "mkv", "webm")
+        candidates = [os.path.join(DOWNLOAD_DIR, f"{vidid}.v.{ext}") for ext in exts]
+    else:
+        exts = ("mp3", "m4a", "webm", "ogg", "mp4", "mkv")
+        candidates = [os.path.join(DOWNLOAD_DIR, f"{vidid}.{ext}") for ext in exts]
+    for path in candidates:
         try:
             if os.path.isfile(path) and os.path.getsize(path) >= 2048:
                 return path
@@ -144,11 +148,13 @@ async def download_from_tg_cache(vidid: str, is_video: bool = False, title: str 
 
     doc = await get_cached_track(vid, is_video=is_video)
     if not doc:
+        stats["misses"] += 1
         return None
 
     from AnnieXMedia import app
 
     if not getattr(app, "id", 0) or not getattr(app, "is_connected", False):
+        stats["misses"] += 1
         return None
 
     key = _cache_key(vid, is_video)
@@ -162,50 +168,50 @@ async def download_from_tg_cache(vidid: str, is_video: bool = False, title: str 
 
     if existing_fut is not None:
         try:
-            return await existing_fut
+            return await asyncio.shield(existing_fut)
         except asyncio.CancelledError:
             raise
         except Exception:
             return None
 
     result_path: Optional[str] = None
+    ext = sanitize_ext(doc.get("ext") or ("mp4" if is_video else "webm"))
+    if ext == "bin":
+        ext = "mp4" if is_video else "webm"
+    suffix = ".v" if is_video else ""
+    final_path = os.path.join(DOWNLOAD_DIR, f"{vid}{suffix}.{ext}")
+    part_path = f"{final_path}.tgpart"
     try:
-        os.makedirs(DOWNLOAD_DIR, exist_ok=True)
-        ext = sanitize_ext(doc.get("ext") or ("mp4" if is_video else "webm"))
-        if ext == "bin":
-            ext = "mp4" if is_video else "webm"
-        final_path = os.path.join(DOWNLOAD_DIR, f"{vid}.{ext}")
-        part_path = f"{final_path}.tgpart"
+        await asyncio.to_thread(os.makedirs, DOWNLOAD_DIR, exist_ok=True)
         dl = await asyncio.wait_for(
             app.download_media(doc["file_id"], file_name=part_path),
             timeout=35.0,
         )
         if dl and os.path.isfile(dl) and os.path.getsize(dl) >= 2048:
-            os.replace(dl, final_path)
+            await asyncio.to_thread(os.replace, dl, final_path)
             result_path = final_path
             stats["tg_hits"] += 1
             log.info(f"⚡ Telegram Cache Hit [{doc.get('title') or title or vid}] ({vid})")
         else:
             with contextlib.suppress(OSError):
                 if dl and os.path.isfile(dl):
-                    os.remove(dl)
+                    await asyncio.to_thread(os.remove, dl)
     except BadRequest as exc:
         log.warning(f"Invalid cached file_id for {vid}, purging stale cache: {exc}")
         await _invalidate_cached_track(vid, is_video)
     except Exception as exc:
         log.debug(f"Telegram cache download skipped for {vid}: {exc}")
     finally:
-        part_cleanup = os.path.join(
-            DOWNLOAD_DIR, f"{vid}.{sanitize_ext(doc.get('ext') or ('mp4' if is_video else 'webm'))}.tgpart"
-        )
         with contextlib.suppress(OSError):
-            if os.path.isfile(part_cleanup):
-                os.remove(part_cleanup)
+            if os.path.isfile(part_path):
+                await asyncio.to_thread(os.remove, part_path)
         if not fut.done():
             fut.set_result(result_path)
         async with _inflight_lock:
             _tg_inflight.pop(key, None)
 
+    if not result_path:
+        stats["misses"] += 1
     return result_path
 
 

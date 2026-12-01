@@ -19,7 +19,7 @@ from AnnieXMedia.core.call import AUDIO_FX_FILTERS, StreamController, get_audio_
 from AnnieXMedia.core.dir import prune_storage_cache
 from AnnieXMedia.core.mongo import mongodb
 from AnnieXMedia.core.prefetch import clean_song_title
-from AnnieXMedia.core.self_heal import get_health_snapshot, run_heal_cycle
+from AnnieXMedia.core.self_heal import get_health_snapshot, report_and_heal_error, run_heal_cycle
 from AnnieXMedia.core.tasks import active_task_count
 from AnnieXMedia.core.track_cache import stats as cache_stats, track_cachedb
 from AnnieXMedia.core.vc_state import get_sleep_remaining, set_sleep_timer
@@ -65,6 +65,29 @@ _LRC_LINE_RE = re.compile(r"^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$")
 _LYRICS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 playlistsdb = mongodb.user_playlists
 _RATE_BUCKETS: Dict[Tuple[Any, str], List[float]] = {}
+_CHAT_ACCESS_CACHE: Dict[Tuple[int, int], Tuple[float, Tuple[bool, bool, str]]] = {}
+_COUNTS_CACHE: Dict[str, Any] = {"ts": 0.0, "users": 0, "chats": 0, "cached": 0}
+_PLAY_LOCKS: Dict[int, asyncio.Lock] = {}
+
+
+def _play_lock_for(chat_id: int) -> asyncio.Lock:
+    if len(_PLAY_LOCKS) > 1024:
+        for k in list(_PLAY_LOCKS.keys()):
+            if not _PLAY_LOCKS[k].locked():
+                _PLAY_LOCKS.pop(k, None)
+    return _PLAY_LOCKS.setdefault(chat_id, asyncio.Lock())
+
+
+def _parse_toggle_target(val: Any, cur: bool) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, str):
+        s = val.strip().lower()
+        if s in ("1", "true", "on", "yes", "enable"):
+            return True
+        if s in ("0", "false", "off", "no", "disable"):
+            return False
+    return not cur
 
 
 def _check_rate_limit(subject: Any, bucket: str, limit: int, window_sec: float = 60.0) -> bool:
@@ -76,6 +99,8 @@ def _check_rate_limit(subject: Any, bucket: str, limit: int, window_sec: float =
         for k in list(_RATE_BUCKETS.keys()):
             if not _RATE_BUCKETS[k] or _RATE_BUCKETS[k][-1] < cutoff:
                 _RATE_BUCKETS.pop(k, None)
+        while len(_RATE_BUCKETS) > 1536:
+            _RATE_BUCKETS.pop(next(iter(_RATE_BUCKETS)), None)
     hits = [ts for ts in _RATE_BUCKETS.get(key, ()) if (now - ts) < window_sec]
     if len(hits) >= limit:
         _RATE_BUCKETS[key] = hits
@@ -121,7 +146,13 @@ def _auth_user(headers: Dict[str, str]) -> Optional[Dict[str, Any]]:
 
 
 async def _is_chat_admin(chat_id: int, user_id: int) -> Tuple[bool, bool, str]:
-    """Return (is_member, can_control, chat_title)."""
+    """Return (is_member, can_control, chat_title) with short TTL cache to prevent RPC floods."""
+    now = time.monotonic()
+    ckey = (int(chat_id), int(user_id))
+    cached = _CHAT_ACCESS_CACHE.get(ckey)
+    if cached and (now - cached[0]) < 20.0:
+        return cached[1]
+
     is_sudo = user_id == config.OWNER_ID or user_id in SUDOERS
     title = f"Chat {chat_id}"
     if not _bot_ready():
@@ -139,16 +170,26 @@ async def _is_chat_admin(chat_id: int, user_id: int) -> Tuple[bool, bool, str]:
     except Exception:
         return is_sudo, is_sudo, title
 
-    if member.status in (ChatMemberStatus.BANNED, ChatMemberStatus.LEFT):
-        return False, False, title
-    if is_sudo or member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
-        return True, True, title
-    if await is_nonadmin_chat(chat_id):
-        return True, True, title
-    token = await int_to_alpha(user_id)
-    if token in await get_authuser_names(chat_id):
-        return True, True, title
-    return True, False, title
+    if (
+        member.status in (ChatMemberStatus.BANNED, ChatMemberStatus.LEFT)
+        or (
+            member.status == ChatMemberStatus.RESTRICTED
+            and getattr(member, "is_member", True) is False
+        )
+    ):
+        res = (False, False, title)
+    elif is_sudo or member.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+        res = (True, True, title)
+    elif await is_nonadmin_chat(chat_id):
+        res = (True, True, title)
+    else:
+        token = await int_to_alpha(user_id)
+        res = (True, token in await get_authuser_names(chat_id), title)
+
+    if len(_CHAT_ACCESS_CACHE) > 2048:
+        _CHAT_ACCESS_CACHE.clear()
+    _CHAT_ACCESS_CACHE[ckey] = (now, res)
+    return res
 
 
 async def get_leaderboard_data(
@@ -188,13 +229,32 @@ async def get_leaderboard_data(
 
 
 def _serialize_track(item: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(item, dict):
+        return {
+            "title": "Unknown",
+            "duration": "0:00",
+            "played": "00:00",
+            "played_sec": 0,
+            "total_sec": 0,
+            "by": "User",
+            "vidid": "",
+            "streamtype": "audio",
+        }
     raw_by = html.unescape(re.sub(r"<[^>]+>", "", str(item.get("by") or "User"))).strip()
+    try:
+        played_sec = max(int(float(item.get("played") or 0)), 0)
+    except (TypeError, ValueError):
+        played_sec = 0
+    try:
+        total_sec = max(int(float(item.get("seconds") or 0)), 0)
+    except (TypeError, ValueError):
+        total_sec = 0
     return {
         "title": str(item.get("title") or "Unknown"),
         "duration": str(item.get("dur") or "0:00"),
-        "played": seconds_to_min(int(item.get("played") or 0)),
-        "played_sec": int(item.get("played") or 0),
-        "total_sec": max(int(item.get("seconds") or 0), 0),
+        "played": seconds_to_min(played_sec),
+        "played_sec": played_sec,
+        "total_sec": total_sec,
         "by": raw_by or "User",
         "vidid": str(item.get("vidid") or ""),
         "streamtype": str(item.get("streamtype") or "audio"),
@@ -207,11 +267,24 @@ async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]
     uid = int(user["id"]) if user else 0
     is_sudo = bool(uid and (uid == config.OWNER_ID or uid in SUDOERS))
 
-    try:
-        served_users = await mongodb.tgusersdb.count_documents({"user_id": {"$gt": 0}})
-        served_chats = await mongodb.chats.count_documents({"chat_id": {"$lt": 0}})
-    except Exception:
-        served_users, served_chats = 0, 0
+    subject = uid or headers.get("x-client-ip") or "anon"
+    if not _check_rate_limit(subject, "overview", 45, 60.0):
+        return 429, {"error": "Polling too fast. Slow down."}
+
+    now_mono = time.monotonic()
+    if (now_mono - float(_COUNTS_CACHE.get("ts") or 0.0)) >= 20.0:
+        try:
+            su, sc, ct = await asyncio.gather(
+                mongodb.tgusersdb.count_documents({"user_id": {"$gt": 0}}),
+                mongodb.chats.count_documents({"chat_id": {"$lt": 0}}),
+                track_cachedb.count_documents({}),
+            )
+            _COUNTS_CACHE.update({"ts": now_mono, "users": int(su), "chats": int(sc), "cached": int(ct)})
+        except Exception:
+            pass
+    served_users = int(_COUNTS_CACHE.get("users") or 0)
+    served_chats = int(_COUNTS_CACHE.get("chats") or 0)
+    cached_tracks = int(_COUNTS_CACHE.get("cached") or 0)
 
     active_ids = list(await get_active_chats())
     sessions: List[Dict[str, Any]] = []
@@ -249,11 +322,6 @@ async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]
                     "can_control": can_ctrl,
                 }
             )
-
-    try:
-        cached_tracks = await track_cachedb.count_documents({})
-    except Exception:
-        cached_tracks = 0
 
     return 200, {
         "authenticated": bool(user),
@@ -298,11 +366,20 @@ async def _handle_search(query_str: str, headers: Dict[str, str]) -> Tuple[int, 
     if len(q) < 2 or len(q) > 120:
         return 400, {"error": "Provide a search query between 2 and 120 characters."}
 
-    try:
-        res = await asyncio.wait_for(VideosSearch(q, limit=6).next(), timeout=10.0)
-        raw_items = res.get("result") or []
-    except Exception as exc:
-        return 502, {"error": f"Search error: {redact_secrets(str(exc))[:200]}"}
+    raw_items = None
+    last_exc = None
+    for attempt in range(2):
+        try:
+            res = await asyncio.wait_for(VideosSearch(q, limit=6).next(), timeout=10.0)
+            raw_items = res.get("result") or []
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt == 0:
+                await asyncio.sleep(0.35)
+    if raw_items is None:
+        report_and_heal_error(last_exc or RuntimeError("Search failed"), source="webapp_search")
+        return 502, {"error": f"Search error: {redact_secrets(str(last_exc))[:200]}"}
 
     tracks = []
     for item in raw_items:
@@ -326,12 +403,12 @@ async def _handle_search(query_str: str, headers: Dict[str, str]) -> Tuple[int, 
 
 
 async def _parse_target_chat(raw_target: Any) -> Optional[int]:
-    if isinstance(raw_target, int):
+    if isinstance(raw_target, int) and not isinstance(raw_target, bool):
         return raw_target
     s = str(raw_target or "").strip()
     if not s:
         return None
-    if s.lstrip("-").isdigit():
+    if re.fullmatch(r"-?\d+", s):
         return int(s)
     if _bot_ready():
         try:
@@ -373,29 +450,29 @@ async def _verify_play_access(
 
 
 async def _send_now_playing_card(
-    chat_id: int, vidid: str, safe_title: str, safe_dur: str, user_mention: str, _lang
+    chat_id: int, vidid: str, raw_title: str, raw_dur: str, user_mention: str, _lang
 ) -> None:
-    """Post the Now Playing stream photo card and attach its reference for live updates."""
+    """Post the Now Playing stream photo card (falling back to text card if media fails)."""
+    bot_user = getattr(app, "username", None) or config.BOT_USERNAME
+    cap = _lang["stream_1"].format(
+        f"https://t.me/{bot_user}?start=info_{vidid}",
+        html.escape(str(raw_title or "Unknown")[:23]),
+        html.escape(str(raw_dur or "0:00")),
+        user_mention,
+    )
+    markup = InlineKeyboardMarkup(stream_markup(_lang, chat_id))
+    run = None
     try:
         img = await get_thumb(vidid)
-        bot_user = getattr(app, "username", None) or config.BOT_USERNAME
-        cap = _lang["stream_1"].format(
-            f"https://t.me/{bot_user}?start=info_{vidid}",
-            safe_title[:23],
-            safe_dur,
-            user_mention,
-        )
-        run = await app.send_photo(
-            chat_id,
-            photo=img,
-            caption=cap,
-            reply_markup=InlineKeyboardMarkup(stream_markup(_lang, chat_id)),
-        )
-        if chat_id in db and db[chat_id]:
-            db[chat_id][0]["mystic"] = run
-            db[chat_id][0]["markup"] = "stream"
+        run = await app.send_photo(chat_id, photo=img, caption=cap, reply_markup=markup)
     except Exception:
-        pass
+        try:
+            run = await app.send_message(chat_id, text=cap, reply_markup=markup)
+        except Exception:
+            return
+    if run and chat_id in db and db[chat_id]:
+        db[chat_id][0]["mystic"] = run
+        db[chat_id][0]["markup"] = "stream"
 
 
 async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
@@ -416,9 +493,10 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
         if not await YouTube.exists(query) or not await is_safe_http_url(query):
             return 400, {"error": "Only public YouTube URLs or song names are supported."}
 
-    resolve_target = hint_vidid if _YOUTUBE_ID_RE.match(hint_vidid) else query
+    use_vid = bool(_YOUTUBE_ID_RE.match(hint_vidid))
+    resolve_target = hint_vidid if use_vid else query
     try:
-        details, vidid = await YouTube.track(resolve_target)
+        details, vidid = await YouTube.track(resolve_target, videoid=True if use_vid else None)
     except Exception:
         return 404, {"error": "Could not resolve track details."}
 
@@ -430,34 +508,61 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
     if dur_sec <= 0 or dur_sec > config.DURATION_LIMIT:
         return 400, {"error": f"Track exceeds duration limit ({config.DURATION_LIMIT_MIN} min)."}
 
-    safe_title = html.escape(title)
     safe_dur = html.escape(str(duration_min))
 
-    was_active = await is_active_chat(chat_id)
-    if not was_active:
-        ok_ass, err_ass = await ensure_assistant_in_chat(chat_id)
-        if not ok_ass:
-            return 400, {"error": err_ass or "Assistant could not join that group."}
+    async with _play_lock_for(chat_id):
+        was_active = await is_active_chat(chat_id)
+        if not was_active:
+            ok_ass, err_ass = await ensure_assistant_in_chat(chat_id)
+            if not ok_ass:
+                return 400, {"error": err_ass or "Assistant could not join that group."}
 
-    try:
-        file_path, direct = await YouTube.download(
-            vidid, None, video=is_video, videoid=vidid, title=title
-        )
-    except Exception as exc:
-        return 502, {"error": f"Download error: {redact_secrets(str(exc))[:200]}"}
+        try:
+            file_path, direct = await YouTube.download(
+                vidid, None, video=is_video, videoid=vidid, title=title
+            )
+        except Exception as exc:
+            report_and_heal_error(exc, source="webapp_download", chat_id=chat_id)
+            return 502, {"error": f"Download error: {redact_secrets(str(exc))[:200]}"}
 
-    if not file_path:
-        return 502, {"error": "Failed to fetch track audio/video."}
+        if not file_path:
+            return 502, {"error": "Failed to fetch track audio/video."}
 
-    user_name = html.escape(_display_name(user))
-    user_mention = f"<a href='tg://user?id={uid}'>{user_name}</a>"
-    language = await get_lang(chat_id)
-    _ = get_string(language)
-    stream_label = "video" if is_video else "audio"
-    thumb_url = str(details.get("thumb") or "")
+        user_name = html.escape(_display_name(user))
+        user_mention = f"<a href='tg://user?id={uid}'>{user_name}</a>"
+        language = await get_lang(chat_id)
+        _ = get_string(language)
+        stream_label = "video" if is_video else "audio"
+        thumb_url = str(details.get("thumb") or "")
 
-    try:
-        if await is_active_chat(chat_id):
+        try:
+            if await is_active_chat(chat_id):
+                await put_queue(
+                    chat_id,
+                    chat_id,
+                    file_path if direct else f"vid_{vidid}",
+                    title,
+                    duration_min,
+                    user_mention,
+                    vidid,
+                    uid,
+                    stream_label,
+                )
+                pos = max(len(db.get(chat_id) or []) - 1, 1)
+                try:
+                    await app.send_message(
+                        chat_id=chat_id,
+                        text=_["queue_4"].format(pos, html.escape(title[:27]), safe_dur, user_mention),
+                        reply_markup=InlineKeyboardMarkup(aq_markup(_, chat_id)),
+                    )
+                except Exception:
+                    pass
+                return 200, {"ok": True, "status": "queued", "position": pos, "title": title}
+
+            db[chat_id] = []
+            await StreamController.join_call(
+                chat_id, chat_id, file_path, video=is_video, image=thumb_url
+            )
             await put_queue(
                 chat_id,
                 chat_id,
@@ -469,36 +574,12 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
                 uid,
                 stream_label,
             )
-            pos = max(len(db.get(chat_id) or []) - 1, 1)
-            try:
-                await app.send_message(
-                    chat_id=chat_id,
-                    text=_["queue_4"].format(pos, safe_title[:27], safe_dur, user_mention),
-                    reply_markup=InlineKeyboardMarkup(aq_markup(_, chat_id)),
-                )
-            except Exception:
-                pass
-            return 200, {"ok": True, "status": "queued", "position": pos, "title": title}
-
-        db[chat_id] = []
-        await StreamController.join_call(
-            chat_id, chat_id, file_path, video=is_video, image=thumb_url
-        )
-        await put_queue(
-            chat_id,
-            chat_id,
-            file_path if direct else f"vid_{vidid}",
-            title,
-            duration_min,
-            user_mention,
-            vidid,
-            uid,
-            stream_label,
-        )
-        await _send_now_playing_card(chat_id, vidid, safe_title, safe_dur, user_mention, _)
-        return 200, {"ok": True, "status": "playing", "title": title}
-    except Exception as exc:
-        return 400, {"error": redact_secrets(str(exc))[:240]}
+            await _send_now_playing_card(chat_id, vidid, title, str(duration_min), user_mention, _)
+            return 200, {"ok": True, "status": "playing", "title": title}
+        except Exception as exc:
+            if type(exc).__name__ != "AssistantErr":
+                report_and_heal_error(exc, source="webapp_play", chat_id=chat_id)
+            return 400, {"error": redact_secrets(str(exc))[:240]}
 
 
 async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
@@ -523,9 +604,8 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
         return 403, {"error": "Admin rights required for this voice chat."}
 
     if action == "autoplay":
-        val = body.get("value")
         cur = await is_autoplay(chat_id)
-        target = (not cur) if val is None else bool(val)
+        target = _parse_toggle_target(body.get("value"), cur)
         if target:
             await autoplay_on(chat_id)
         else:
@@ -533,9 +613,8 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
         return 200, {"ok": True, "action": "autoplay", "enabled": target}
 
     if action == "247":
-        val = body.get("value")
         cur = await is_247(chat_id)
-        target = (not cur) if val is None else bool(val)
+        target = _parse_toggle_target(body.get("value"), cur)
         if target:
             await enable_247(chat_id)
         else:
@@ -573,22 +652,26 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
 
         if action == "pause":
             if await is_music_playing(chat_id):
-                await music_off(chat_id)
                 await StreamController.pause_stream(chat_id)
+                await music_off(chat_id)
             return 200, {"ok": True, "action": "paused"}
 
         if action == "resume":
             if not await is_music_playing(chat_id):
-                await music_on(chat_id)
                 await StreamController.resume_stream(chat_id)
+                await music_on(chat_id)
             return 200, {"ok": True, "action": "resumed"}
 
         if action == "skip":
             if not (db.get(chat_id) or []):
                 return 404, {"error": "Queue is empty."}
-            await set_loop(chat_id, 0)
             assistant = await group_assistant(StreamController, chat_id)
+            if assistant is None:
+                return 503, {"error": "Assistant is currently disconnected."}
+            await set_loop(chat_id, 0)
             await StreamController.play(assistant, chat_id)
+            if await is_active_chat(chat_id):
+                await music_on(chat_id)
             return 200, {"ok": True, "action": "skipped"}
 
         if action == "stop":
@@ -636,6 +719,8 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
                 str(playing[0].get("streamtype") or "audio"),
             )
             playing[0]["played"] = target_sec
+            playing[0]["played_started_at"] = time.time()
+            await music_on(chat_id)
             return 200, {"ok": True, "action": "seek", "played_sec": target_sec}
 
         if action in ("remove", "move_top"):
@@ -657,6 +742,8 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
 
         return 400, {"error": "Unsupported action."}
     except Exception as exc:
+        if type(exc).__name__ != "AssistantErr":
+            report_and_heal_error(exc, source=f"webapp_ctrl:{action}", chat_id=chat_id)
         return 500, {"error": redact_secrets(str(exc))[:240]}
 
 
@@ -884,44 +971,53 @@ async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -
     _ = get_string(await get_lang(chat_id))
     queued_count = 0
 
-    if not await is_active_chat(chat_id):
-        ok_ass, err_ass = await ensure_assistant_in_chat(chat_id)
-        if not ok_ass:
-            return 400, {"error": err_ass or "Assistant could not join that group."}
+    async with _play_lock_for(chat_id):
+        if not await is_active_chat(chat_id):
+            ok_ass, err_ass = await ensure_assistant_in_chat(chat_id)
+            if not ok_ass:
+                return 400, {"error": err_ass or "Assistant could not join that group."}
 
-    for item in saved_tracks:
-        vid = str(item.get("vidid") or "").strip()
-        if not _YOUTUBE_ID_RE.match(vid):
-            continue
-        t_title = str(item.get("title") or vid).title()
-        t_dur = str(item.get("duration") or "3:30")
-        t_dur_sec = time_to_seconds(t_dur)
-        if t_dur_sec and t_dur_sec > config.DURATION_LIMIT:
-            continue
-        if await is_active_chat(chat_id):
-            await put_queue(chat_id, chat_id, f"vid_{vid}", t_title, t_dur, user_mention, vid, uid, "audio")
-            queued_count += 1
-        else:
-            file_path, direct = await YouTube.download(vid, None, video=False, videoid=vid, title=t_title)
-            if not file_path:
+        for item in saved_tracks:
+            if not isinstance(item, dict):
                 continue
-            db[chat_id] = []
-            await StreamController.join_call(chat_id, chat_id, file_path, video=False)
-            await put_queue(
-                chat_id,
-                chat_id,
-                file_path if direct else f"vid_{vid}",
-                t_title,
-                t_dur,
-                user_mention,
-                vid,
-                uid,
-                "audio",
-            )
-            await _send_now_playing_card(
-                chat_id, vid, html.escape(t_title), html.escape(t_dur), user_mention, _
-            )
-            queued_count += 1
+            vid = str(item.get("vidid") or "").strip()
+            if not _YOUTUBE_ID_RE.match(vid):
+                continue
+            t_title = str(item.get("title") or vid).title()
+            t_dur = str(item.get("duration") or "3:30")
+            t_dur_sec = time_to_seconds(t_dur)
+            if t_dur_sec and t_dur_sec > config.DURATION_LIMIT:
+                continue
+            if await is_active_chat(chat_id):
+                await put_queue(chat_id, chat_id, f"vid_{vid}", t_title, t_dur, user_mention, vid, uid, "audio")
+                queued_count += 1
+            else:
+                try:
+                    file_path, direct = await YouTube.download(vid, None, video=False, videoid=vid, title=t_title)
+                except Exception:
+                    continue
+                if not file_path:
+                    continue
+                db[chat_id] = []
+                try:
+                    await StreamController.join_call(chat_id, chat_id, file_path, video=False)
+                except Exception as exc:
+                    if type(exc).__name__ != "AssistantErr":
+                        report_and_heal_error(exc, source="webapp_playlist_join", chat_id=chat_id)
+                    return 400, {"error": redact_secrets(str(exc))[:240]}
+                await put_queue(
+                    chat_id,
+                    chat_id,
+                    file_path if direct else f"vid_{vid}",
+                    t_title,
+                    t_dur,
+                    user_mention,
+                    vid,
+                    uid,
+                    "audio",
+                )
+                await _send_now_playing_card(chat_id, vid, t_title, t_dur, user_mention, _)
+                queued_count += 1
 
     if queued_count == 0:
         return 502, {"error": "Could not start saved playlist tracks."}

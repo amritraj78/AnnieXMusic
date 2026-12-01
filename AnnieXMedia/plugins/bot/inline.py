@@ -39,16 +39,22 @@ async def inline_query_handler(client, query):
 
         for x in range(min(15, len(result))):
             item = result[x]
+            if not isinstance(item, dict):
+                continue
             title = (item.get("title") or "Unknown").title()
             duration = item.get("duration") or "Unknown"
-            views = (item.get("viewCount") or {}).get("short", "Unknown")
-            thumbs = item.get("thumbnails", [{}])
-            thumbnail = thumbs[0].get("url", "").split("?")[0] if thumbs and thumbs[0].get("url") else "https://telegra.ph/file/58afe55fee5ae99d6901b.jpg"
-            channel_info = item.get("channel", {})
-            channellink = channel_info.get("link", "https://youtube.com")
-            channel = channel_info.get("name", "YouTube")
-            link = item.get("link", "https://youtube.com")
-            published = item.get("publishedTime", "Unknown")
+            views_obj = item.get("viewCount")
+            views = views_obj.get("short", "Unknown") if isinstance(views_obj, dict) else "Unknown"
+            thumbs = item.get("thumbnails") or [{}]
+            first_thumb = thumbs[0] if isinstance(thumbs, list) and thumbs and isinstance(thumbs[0], dict) else {}
+            thumbnail = str(first_thumb.get("url") or "").split("?")[0] or "https://telegra.ph/file/58afe55fee5ae99d6901b.jpg"
+            channel_info = item.get("channel")
+            if not isinstance(channel_info, dict):
+                channel_info = {}
+            channellink = channel_info.get("link") or "https://youtube.com"
+            channel = channel_info.get("name") or "YouTube"
+            link = item.get("link") or "https://youtube.com"
+            published = item.get("publishedTime") or "Unknown"
             description = f"{views} | {duration} ᴍɪɴᴜᴛᴇs | {channel}  | {published}"
             buttons = InlineKeyboardMarkup(
                 [

@@ -80,7 +80,7 @@ async def github(_, message: Message):
         )
 
     name = _safe(data.get("name") or "Not specified")
-    bio = _short(_safe(data.get("bio") or "No bio available."))
+    bio = _safe(_short(data.get("bio") or "No bio available."))
     blog_raw = (data.get("blog") or "").strip()
     blog_is_url = blog_raw.lower().startswith(("http://", "https://"))
     blog_disp = _safe(blog_raw) if blog_raw else "N/A"

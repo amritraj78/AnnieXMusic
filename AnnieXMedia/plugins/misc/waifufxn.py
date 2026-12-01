@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import html
 from pyrogram import Client, filters
 from pyrogram.types import Message
 from pyrogram.enums import ParseMode
@@ -45,8 +46,11 @@ commands = {
 }
 
 
-def md_escape(text: str) -> str:
-    return text.replace('[', '\\[').replace(']', '\\]')
+def _html_mention(user, fallback: str = "Admin") -> str:
+    if not user:
+        return html.escape(fallback)
+    name = html.escape(str(getattr(user, "first_name", None) or fallback))
+    return f"<a href='tg://user?id={user.id}'>{name}</a>"
 
 
 async def get_animation(action: str):
@@ -69,25 +73,23 @@ async def animation_command(client: Client, message: Message):
     if not gif_url:
         return await message.reply_text("❌ Couldn't fetch the animation. Please try again later.")
 
-    sender_name = md_escape(message.from_user.first_name) if message.from_user else "Admin"
-    sender = f"[{sender_name}](tg://user?id={message.from_user.id})" if message.from_user else sender_name
+    sender = _html_mention(message.from_user, "Admin")
 
     if message.reply_to_message and message.reply_to_message.from_user:
-        target_name = md_escape(message.reply_to_message.from_user.first_name)
-        target = f"[{target_name}](tg://user?id={message.reply_to_message.from_user.id})"
+        target = _html_mention(message.reply_to_message.from_user, "User")
     else:
         target = sender
 
-    action_text = commands[command]['text']
+    action_text = html.escape(commands[command]['text'])
     emoji = commands[command]['emoji']
 
-    caption = f"**{sender} {action_text} {target}!** {emoji}"[:1024]
+    caption = f"<b>{sender} {action_text} {target}!</b> {emoji}"[:1024]
 
     try:
         await message.reply_animation(
             animation=gif_url,
             caption=caption,
-            parse_mode=ParseMode.MARKDOWN
+            parse_mode=ParseMode.HTML
         )
     except Exception:
-        await message.reply_text(caption, parse_mode=ParseMode.MARKDOWN)
+        await message.reply_text(caption, parse_mode=ParseMode.HTML)

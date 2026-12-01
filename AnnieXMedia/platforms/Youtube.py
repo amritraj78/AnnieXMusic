@@ -451,10 +451,12 @@ class YouTubeAPI:
                 f"Query type index {query_type} out of range (found {len(results)} results)"
             )
         r = results[query_type]
+        thumbs = r.get("thumbnails") or []
+        thumb_url = (thumbs[-1].get("url", "") if thumbs and isinstance(thumbs[-1], dict) else "").split("?")[0]
         return (
             r.get("title", ""),
             r.get("duration"),
-            r.get("thumbnails", [{}])[-1].get("url", "").split("?")[0],
+            thumb_url,
             r.get("id", ""),
         )
 
