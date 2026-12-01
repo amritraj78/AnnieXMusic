@@ -6,6 +6,7 @@ import gc
 import os
 import sys
 import time
+import uuid
 from typing import Any, Dict, Optional
 
 import aiohttp
@@ -52,6 +53,19 @@ _ghost_ticks: Dict[int, int] = {}
 _leaked_call_ticks: Dict[int, int] = {}
 _overtime_since: Dict[int, tuple[int, float]] = {}
 _error_heal_cooldowns: Dict[str, float] = {}
+_revoked_assistants: set[int] = set()
+
+_INSTANCE_ID = uuid.uuid4().hex
+_LEASE_DOC_ID = "telegram_session_lease"
+_LEASE_TTL_SEC = 20.0
+_LEASE_WAIT_SEC = 24.0
+_PERMANENT_AUTH_ERRORS = (
+    "AuthKeyDuplicated",
+    "AuthKeyUnregistered",
+    "SessionRevoked",
+    "UserDeactivated",
+    "UserDeactivatedBan",
+)
 
 _watchdog_task: Optional[asyncio.Task] = None
 _keepalive_task: Optional[asyncio.Task] = None
@@ -302,8 +316,64 @@ async def _check_and_heal_bot() -> bool:
         return False
 
 
+async def acquire_instance_lease(max_wait_sec: float = _LEASE_WAIT_SEC) -> None:
+    """Wait briefly for an outgoing container to release its Telegram session before starting."""
+    col = _mongo_async_.Annie.runtime_locks
+    deadline = time.monotonic() + max(0.0, float(max_wait_sec))
+    wait_logged = False
+    while time.monotonic() < deadline:
+        try:
+            doc = await asyncio.wait_for(col.find_one({"_id": _LEASE_DOC_ID}), timeout=4.0)
+            if not isinstance(doc, dict):
+                break
+            owner = str(doc.get("owner") or "")
+            updated_at = float(doc.get("updated_at") or 0.0)
+            if not owner or owner == _INSTANCE_ID or (time.time() - updated_at) >= _LEASE_TTL_SEC:
+                break
+            if not wait_logged:
+                wait_logged = True
+                log.info("⏳ Waiting for previous container to release Telegram session lock...")
+        except Exception:
+            break
+        await asyncio.sleep(1.0)
+
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(
+            col.update_one(
+                {"_id": _LEASE_DOC_ID},
+                {"$set": {"owner": _INSTANCE_ID, "updated_at": time.time()}},
+                upsert=True,
+            ),
+            timeout=4.0,
+        )
+
+
+async def renew_instance_lease() -> None:
+    """Refresh container lease heartbeat while this instance owns the active session."""
+    with contextlib.suppress(Exception):
+        col = _mongo_async_.Annie.runtime_locks
+        await asyncio.wait_for(
+            col.update_one(
+                {"_id": _LEASE_DOC_ID},
+                {"$set": {"owner": _INSTANCE_ID, "updated_at": time.time()}},
+                upsert=True,
+            ),
+            timeout=4.0,
+        )
+
+
+async def release_instance_lease() -> None:
+    """Release container lease immediately on clean shutdown so rolling deploys never overlap."""
+    with contextlib.suppress(Exception):
+        col = _mongo_async_.Annie.runtime_locks
+        await asyncio.wait_for(
+            col.delete_one({"_id": _LEASE_DOC_ID, "owner": _INSTANCE_ID}),
+            timeout=3.0,
+        )
+
+
 async def _check_and_heal_assistants() -> int:
-    from AnnieXMedia import userbot
+    from AnnieXMedia import app, userbot
     from AnnieXMedia.core import userbot as userbot_mod
     from AnnieXMedia.core.call import StreamController
 
@@ -317,7 +387,7 @@ async def _check_and_heal_assistants() -> int:
         StreamController.five,
     )
     for idx, (ub, pt) in enumerate(zip(ub_slots, pt_slots), 1):
-        if ub is None:
+        if ub is None or idx in _revoked_assistants:
             continue
         try:
             if not getattr(ub, "is_connected", False):
@@ -344,10 +414,26 @@ async def _check_and_heal_assistants() -> int:
                 health_state["recoveries"] += 1
             online += 1
         except Exception as exc:
-            err_txt = redact_secrets(f"{type(exc).__name__}: {exc}")[:200]
+            err_name = type(exc).__name__
+            err_txt = redact_secrets(f"{err_name}: {exc}")[:200]
             health_state["last_error"] = err_txt
             health_state["last_error_source"] = f"assistant_{idx}"
-            log.warning(f"🛡️ Assistant {idx} reconnect skipped: {err_txt}")
+            if err_name in _PERMANENT_AUTH_ERRORS or any(
+                tok in err_txt.upper() for tok in ("AUTH_KEY_DUPLICATED", "SESSION_REVOKED", "AUTH_KEY_UNREGISTERED")
+            ):
+                _revoked_assistants.add(idx)
+                log.error(f"🚨 Assistant {idx} session invalidated permanently ({err_txt}). Halting retries.")
+                alert = (
+                    f"🚨 <b>Assistant {idx} Session Expired / Revoked</b>\n\n"
+                    f"<code>{err_txt}</code>\n\n"
+                    "Please generate a fresh <code>STRING_SESSION</code> and update your environment variables."
+                )
+                for target in (config.LOGGER_ID, config.OWNER_ID):
+                    if target and getattr(app, "id", 0) and getattr(app, "is_connected", False):
+                        with contextlib.suppress(Exception):
+                            await app.send_message(target, alert)
+            else:
+                log.warning(f"🛡️ Assistant {idx} reconnect skipped: {err_txt}")
     health_state["assistants_online"] = online
     return online
 
@@ -881,6 +967,7 @@ async def run_heal_cycle() -> None:
     try:
         await asyncio.wait_for(_mongo_async_.admin.command("ping"), timeout=6.0)
         health_state["db_ok"] = True
+        await renew_instance_lease()
     except Exception as exc:
         health_state["db_ok"] = False
         health_state["last_error"] = redact_secrets(str(exc))[:200]

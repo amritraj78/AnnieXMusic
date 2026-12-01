@@ -12,7 +12,12 @@ from AnnieXMedia import Carbon, LOGGER, app, userbot
 from AnnieXMedia.core.call import StreamController
 from AnnieXMedia.core.dir import prune_storage_cache
 from AnnieXMedia.core.mongo import ensure_indexes
-from AnnieXMedia.core.self_heal import start_self_heal, stop_self_heal
+from AnnieXMedia.core.self_heal import (
+    acquire_instance_lease,
+    release_instance_lease,
+    start_self_heal,
+    stop_self_heal,
+)
 from AnnieXMedia.core.server import start_web_server, stop_web_server
 from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.core.vc_state import restore_vc_sessions
@@ -74,6 +79,7 @@ async def init():
     except Exception as e:
         LOGGER("AnnieXMedia").warning(f"Failed to preload banned users: {e}")
 
+    await acquire_instance_lease()
     await app.start()
     for all_module in ALL_MODULES:
         importlib.import_module("AnnieXMedia.plugins" + all_module)
@@ -117,6 +123,7 @@ async def init():
         ):
             with contextlib.suppress(Exception):
                 await step()
+        await release_instance_lease()
         LOGGER("AnnieXMedia").info("sᴛᴏᴘᴘɪɴɢ ᴀɴɴɪᴇ ᴍᴜsɪᴄ ʙᴏᴛ ...")
 
 

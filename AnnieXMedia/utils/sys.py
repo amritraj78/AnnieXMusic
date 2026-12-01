@@ -25,7 +25,7 @@ async def graceful_shutdown_for_exec() -> None:
     """Release web server, active calls, HTTP pools, and background tasks before os.execv."""
     from AnnieXMedia import Carbon
     from AnnieXMedia.core.call import StreamController
-    from AnnieXMedia.core.self_heal import stop_self_heal
+    from AnnieXMedia.core.self_heal import release_instance_lease, stop_self_heal
     from AnnieXMedia.core.server import stop_web_server
     from AnnieXMedia.utils.downloader import close_http_session
 
@@ -35,6 +35,7 @@ async def graceful_shutdown_for_exec() -> None:
         Carbon.close,
         close_http_session,
         stop_web_server,
+        release_instance_lease,
     ):
         try:
             await asyncio.wait_for(step(), timeout=5.0)
