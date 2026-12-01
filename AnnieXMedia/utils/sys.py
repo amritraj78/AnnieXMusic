@@ -19,3 +19,24 @@ def _sync_sys_stats():
 
 async def bot_sys_stats():
     return await asyncio.to_thread(_sync_sys_stats)
+
+
+async def graceful_shutdown_for_exec() -> None:
+    """Release web server, active calls, HTTP pools, and background tasks before os.execv."""
+    from AnnieXMedia import Carbon
+    from AnnieXMedia.core.call import StreamController
+    from AnnieXMedia.core.self_heal import stop_self_heal
+    from AnnieXMedia.core.server import stop_web_server
+    from AnnieXMedia.utils.downloader import close_http_session
+
+    for step in (
+        stop_self_heal,
+        StreamController.stop,
+        Carbon.close,
+        close_http_session,
+        stop_web_server,
+    ):
+        try:
+            await asyncio.wait_for(step(), timeout=5.0)
+        except Exception:
+            pass

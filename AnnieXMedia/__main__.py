@@ -90,7 +90,8 @@ async def init():
             "Voice chat in LOGGER_ID is not active. Group calls will be joined on-demand."
         )
     except Exception as e:
-        LOGGER("AnnieXMedia").warning(f"Initial logger call test skipped: {e}")
+        detail = f"{type(e).__name__}: {e}".strip(": ") if str(e).strip() else type(e).__name__
+        LOGGER("AnnieXMedia").warning(f"Initial logger call test skipped: {detail}")
 
     await StreamController.decorators()
     start_self_heal()

@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import html
 from pyrogram import filters
 from AnnieXMedia import app
 from config import LOGGER_ID, OWNER_ID
@@ -21,4 +22,4 @@ async def copy_messages(_, message):
         await message.reply_to_message.copy(dest)
         await message.reply("ᴘᴏsᴛ sᴜᴄᴄᴇssғᴜʟ ᴅᴏɴᴇ ")
     except Exception as e:
-        await message.reply(f"Failed to post: {e}")
+        await message.reply(f"Failed to post: {html.escape(str(e))}")

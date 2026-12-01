@@ -35,7 +35,11 @@ from AnnieXMedia.utils.database import (
     remove_active_video_chat,
     set_loop,
 )
-from AnnieXMedia.core.prefetch import queue_smart_autoplay_track, record_played_track
+from AnnieXMedia.core.prefetch import (
+    queue_smart_autoplay_track,
+    record_played_track,
+    schedule_prefetch_next,
+)
 from AnnieXMedia.core.security import redact_secrets, sanitize_telegram_user_html
 from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.core.track_cache import is_valid_vidid
@@ -582,7 +586,6 @@ class Call:
             raise AssistantErr("Stream mismatch during speedup.")
 
 
-    @capture_internal_err
     async def stream_call(self, link: str) -> None:
         assistant = await group_assistant(self, config.LOGGER_ID)
         try:
@@ -892,9 +895,12 @@ class Call:
                     and not os.path.exists(queued)
                     and is_valid_vidid(videoid)
                 ):
-                    fb_path, _ = await YouTube.download(
-                        videoid, None, videoid=videoid, video=video, title=title
-                    )
+                    try:
+                        fb_path, _fb_direct = await YouTube.download(
+                            videoid, None, videoid=True, video=video, title=title
+                        )
+                    except Exception:
+                        fb_path = None
                     if fb_path:
                         queued = fb_path
                         check[0]["file"] = fb_path
@@ -1023,6 +1029,10 @@ class Call:
                     if run and chat_id in db and db[chat_id]:
                         db[chat_id][0]["mystic"] = run
                         db[chat_id][0]["markup"] = "stream"
+
+            if chat_id in db and len(db[chat_id]) >= 2:
+                with contextlib.suppress(Exception):
+                    schedule_prefetch_next(chat_id)
 
 
     async def start(self) -> None:

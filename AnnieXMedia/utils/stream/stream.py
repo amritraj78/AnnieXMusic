@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import contextlib
 import html
 import os
 from random import randint
@@ -18,6 +19,45 @@ from AnnieXMedia.utils.security import is_safe_http_url, sanitize_telegram_user_
 from AnnieXMedia.utils.stream.queue import put_queue, put_queue_index
 from AnnieXMedia.utils.thumbnails import get_thumb
 from AnnieXMedia.utils.errors import capture_internal_err
+
+
+async def _send_now_playing(
+    original_chat_id: int,
+    photo: str,
+    caption: str,
+    buttons: list,
+):
+    """Send photo Now Playing card with automatic text fallback if media upload fails."""
+    markup = InlineKeyboardMarkup(buttons)
+    try:
+        return await app.send_photo(
+            original_chat_id,
+            photo=photo,
+            caption=caption,
+            reply_markup=markup,
+        )
+    except Exception:
+        with contextlib.suppress(Exception):
+            return await app.send_message(
+                original_chat_id,
+                text=caption,
+                reply_markup=markup,
+            )
+    return None
+
+
+async def _safe_send_queued(
+    original_chat_id: int,
+    text: str,
+    buttons: list,
+) -> None:
+    """Best-effort queued track confirmation without crashing active playback."""
+    with contextlib.suppress(Exception):
+        await app.send_message(
+            chat_id=original_chat_id,
+            text=text,
+            reply_markup=InlineKeyboardMarkup(buttons),
+        )
 
 
 @capture_internal_err
@@ -123,20 +163,8 @@ async def stream(
                     duration_min,
                     safe_user,
                 )
-                try:
-                    run = await app.send_photo(
-                        original_chat_id,
-                        photo=img,
-                        caption=stream_text,
-                        reply_markup=InlineKeyboardMarkup(button),
-                    )
-                except Exception:
-                    run = await app.send_message(
-                        original_chat_id,
-                        text=stream_text,
-                        reply_markup=InlineKeyboardMarkup(button),
-                    )
-                if chat_id in db and db[chat_id]:
+                run = await _send_now_playing(original_chat_id, img, stream_text, button)
+                if run and chat_id in db and db[chat_id]:
                     db[chat_id][0]["mystic"] = run
                     db[chat_id][0]["markup"] = "stream"
 
@@ -144,7 +172,10 @@ async def stream(
             if failed_downloads > 0 and not await is_active_chat(chat_id):
                 raise AssistantErr(_["play_14"])
             return
-        link = await ANNIEBIN(msg)
+        try:
+            link = await ANNIEBIN(msg)
+        except Exception:
+            link = None
         lines = msg.count("\n")
         car = os.linesep.join(msg.split(os.linesep)[:17]) if lines >= 17 else msg
         try:
@@ -164,11 +195,13 @@ async def stream(
                 reply_markup=upl,
             )
         except Exception:
-            return await app.send_message(
-                original_chat_id,
-                text=_["play_21"].format(final_position, link or "N/A"),
-                reply_markup=upl,
-            )
+            with contextlib.suppress(Exception):
+                return await app.send_message(
+                    original_chat_id,
+                    text=_["play_21"].format(final_position, link or "N/A"),
+                    reply_markup=upl,
+                )
+            return None
 
     elif streamtype == "youtube":
         link = result["link"]
@@ -200,10 +233,10 @@ async def stream(
             )
             position = max(len(db.get(chat_id) or []) - 1, 0)
             button = aq_markup(_, chat_id)
-            await app.send_message(
-                chat_id=original_chat_id,
-                text=_["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
-                reply_markup=InlineKeyboardMarkup(button),
+            await _safe_send_queued(
+                original_chat_id,
+                _["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
+                button,
             )
         else:
             if not forceplay:
@@ -235,20 +268,8 @@ async def stream(
                 duration_min,
                 safe_user,
             )
-            try:
-                run = await app.send_photo(
-                    original_chat_id,
-                    photo=img,
-                    caption=stream_caption,
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            except Exception:
-                run = await app.send_message(
-                    original_chat_id,
-                    text=stream_caption,
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            if chat_id in db and db[chat_id]:
+            run = await _send_now_playing(original_chat_id, img, stream_caption, button)
+            if run and chat_id in db and db[chat_id]:
                 db[chat_id][0]["mystic"] = run
                 db[chat_id][0]["markup"] = "stream"
 
@@ -273,10 +294,10 @@ async def stream(
             )
             position = max(len(db.get(chat_id) or []) - 1, 0)
             button = aq_markup(_, chat_id)
-            await app.send_message(
-                chat_id=original_chat_id,
-                text=_["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
-                reply_markup=InlineKeyboardMarkup(button),
+            await _safe_send_queued(
+                original_chat_id,
+                _["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
+                button,
             )
         else:
             if not forceplay:
@@ -298,20 +319,10 @@ async def stream(
             sc_caption = _["stream_1"].format(
                 config.SUPPORT_CHAT, html.escape(title[:23]), duration_min, safe_user
             )
-            try:
-                run = await app.send_photo(
-                    original_chat_id,
-                    photo=config.SOUNCLOUD_IMG_URL,
-                    caption=sc_caption,
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            except Exception:
-                run = await app.send_message(
-                    original_chat_id,
-                    text=sc_caption,
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            if chat_id in db and db[chat_id]:
+            run = await _send_now_playing(
+                original_chat_id, config.SOUNCLOUD_IMG_URL, sc_caption, button
+            )
+            if run and chat_id in db and db[chat_id]:
                 db[chat_id][0]["mystic"] = run
                 db[chat_id][0]["markup"] = "tg"
 
@@ -337,10 +348,10 @@ async def stream(
             )
             position = max(len(db.get(chat_id) or []) - 1, 0)
             button = aq_markup(_, chat_id)
-            await app.send_message(
-                chat_id=original_chat_id,
-                text=_["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
-                reply_markup=InlineKeyboardMarkup(button),
+            await _safe_send_queued(
+                original_chat_id,
+                _["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
+                button,
             )
         else:
             if not forceplay:
@@ -362,20 +373,13 @@ async def stream(
                 await add_active_video_chat(chat_id)
             button = stream_markup(_, chat_id)
             tg_caption = _["stream_1"].format(link, html.escape(title[:23]), duration_min, safe_user)
-            try:
-                run = await app.send_photo(
-                    original_chat_id,
-                    photo=config.TELEGRAM_VIDEO_URL if is_video else config.TELEGRAM_AUDIO_URL,
-                    caption=tg_caption,
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            except Exception:
-                run = await app.send_message(
-                    original_chat_id,
-                    text=tg_caption,
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            if chat_id in db and db[chat_id]:
+            run = await _send_now_playing(
+                original_chat_id,
+                config.TELEGRAM_VIDEO_URL if is_video else config.TELEGRAM_AUDIO_URL,
+                tg_caption,
+                button,
+            )
+            if run and chat_id in db and db[chat_id]:
                 db[chat_id][0]["mystic"] = run
                 db[chat_id][0]["markup"] = "tg"
 
@@ -400,10 +404,10 @@ async def stream(
             )
             position = max(len(db.get(chat_id) or []) - 1, 0)
             button = aq_markup(_, chat_id)
-            await app.send_message(
-                chat_id=original_chat_id,
-                text=_["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
-                reply_markup=InlineKeyboardMarkup(button),
+            await _safe_send_queued(
+                original_chat_id,
+                _["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
+                button,
             )
         else:
             if not forceplay:
@@ -441,20 +445,8 @@ async def stream(
                 duration_min,
                 safe_user,
             )
-            try:
-                run = await app.send_photo(
-                    original_chat_id,
-                    photo=img,
-                    caption=live_caption,
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            except Exception:
-                run = await app.send_message(
-                    original_chat_id,
-                    text=live_caption,
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            if chat_id in db and db[chat_id]:
+            run = await _send_now_playing(original_chat_id, img, live_caption, button)
+            if run and chat_id in db and db[chat_id]:
                 db[chat_id][0]["mystic"] = run
                 db[chat_id][0]["markup"] = "tg"
 
@@ -478,10 +470,11 @@ async def stream(
             )
             position = max(len(db.get(chat_id) or []) - 1, 0)
             button = aq_markup(_, chat_id)
-            await mystic.edit_text(
-                text=_["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
-                reply_markup=InlineKeyboardMarkup(button),
-            )
+            with contextlib.suppress(Exception):
+                await mystic.edit_text(
+                    text=_["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
+                    reply_markup=InlineKeyboardMarkup(button),
+                )
         else:
             if not forceplay:
                 db[chat_id] = []
@@ -504,20 +497,10 @@ async def stream(
             )
             button = stream_markup(_, chat_id)
             idx_caption = _["stream_2"].format(safe_user)
-            try:
-                run = await app.send_photo(
-                    original_chat_id,
-                    photo=config.STREAM_IMG_URL,
-                    caption=idx_caption,
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            except Exception:
-                run = await app.send_message(
-                    original_chat_id,
-                    text=idx_caption,
-                    reply_markup=InlineKeyboardMarkup(button),
-                )
-            if chat_id in db and db[chat_id]:
+            run = await _send_now_playing(
+                original_chat_id, config.STREAM_IMG_URL, idx_caption, button
+            )
+            if run and chat_id in db and db[chat_id]:
                 db[chat_id][0]["mystic"] = run
                 db[chat_id][0]["markup"] = "tg"
             try:

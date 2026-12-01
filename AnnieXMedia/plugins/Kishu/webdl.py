@@ -1,8 +1,10 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
+import html
 import os
 import aiofiles
-from pyrogram import Client, filters, enums
+from pyrogram import Client, filters
 from pyrogram.types import Message
 from AnnieXMedia import app
 from AnnieXMedia.utils.security import fetch_url_limited, redact_secrets
@@ -40,17 +42,20 @@ async def download_website(url: str) -> str:
 async def web_download(client: Client, message: Message):
     if len(message.command) < 2:
         return await message.reply_text(
-            "❌ Please enter a valid URL.\n\nExample: `/webdl https://example.com`",
-            parse_mode=enums.ParseMode.MARKDOWN
+            "❌ Please enter a valid URL.\n\nExample: <code>/webdl https://example.com</code>",
         )
 
     url = message.command[1].strip()
+    if "://" not in url:
+        url = f"https://{url}"
     status_msg = await message.reply_text("⏳ Downloading website source...")
 
     source_code = await download_website(url)
 
     if source_code.startswith("❌"):
-        return await status_msg.edit_text(source_code.replace("`", "'"), parse_mode=enums.ParseMode.MARKDOWN)
+        with contextlib.suppress(Exception):
+            return await status_msg.edit_text(html.escape(source_code))
+        return
 
     os.makedirs("cache", exist_ok=True)
     file_path = f"cache/webdl_{message.chat.id}_{message.id}.txt"
@@ -58,18 +63,15 @@ async def web_download(client: Client, message: Message):
         async with aiofiles.open(file_path, "w", encoding="utf-8") as file:
             await file.write(source_code)
 
-        safe_url = url.replace("`", "'")
+        safe_url = html.escape(url)
         await message.reply_document(
             document=file_path,
-            caption=f"📄 Source code of: `{safe_url}`",
-            parse_mode=enums.ParseMode.MARKDOWN
+            caption=f"📄 Source code of: <code>{safe_url}</code>",
         )
     except Exception as e:
-        safe_err = redact_secrets(str(e)).replace("`", "'")
-        await message.reply_text(
-            f"❌ Failed to send the file: `{safe_err}`",
-            parse_mode=enums.ParseMode.MARKDOWN
-        )
+        safe_err = html.escape(redact_secrets(str(e)))
+        with contextlib.suppress(Exception):
+            await message.reply_text(f"❌ Failed to send the file: <code>{safe_err}</code>")
     finally:
         if os.path.exists(file_path):
             try:

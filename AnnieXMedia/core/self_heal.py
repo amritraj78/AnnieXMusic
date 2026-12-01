@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import gc
 import os
+import sys
 import time
 from typing import Any, Dict, Optional
 
@@ -27,6 +28,10 @@ _COOKIE_REFRESH_SEC = 21600.0
 _COOKIE_ERR_COOLDOWN = 900.0
 _IDLE_MAINT_SEC = 300.0
 _IDLE_GC_SEC = 900.0
+_PRESSURE_CLEAN_SEC = 120.0
+_RAM_PRESSURE_PCT = 75.0
+_MIN_FREE_RAM_MB = 95.0
+_DISK_PRESSURE_PCT = 82.0
 _MAX_CACHE_KEYS = 4096
 _ERROR_HEAL_COOLDOWN_SEC = 15.0
 _RECONNECT_COOLDOWN_SEC = 20.0
@@ -38,6 +43,8 @@ _last_cookie_refresh_ts = 0.0
 _last_prune_ts = 0.0
 _last_idle_maint_ts = 0.0
 _last_gc_ts = 0.0
+_last_pressure_prune_ts = 0.0
+_last_autoupdate_ts = 0.0
 _last_reconnect_heal_ts = 0.0
 _download_failures = 0
 
@@ -60,6 +67,9 @@ health_state: Dict[str, Any] = {
     "stalled_calls_healed": 0,
     "cookie_refreshes": 0,
     "idle_cleanups": 0,
+    "pressure_cleanups": 0,
+    "auto_updates": 0,
+    "last_ram_pct": 0.0,
     "last_idle_cleanup_at": 0,
     "unhandled_errors": 0,
     "last_keepalive_ok": True,
@@ -92,6 +102,9 @@ def get_health_snapshot() -> Dict[str, Any]:
         "ghost_calls_healed": int(health_state["ghost_calls_healed"]),
         "stalled_calls_healed": int(health_state["stalled_calls_healed"]),
         "idle_cleanups": int(health_state["idle_cleanups"]),
+        "pressure_cleanups": int(health_state["pressure_cleanups"]),
+        "auto_updates": int(health_state["auto_updates"]),
+        "last_ram_pct": float(health_state["last_ram_pct"]),
         "last_idle_cleanup_at": int(health_state["last_idle_cleanup_at"]),
         "unhandled_errors": int(health_state["unhandled_errors"]),
         "last_keepalive_ok": bool(health_state["last_keepalive_ok"]),
@@ -272,6 +285,9 @@ async def _check_and_heal_bot() -> bool:
             app.username = me.username
         _bot_down_streak = 0
         health_state["bot_connected"] = True
+        if not getattr(app, "_logger_boot_announced", True):
+            with contextlib.suppress(Exception):
+                await app.announce_logger_boot()
         return True
     except Exception as exc:
         _bot_down_streak += 1
@@ -401,7 +417,14 @@ async def _heal_calls_and_queues() -> None:
         else:
             _overtime_since.pop(cid, None)
 
-    # Prune stale tracking keys & orphaned empty queue buckets for inactive chats
+    # Refresh periodic VC snapshots for active chats and prune stale tracking keys
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.core.vc_state import schedule_snapshot_save
+
+        for cid in active_ids:
+            if cid in db and db[cid]:
+                schedule_snapshot_save(cid, force=False)
+
     for cid in list(_ghost_ticks.keys()):
         if cid not in active_ids:
             _ghost_ticks.pop(cid, None)
@@ -525,20 +548,66 @@ def _prune_runtime_artifacts(now: float) -> None:
                     pass
 
 
-async def _run_idle_maintenance(now: float) -> None:
-    """Trim caches, prune disk, and collect garbage automatically while Voice Chats are idle."""
-    global _last_idle_maint_ts, _last_gc_ts
+def _read_system_pressure() -> tuple[float, float, float]:
+    """Return (ram_used_pct, free_ram_mb, disk_used_pct) using container-aware stdlib probes."""
+    ram_pct = 0.0
+    free_mb = 512.0
+    disk_pct = 0.0
+
+    # Prefer container cgroup limits on PaaS (Koyeb/Docker) when finite
+    try:
+        for cur_path, max_path in (
+            ("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.max"),
+            ("/sys/fs/cgroup/memory/memory.usage_in_bytes", "/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+        ):
+            if os.path.isfile(cur_path) and os.path.isfile(max_path):
+                with open(cur_path, encoding="utf-8") as cf, open(max_path, encoding="utf-8") as mf:
+                    cur_raw = cf.read().strip()
+                    max_raw = mf.read().strip()
+                if cur_raw.isdigit() and max_raw.isdigit():
+                    cur_b = int(cur_raw)
+                    max_b = int(max_raw)
+                    if 0 < max_b < (1 << 50):
+                        ram_pct = min(100.0, (cur_b / max_b) * 100.0)
+                        free_mb = max(0.0, (max_b - cur_b) / (1024 * 1024))
+                        break
+    except OSError:
+        pass
+
+    if ram_pct == 0.0:
+        try:
+            meminfo: Dict[str, int] = {}
+            with open("/proc/meminfo", encoding="utf-8") as f:
+                for line in f:
+                    if ":" in line:
+                        k, rest = line.split(":", 1)
+                        toks = rest.strip().split()
+                        if toks and toks[0].isdigit():
+                            meminfo[k] = int(toks[0])
+            total_kb = meminfo.get("MemTotal", 0)
+            avail_kb = meminfo.get("MemAvailable", meminfo.get("MemFree", 0))
+            if total_kb > 0:
+                ram_pct = ((total_kb - avail_kb) / total_kb) * 100.0
+                free_mb = avail_kb / 1024.0
+        except OSError:
+            pass
+
+    try:
+        st = os.statvfs(".")
+        if st.f_blocks > 0:
+            used_blocks = st.f_blocks - st.f_bavail
+            disk_pct = (used_blocks / st.f_blocks) * 100.0
+    except OSError:
+        pass
+
+    return ram_pct, free_mb, disk_pct
+
+
+def _trim_all_runtime_caches(now: float) -> int:
+    """Bounded cleanup across in-memory DB mirrors, locks, and game/lyrics caches."""
     from AnnieXMedia.utils import database as udb
-    from AnnieXMedia.utils.database import get_active_chats
 
-    active_ids = await get_active_chats()
-    if active_ids:
-        return
-    if (now - _last_idle_maint_ts) < _IDLE_MAINT_SEC:
-        return
-    _last_idle_maint_ts = now
     trimmed = 0
-
     for d_name in (
         "assistantdict",
         "autoend",
@@ -566,21 +635,30 @@ async def _run_idle_maintenance(now: float) -> None:
 
     with contextlib.suppress(Exception):
         from AnnieXMedia.plugins.admins.callback import checker, voter
+
         trimmed += _trim_dict_to(checker, 1024) + _trim_dict_to(voter, 1024)
     with contextlib.suppress(Exception):
         from AnnieXMedia.plugins.tools.reload import rel
+
         for k in list(rel.keys()):
             if rel[k] <= now:
                 rel.pop(k, None)
                 trimmed += 1
     with contextlib.suppress(Exception):
-        from AnnieXMedia.plugins.tools.fungames import _RPS_SESSIONS, _WC_GAMES, _prune_rps, _prune_stale_wc
+        from AnnieXMedia.plugins.tools.fungames import (
+            _RPS_SESSIONS,
+            _WC_GAMES,
+            _prune_rps,
+            _prune_stale_wc,
+        )
+
         before_rps, before_wc = len(_RPS_SESSIONS), len(_WC_GAMES)
         _prune_rps()
         _prune_stale_wc()
         trimmed += max(0, before_rps - len(_RPS_SESSIONS)) + max(0, before_wc - len(_WC_GAMES))
     with contextlib.suppress(Exception):
         from AnnieXMedia.core import vc_state
+
         trimmed += _trim_dict_to(vc_state._last_save_ts, 1024)
     with contextlib.suppress(Exception):
         from AnnieXMedia.core.call import StreamController
@@ -598,6 +676,152 @@ async def _run_idle_maintenance(now: float) -> None:
                 _LYRICS_CACHE.pop(k, None)
                 trimmed += 1
         trimmed += _trim_dict_to(_RATE_BUCKETS, 1024)
+    return trimmed
+
+
+async def _run_pressure_cleanup(now: float) -> None:
+    """Proactively free RAM and prune stale cache files whenever resource pressure spikes."""
+    global _last_pressure_prune_ts
+    ram_pct, free_mb, disk_pct = await asyncio.to_thread(_read_system_pressure)
+    health_state["last_ram_pct"] = round(ram_pct, 1)
+
+    under_pressure = (
+        ram_pct >= _RAM_PRESSURE_PCT
+        or free_mb <= _MIN_FREE_RAM_MB
+        or disk_pct >= _DISK_PRESSURE_PCT
+    )
+    if not under_pressure or (now - _last_pressure_prune_ts) < _PRESSURE_CLEAN_SEC:
+        return
+    _last_pressure_prune_ts = now
+
+    trimmed = _trim_all_runtime_caches(now)
+    with contextlib.suppress(Exception):
+        await asyncio.to_thread(prune_storage_cache, 900)
+        await asyncio.to_thread(_prune_runtime_artifacts, now)
+        await asyncio.to_thread(gc.collect)
+
+    health_state["pressure_cleanups"] += 1
+    health_state["recoveries"] += 1
+    log.info(
+        f"⚡ Pressure self-heal reclaimed RAM/disk (RAM={ram_pct:.1f}%, free={free_mb:.0f}MB, "
+        f"disk={disk_pct:.1f}%, trimmed={trimmed})."
+    )
+
+
+async def _run_git_cmd(*args: str, timeout: float = 25.0) -> tuple[int, str, str]:
+    proc = await asyncio.create_subprocess_exec(
+        "git",
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        return -1, "", "git command timed out"
+    return (
+        int(proc.returncode or 0),
+        stdout.decode("utf-8", errors="replace").strip(),
+        redact_secrets(stderr.decode("utf-8", errors="replace").strip()),
+    )
+
+
+async def _check_and_run_auto_update(
+    now: float,
+    active_ids: Optional[list] = None,
+    force: bool = False,
+) -> str:
+    """Pull fast-forward upstream commits and cleanly re-exec only when Voice Chats are idle."""
+    global _last_autoupdate_ts
+    from AnnieXMedia.utils.database import get_active_chats, is_autoupdate
+
+    if not force and not await is_autoupdate():
+        return "disabled"
+    interval = max(300, int(getattr(config, "AUTO_UPDATE_INTERVAL", 3600)))
+    if not force and (now - _last_autoupdate_ts) < interval:
+        return "cooldown"
+    _last_autoupdate_ts = now
+
+    if not os.path.isdir(".git"):
+        return "⚠️ No `.git` repository present; skipping git auto-update."
+
+    current_active = active_ids if active_ids is not None else await get_active_chats()
+    if current_active:
+        return "⚠️ Active voice chats running; update deferred until idle."
+
+    clean_repo = (config.UPSTREAM_REPO or "").strip()
+    branch = (config.UPSTREAM_BRANCH or "Master").strip()
+    fetch_target = "origin"
+    if config.GIT_TOKEN and clean_repo:
+        from AnnieXMedia.core.git import _build_authenticated_url
+
+        fetch_target = _build_authenticated_url(clean_repo, config.GIT_TOKEN)
+    elif clean_repo:
+        fetch_target = clean_repo
+
+    rc, _, err = await _run_git_cmd("fetch", fetch_target, branch, timeout=30.0)
+    if rc != 0:
+        return f"⚠️ Upstream fetch skipped: `{err[:160]}`"
+
+    rc_cnt, out_cnt, _ = await _run_git_cmd("rev-list", "--count", "HEAD..FETCH_HEAD")
+    try:
+        ahead = int(out_cnt) if rc_cnt == 0 else 0
+    except ValueError:
+        ahead = 0
+    if ahead <= 0:
+        return "✅ Already up to date with upstream."
+
+    rc_merge, _, merge_err = await _run_git_cmd("merge", "--ff-only", "FETCH_HEAD")
+    if rc_merge != 0:
+        return f"⚠️ Fast-forward update skipped (local divergence): `{merge_err[:160]}`"
+
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "compileall",
+        "-q",
+        "AnnieXMedia",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, comp_err = await asyncio.wait_for(proc.communicate(), timeout=45.0)
+    if proc.returncode != 0:
+        await _run_git_cmd("reset", "--hard", "ORIG_HEAD")
+        return f"❌ Aborted update after syntax check failed: `{redact_secrets(comp_err.decode('utf-8', 'replace'))[:160]}`"
+
+    health_state["auto_updates"] += 1
+    log.info(f"🔄 Idle Auto-Update applied {ahead} commit(s) from {branch}; restarting cleanly...")
+    await _notify_logger(f"🔄 <b>Auto-Update:</b> Pulled <code>{ahead}</code> commit(s) while idle; restarting...")
+
+    with contextlib.suppress(Exception):
+        await asyncio.to_thread(prune_storage_cache, 0)
+    from AnnieXMedia.utils.sys import graceful_shutdown_for_exec
+
+    await graceful_shutdown_for_exec()
+    os.execv(sys.executable, [sys.executable, "-m", "AnnieXMedia"])
+    return f"🔄 Applied {ahead} commit(s); restarting..."
+
+
+async def check_and_run_auto_update_now() -> str:
+    """Manual SUDOERS trigger to check and apply idle-safe upstream updates immediately."""
+    return await _check_and_run_auto_update(time.time(), force=True)
+
+
+async def _run_idle_maintenance(now: float) -> None:
+    """Trim caches, prune disk, collect garbage, and check updates automatically while Voice Chats are idle."""
+    global _last_idle_maint_ts, _last_gc_ts
+    from AnnieXMedia.utils.database import get_active_chats
+
+    active_ids = await get_active_chats()
+    if active_ids:
+        return
+    if (now - _last_idle_maint_ts) < _IDLE_MAINT_SEC:
+        return
+    _last_idle_maint_ts = now
+
+    trimmed = _trim_all_runtime_caches(now)
 
     with contextlib.suppress(Exception):
         await asyncio.to_thread(_prune_runtime_artifacts, now)
@@ -612,9 +836,12 @@ async def _run_idle_maintenance(now: float) -> None:
     if trimmed:
         log.debug(f"🧹 Idle self-heal trimmed {trimmed} stale cache entries.")
 
+    with contextlib.suppress(Exception):
+        await _check_and_run_auto_update(now, active_ids=active_ids)
+
 
 async def run_heal_cycle() -> None:
-    """Execute one non-blocking self-healing pass across DB, clients, services, calls, cookies, and idle RAM."""
+    """Execute one non-blocking self-healing pass across DB, clients, services, calls, cookies, and resources."""
     global _last_prune_ts
     health_state["last_check_at"] = int(time.time())
 
@@ -640,6 +867,9 @@ async def run_heal_cycle() -> None:
         _last_prune_ts = now
         with contextlib.suppress(Exception):
             await asyncio.to_thread(prune_storage_cache)
+
+    with contextlib.suppress(Exception):
+        await _run_pressure_cleanup(now)
 
     with contextlib.suppress(Exception):
         await _run_idle_maintenance(now)

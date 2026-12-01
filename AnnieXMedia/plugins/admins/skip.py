@@ -34,7 +34,7 @@ async def skip(cli, message: Message, _, chat_id):
                 if count > 2:
                     count = int(count - 1)
                     if 1 <= state <= count:
-                        for x in range(state):
+                        for _idx in range(state):
                             popped = None
                             try:
                                 popped = check.pop(0)

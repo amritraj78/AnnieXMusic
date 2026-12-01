@@ -57,6 +57,13 @@ async def put_queue(
         from AnnieXMedia.core.prefetch import record_played_track
 
         record_played_track(chat_id, put)
+    elif len(db.get(chat_id) or []) >= 2:
+        try:
+            from AnnieXMedia.core.prefetch import schedule_prefetch_next
+
+            schedule_prefetch_next(chat_id)
+        except Exception:
+            pass
 
 
 async def put_queue_index(

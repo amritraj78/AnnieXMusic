@@ -1,12 +1,34 @@
 # Authored By Certified Coders © 2025
 import html
-import sys
 from pyrogram import Client, errors
 from pyrogram.enums import ChatMemberStatus
+from pyrogram.types import BotCommand
 
 import config
 from AnnieXMedia.core.security import redact_secrets
 from ..logging import LOGGER
+
+
+_DEFAULT_BOT_COMMANDS = [
+    BotCommand("start", "Start the music bot"),
+    BotCommand("help", "Browse commands and controls"),
+    BotCommand("play", "Play audio song or URL in voice chat"),
+    BotCommand("vplay", "Play video stream in voice chat"),
+    BotCommand("pause", "Pause current playback"),
+    BotCommand("resume", "Resume paused playback"),
+    BotCommand("skip", "Skip to next track"),
+    BotCommand("stop", "Stop playback and leave voice chat"),
+    BotCommand("queue", "Show queued tracks"),
+    BotCommand("seek", "Seek playback forward or backward"),
+    BotCommand("shuffle", "Shuffle queued tracks"),
+    BotCommand("loop", "Repeat current song or queue"),
+    BotCommand("autoplay", "Toggle smart autoplay radio"),
+    BotCommand("app", "Open Velvet Aurora Music Mini App"),
+    BotCommand("game", "Play 13-in-1 Neon Arcade games"),
+    BotCommand("settings", "Open group player settings"),
+    BotCommand("reload", "Refresh admin list cache"),
+    BotCommand("ping", "Check bot latency and uptime"),
+]
 
 
 class MusicBotClient(Client):
@@ -23,15 +45,13 @@ class MusicBotClient(Client):
         self.username = None
         self.name = None
         self.mention = None
+        self._logger_boot_announced = False
         LOGGER(__name__).info("Bot client initialized.")
 
-    async def start(self):
-        await super().start()
-        me = await self.get_me()
-        self.username, self.id = me.username, me.id
-        self.name = f"{me.first_name} {me.last_name or ''}".strip()
-        self.mention = me.mention
-
+    async def announce_logger_boot(self) -> bool:
+        """Send startup notice to LOGGER_ID without crashing if group is temporarily unavailable."""
+        if not config.LOGGER_ID:
+            return False
         try:
             await self.send_message(
                 config.LOGGER_ID,
@@ -42,20 +62,40 @@ class MusicBotClient(Client):
                     f"ᴜsᴇʀɴᴀᴍᴇ : @{html.escape(self.username or '')}"
                 ),
             )
+            self._logger_boot_announced = True
+            return True
         except (errors.ChannelInvalid, errors.PeerIdInvalid):
-            LOGGER(__name__).error("❌ Bot cannot access the log group/channel – add & promote it first!")
-            sys.exit()
+            LOGGER(__name__).warning("⚠️ Bot cannot access LOGGER_ID yet – add & promote it when ready.")
         except Exception as exc:
-            LOGGER(__name__).error(f"❌ Bot has failed to access the log group.\nReason: {type(exc).__name__}")
-            sys.exit()
+            LOGGER(__name__).warning(
+                f"⚠️ Log group notification skipped at startup ({type(exc).__name__}); will retry automatically."
+            )
+        return False
 
+    async def _register_bot_commands(self) -> None:
+        """Automatically populate Telegram slash command menu on startup."""
         try:
-            member = await self.get_chat_member(config.LOGGER_ID, self.id)
-            if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
-                LOGGER(__name__).error("❌ Promote the bot as admin in the log group/channel.")
-                sys.exit()
-        except Exception as e:
-            LOGGER(__name__).warning(f"⚠️ Could not check admin status in log group: {redact_secrets(str(e))}")
+            await self.set_bot_commands(_DEFAULT_BOT_COMMANDS)
+            LOGGER(__name__).info("📋 Registered Telegram slash commands menu automatically.")
+        except Exception as exc:
+            LOGGER(__name__).debug(f"Bot command menu registration skipped: {redact_secrets(str(exc))}")
+
+    async def start(self):
+        await super().start()
+        me = await self.get_me()
+        self.username, self.id = me.username, me.id
+        self.name = f"{me.first_name} {me.last_name or ''}".strip()
+        self.mention = me.mention
+
+        if await self.announce_logger_boot():
+            try:
+                member = await self.get_chat_member(config.LOGGER_ID, self.id)
+                if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+                    LOGGER(__name__).warning("⚠️ Bot is not promoted as admin in LOGGER_ID; some log features may be limited.")
+            except Exception as e:
+                LOGGER(__name__).warning(f"⚠️ Could not check admin status in log group: {redact_secrets(str(e))}")
+
+        await self._register_bot_commands()
 
         if config.WEBAPP_URL.startswith("https://"):
             try:

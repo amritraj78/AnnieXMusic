@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 import sys
 import traceback
@@ -8,6 +9,7 @@ from functools import wraps
 from datetime import datetime
 
 import aiofiles
+from pyrogram.errors import FloodWait, MessageNotModified
 from pyrogram.errors.exceptions.forbidden_403 import ChatWriteForbidden
 
 from AnnieXMedia import app
@@ -119,6 +121,21 @@ async def log_ignored_error(err, tb, label, extras=None):
 # ========== Decorators ==========
 
 
+_UI_BENIGN_ERRORS = ("MessageNotModified", "QueryIdInvalid")
+
+
+async def _run_with_flood_recovery(func, *args, **kwargs):
+    """Run an update handler and transparently recover from brief Telegram FloodWait limits."""
+    try:
+        return await func(*args, **kwargs)
+    except FloodWait as fw:
+        wait_s = int(getattr(fw, "value", 0) or 0)
+        if 0 < wait_s <= 12:
+            await asyncio.sleep(wait_s + 1)
+            return await func(*args, **kwargs)
+        raise
+
+
 def capture_err(func):
     """
     Handles errors in command message handlers.
@@ -127,13 +144,17 @@ def capture_err(func):
     @wraps(func)
     async def wrapper(client, message, *args, **kwargs):
         try:
-            return await func(client, message, *args, **kwargs)
+            return await _run_with_flood_recovery(func, client, message, *args, **kwargs)
+        except MessageNotModified:
+            return None
         except ChatWriteForbidden:
             try:
                 await app.leave_chat(message.chat.id)
             except Exception:
                 pass
         except Exception as err:
+            if type(err).__name__ in _UI_BENIGN_ERRORS:
+                return None
             tb = "".join(traceback.format_exception(*sys.exc_info()))
             chat_id = message.chat.id if getattr(message, "chat", None) else "inline"
             extras = {
@@ -155,8 +176,16 @@ def capture_callback_err(func):
     @wraps(func)
     async def wrapper(client, callback_query, *args, **kwargs):
         try:
-            return await func(client, callback_query, *args, **kwargs)
+            return await _run_with_flood_recovery(func, client, callback_query, *args, **kwargs)
+        except MessageNotModified:
+            with contextlib.suppress(Exception):
+                await callback_query.answer()
+            return None
         except Exception as err:
+            if type(err).__name__ in _UI_BENIGN_ERRORS:
+                with contextlib.suppress(Exception):
+                    await callback_query.answer()
+                return None
             tb = "".join(traceback.format_exception(*sys.exc_info()))
             msg = getattr(callback_query, "message", None)
             chat_id = msg.chat.id if (msg and getattr(msg, "chat", None)) else "inline"
@@ -166,6 +195,8 @@ def capture_callback_err(func):
             }
             filename = f"cb_error_log_{chat_id}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
             await handle_trace(err, tb, "Callback Error", filename, extras)
+            with contextlib.suppress(Exception):
+                await callback_query.answer("⚠️ Temporary error handled automatically.", show_alert=False)
             raise err
     return wrapper
 

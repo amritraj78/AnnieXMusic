@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import html
 import io
 import asyncio
 import qrcode
@@ -34,6 +35,6 @@ async def qr_handler(client, message: Message):
             qr_image = await asyncio.to_thread(generate_qr_code, input_text)
             await message.reply_photo(qr_image, caption="📷 Here's your QR Code")
         except Exception as e:
-            await message.reply_text(f"❌ Failed to generate QR code: {e}")
+            await message.reply_text(f"❌ Failed to generate QR code: {html.escape(str(e))}")
     else:
-        await message.reply_text("❌ Please provide the text for the QR code.\n\nExample: `/qr https://github.com/`")
+        await message.reply_text("❌ Please provide the text for the QR code.\n\nExample: <code>/qr https://github.com/</code>")

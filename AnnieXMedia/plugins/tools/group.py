@@ -1,10 +1,12 @@
 # Authored By Certified Coders © 2025
+import contextlib
 from pyrogram import filters
 from pyrogram.types import Message
 from pyrogram.enums import ChatType
 from pyrogram.errors import ChatSendPlainForbidden, ChatWriteForbidden, Forbidden, ChannelPrivate
 
 from AnnieXMedia import app
+from AnnieXMedia.utils.database import add_served_chat
 from config import OWNER_ID
 
 
@@ -20,6 +22,8 @@ async def _safe_reply_text(message: Message, *args, **kwargs):
 
 @app.on_message(filters.video_chat_started & filters.group)
 async def on_voice_chat_started(_, message: Message):
+    with contextlib.suppress(Exception):
+        await add_served_chat(message.chat.id)
     await _safe_reply_text(message, "🎙 **ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ʜᴀs sᴛᴀʀᴛᴇᴅ!**")
 
 

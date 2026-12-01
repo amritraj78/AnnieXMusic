@@ -43,6 +43,8 @@ pause = {}
 playmode = {}
 playtype = {}
 skipmode = {}
+_autoupdate_cache = None
+_AUTOUPDATE_KEY = "autoupdate_flag"
 mute = {}
 
 async def get_assistant_number(chat_id: int) -> str:
@@ -225,6 +227,36 @@ async def autoend_on():
 async def autoend_off():
     chat_id = 1234
     await autoenddb.delete_one({"chat_id": chat_id})
+
+
+async def is_autoupdate() -> bool:
+    """Return True if idle self-update automation is enabled."""
+    global _autoupdate_cache
+    if _autoupdate_cache is not None:
+        return bool(_autoupdate_cache)
+    doc = await autoenddb.find_one({"chat_id": _AUTOUPDATE_KEY})
+    if doc is None:
+        val = bool(getattr(config, "AUTO_UPDATE", False))
+    else:
+        val = bool(doc.get("enabled", False))
+    _autoupdate_cache = val
+    return val
+
+
+async def autoupdate_on() -> None:
+    global _autoupdate_cache
+    _autoupdate_cache = True
+    await autoenddb.update_one(
+        {"chat_id": _AUTOUPDATE_KEY}, {"$set": {"enabled": True}}, upsert=True
+    )
+
+
+async def autoupdate_off() -> None:
+    global _autoupdate_cache
+    _autoupdate_cache = False
+    await autoenddb.update_one(
+        {"chat_id": _AUTOUPDATE_KEY}, {"$set": {"enabled": False}}, upsert=True
+    )
 
 
 async def is_autoplay(chat_id: int) -> bool:

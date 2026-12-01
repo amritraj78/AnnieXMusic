@@ -5,10 +5,21 @@ from pyrogram.enums import ChatMemberStatus
 from pyrogram.types import Message
 
 from AnnieXMedia import app
-from AnnieXMedia.core.self_heal import get_health_snapshot, run_heal_cycle
+from AnnieXMedia.core.self_heal import (
+    check_and_run_auto_update_now,
+    get_health_snapshot,
+    run_heal_cycle,
+)
 from AnnieXMedia.core.track_cache import stats as cache_stats, track_cachedb
 from AnnieXMedia.misc import SUDOERS
-from AnnieXMedia.utils.database import autoplay_off, autoplay_on, is_autoplay
+from AnnieXMedia.utils.database import (
+    autoupdate_off,
+    autoupdate_on,
+    autoplay_off,
+    autoplay_on,
+    is_autoupdate,
+    is_autoplay,
+)
 from AnnieXMedia.utils.decorators.language import language
 from AnnieXMedia.utils.inline import close_markup
 from config import BANNED_USERS
@@ -63,9 +74,13 @@ async def cmd_selfheal(_, message: Message):
         cached_total = await track_cachedb.count_documents({})
     except Exception:
         cached_total = 0
+    try:
+        auto_upd = await is_autoupdate()
+    except Exception:
+        auto_upd = False
 
     await message.reply_text(
-        "🛡️ **AnnieXMusic Self-Heal & Cache Telemetry**\n\n"
+        "🛡️ **AnnieXMusic Self-Heal & Automation Telemetry**\n\n"
         f"• **Bot Connected:** `{'Yes' if snap['bot_connected'] else 'No'}`\n"
         f"• **MongoDB Healthy:** `{'Yes' if snap['db_ok'] else 'No'}`\n"
         f"• **Assistants Online:** `{snap['assistants_online']}`\n"
@@ -73,12 +88,39 @@ async def cmd_selfheal(_, message: Message):
         f"• **Auto-Recoveries:** `{snap['recoveries']}` "
         f"(Ghost: `{snap['ghost_calls_healed']}`, Stalled: `{snap['stalled_calls_healed']}`, "
         f"Errors Healed: `{snap['auto_healed_errors']}`)\n"
-        f"• **Idle Cleanups Executed:** `{snap['idle_cleanups']}`\n"
+        f"• **Idle Cleanups:** `{snap['idle_cleanups']}` | **RAM Pressure Cleanups:** `{snap['pressure_cleanups']}`\n"
+        f"• **Container RAM Usage:** `{snap['last_ram_pct']:.1f}%` | **Idle Auto-Update:** `{'On' if auto_upd else 'Off'}` (`{snap['auto_updates']}` applied)\n"
         f"• **Handled Async Errors:** `{snap['unhandled_errors']}`\n\n"
         "💾 **Telegram Track Cache (Sub-1s Play)**\n"
         f"• **Cached Mongo Tracks:** `{cached_total}`\n"
         f"• **Telegram CDN Hits:** `{cache_stats['tg_hits']}`\n"
         f"• **Local Disk Hits:** `{cache_stats['disk_hits']}`\n"
         f"• **Background Uploads:** `{cache_stats['uploads']}`\n\n"
-        "_Tip: Run `/selfheal now` to force an immediate recovery cycle._",
+        "_Tip: Run `/selfheal now` or `/autoupdate [on|off|now]`._",
+    )
+
+
+@app.on_message(filters.command(["autoupdate"]) & SUDOERS)
+async def cmd_autoupdate(_, message: Message):
+    """Enable, disable, or trigger idle-only autonomous upstream updates."""
+    arg = message.command[1].lower() if len(message.command or []) > 1 else ""
+    if arg in ("on", "enable", "1", "yes"):
+        await autoupdate_on()
+        return await message.reply_text(
+            "🔄 **Idle Auto-Update:** ✅ **Enabled**\n\n"
+            "When zero voice chats are active, the bot will safely pull upstream updates, "
+            "verify syntax, and cleanly restart itself."
+        )
+    if arg in ("off", "disable", "0", "no"):
+        await autoupdate_off()
+        return await message.reply_text("🔄 **Idle Auto-Update:** ⛔ **Disabled**")
+    if arg in ("now", "run", "check"):
+        wait = await message.reply_text("🔍 Checking upstream repository for updates...")
+        status = await check_and_run_auto_update_now()
+        return await wait.edit_text(status)
+
+    current = await is_autoupdate()
+    return await message.reply_text(
+        f"🔄 **Idle Auto-Update:** `{'Enabled' if current else 'Disabled'}`\n\n"
+        "Usage: `/autoupdate on`, `/autoupdate off`, or `/autoupdate now`"
     )

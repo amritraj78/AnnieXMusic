@@ -60,7 +60,7 @@ async def sg(client: Client, message: Message):
             found = False
             async for stalk in ubot.get_chat_history(sg_bot, limit=6):
                 if stalk.id > sent_msg.id and stalk.text:
-                    await message.reply(stalk.text)
+                    await message.reply(stalk.text, parse_mode=enums.ParseMode.DISABLED)
                     found = True
                     break
 

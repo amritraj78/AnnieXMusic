@@ -9,6 +9,7 @@ from typing import Optional
 from config import LOGGER_ID
 from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
+from AnnieXMedia.utils.database import add_served_chat
 
 _LOGGER = LOGGER(__name__)
 
@@ -75,6 +76,10 @@ async def join_watcher(_, message: Message):
             return
 
         chat = message.chat
+        try:
+            await add_served_chat(chat.id)
+        except Exception:
+            pass
         try:
             invite_link = await app.export_chat_invite_link(chat.id)
         except Exception:

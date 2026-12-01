@@ -23,6 +23,7 @@ from AnnieXMedia.utils.database import (
 from AnnieXMedia.utils.decorators.language import language
 from AnnieXMedia.utils.pastebin import ANNIEBIN
 from AnnieXMedia.utils.security import redact_secrets
+from AnnieXMedia.utils.sys import graceful_shutdown_for_exec
 
 
 async def is_heroku():
@@ -52,27 +53,6 @@ def _git_collect_updates(branch: str):
     remote_url = redact_secrets(repo.remotes.origin.url).split(".git")[0]
     commits = list(repo.iter_commits(f"HEAD..origin/{branch}"))
     return remote_url, commits
-
-
-async def _graceful_shutdown_for_exec() -> None:
-    """Release port 8080, active calls, HTTP pools, and background tasks before os.execv."""
-    from AnnieXMedia import Carbon
-    from AnnieXMedia.core.call import StreamController
-    from AnnieXMedia.core.self_heal import stop_self_heal
-    from AnnieXMedia.core.server import stop_web_server
-    from AnnieXMedia.utils.downloader import close_http_session
-
-    for step in (
-        stop_self_heal,
-        StreamController.stop,
-        Carbon.close,
-        close_http_session,
-        stop_web_server,
-    ):
-        try:
-            await asyncio.wait_for(step(), timeout=5.0)
-        except Exception:
-            pass
 
 
 @app.on_message(filters.command(["getlog", "logs", "getlogs"]) & SUDOERS)
@@ -176,7 +156,7 @@ async def update_(client, message, _):
                 chat_id=config.LOGGER_ID,
                 text=_["server_10"].format(html.escape(redact_secrets(str(err)))),
             )
-    await _graceful_shutdown_for_exec()
+    await graceful_shutdown_for_exec()
     os.execv(sys.executable, [sys.executable, "-m", "AnnieXMedia"])
 
 
@@ -201,5 +181,5 @@ async def restart_(_, message):
         "» ʀᴇsᴛᴀʀᴛ ᴘʀᴏᴄᴇss sᴛᴀʀᴛᴇᴅ, ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ ғᴏʀ ғᴇᴡ sᴇᴄᴏɴᴅs ᴜɴᴛɪʟ ᴛʜᴇ ʙᴏᴛ sᴛᴀʀᴛs..."
     )
 
-    await _graceful_shutdown_for_exec()
+    await graceful_shutdown_for_exec()
     os.execv(sys.executable, [sys.executable, "-m", "AnnieXMedia"])
