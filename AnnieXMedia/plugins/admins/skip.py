@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import html
 from pyrogram import filters
 from pyrogram.types import InlineKeyboardMarkup, LinkPreviewOptions, Message
 
@@ -46,7 +47,7 @@ async def skip(cli, message: Message, _, chat_id):
                                     await message.reply_text(
                                         text=_["admin_6"].format(
                                             user_mention,
-                                            message.chat.title,
+                                            html.escape(message.chat.title or "Chat"),
                                         ),
                                         reply_markup=close_markup(_),
                                     )
@@ -73,7 +74,7 @@ async def skip(cli, message: Message, _, chat_id):
             if not check:
                 await message.reply_text(
                     text=_["admin_6"].format(
-                        user_mention, message.chat.title
+                        user_mention, html.escape(message.chat.title or "Chat")
                     ),
                     reply_markup=close_markup(_),
                 )
@@ -85,7 +86,7 @@ async def skip(cli, message: Message, _, chat_id):
             try:
                 await message.reply_text(
                     text=_["admin_6"].format(
-                        user_mention, message.chat.title
+                        user_mention, html.escape(message.chat.title or "Chat")
                     ),
                     reply_markup=close_markup(_),
                 )
@@ -98,6 +99,8 @@ async def skip(cli, message: Message, _, chat_id):
     
     queued = check[0]["file"]
     title = (check[0]["title"]).title()
+    safe_title = html.escape(title)
+    safe_short_title = html.escape(title[:23])
     user = check[0]["by"]
     streamtype = check[0]["streamtype"]
     videoid = check[0]["vidid"]
@@ -112,7 +115,7 @@ async def skip(cli, message: Message, _, chat_id):
     if "live_" in queued:
         n, link = await YouTube.video(videoid, True)
         if n == 0:
-            return await message.reply_text(_["admin_7"].format(title))
+            return await message.reply_text(_["admin_7"].format(safe_title))
         try:
             image = await YouTube.thumbnail(videoid, True)
         except Exception:
@@ -127,7 +130,7 @@ async def skip(cli, message: Message, _, chat_id):
             photo=img,
             caption=_["stream_1"].format(
                 f"https://t.me/{app.username}?start=info_{videoid}",
-                title[:23],
+                safe_short_title,
                 check[0]["dur"],
                 user,
             ),
@@ -157,13 +160,15 @@ async def skip(cli, message: Message, _, chat_id):
             await StreamController.skip_stream(chat_id, file_path, video=status, image=image)
         except Exception:
             return await mystic.edit_text(_["call_6"])
+        if direct and chat_id in db and db[chat_id]:
+            db[chat_id][0]["file"] = file_path
         button = stream_markup(_, chat_id)
         img = await get_thumb(videoid)
         run = await message.reply_photo(
             photo=img,
             caption=_["stream_1"].format(
                 f"https://t.me/{app.username}?start=info_{videoid}",
-                title[:23],
+                safe_short_title,
                 check[0]["dur"],
                 user,
             ),
@@ -209,7 +214,7 @@ async def skip(cli, message: Message, _, chat_id):
                 if str(streamtype) == "audio"
                 else config.TELEGRAM_VIDEO_URL,
                 caption=_["stream_1"].format(
-                    config.SUPPORT_CHAT, title[:23], check[0]["dur"], user
+                    config.SUPPORT_CHAT, safe_short_title, check[0]["dur"], user
                 ),
                 reply_markup=InlineKeyboardMarkup(button),
             )
@@ -222,7 +227,7 @@ async def skip(cli, message: Message, _, chat_id):
                 if str(streamtype) == "audio"
                 else config.TELEGRAM_VIDEO_URL,
                 caption=_["stream_1"].format(
-                    config.SUPPORT_CHAT, title[:23], check[0]["dur"], user
+                    config.SUPPORT_CHAT, safe_short_title, check[0]["dur"], user
                 ),
                 reply_markup=InlineKeyboardMarkup(button),
             )
@@ -235,7 +240,7 @@ async def skip(cli, message: Message, _, chat_id):
                 photo=img,
                 caption=_["stream_1"].format(
                     f"https://t.me/{app.username}?start=info_{videoid}",
-                    title[:23],
+                    safe_short_title,
                     check[0]["dur"],
                     user,
                 ),

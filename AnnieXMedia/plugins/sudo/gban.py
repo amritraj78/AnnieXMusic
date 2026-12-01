@@ -56,7 +56,7 @@ async def global_ban(client, message: Message, _):
             await app.ban_chat_member(chat_id, user.id)
             number_of_chats += 1
         except FloodWait as fw:
-            await asyncio.sleep(int(fw.value))
+            await asyncio.sleep(min(int(fw.value), 60))
         except Exception:
             continue
     await add_banned_user(user.id)
@@ -103,7 +103,7 @@ async def global_un(client, message: Message, _):
             await app.unban_chat_member(chat_id, user.id)
             number_of_chats += 1
         except FloodWait as fw:
-            await asyncio.sleep(int(fw.value))
+            await asyncio.sleep(min(int(fw.value), 60))
         except Exception:
             continue
     await remove_banned_user(user.id)
@@ -128,9 +128,9 @@ async def gbanned_list(client, message: Message, _):
         count += 1
         try:
             user = await app.get_users(user_id)
-            user = user.first_name if not user.mention else user.mention
+            user_str = user.mention or html.escape(user.first_name or str(user_id))
             if len(msg) < 3900:
-                msg += f"{count}➤ {user}\n"
+                msg += f"{count}➤ {user_str}\n"
         except Exception:
             if len(msg) < 3900:
                 msg += f"{count}➤ {user_id}\n"

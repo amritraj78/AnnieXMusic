@@ -69,7 +69,7 @@ async def handle_mass_confirm(client: Client, callback: CallbackQuery):
     chat_id = callback.message.chat.id
     uid = callback.from_user.id
 
-    ok, owner = await is_owner_or_sudoer(client, chat_id, uid)
+    ok, _owner = await is_owner_or_sudoer(client, chat_id, uid)
     if not ok:
         return await callback.answer("Only the group owner can confirm.", show_alert=True)
 

@@ -299,7 +299,7 @@ async def _handle_search(query_str: str, headers: Dict[str, str]) -> Tuple[int, 
         return 400, {"error": "Provide a search query between 2 and 120 characters."}
 
     try:
-        res = await VideosSearch(q, limit=6).next()
+        res = await asyncio.wait_for(VideosSearch(q, limit=6).next(), timeout=10.0)
         raw_items = res.get("result") or []
     except Exception as exc:
         return 502, {"error": f"Search error: {redact_secrets(str(exc))[:200]}"}

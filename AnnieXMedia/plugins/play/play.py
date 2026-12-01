@@ -13,7 +13,7 @@ import config
 from config import AYU, BANNED_USERS, lyrical
 from AnnieXMedia import Apple, Resso, SoundCloud, Spotify, Telegram, YouTube, app
 from AnnieXMedia.core.call import StreamController
-from AnnieXMedia.utils import seconds_to_min, time_to_seconds
+from AnnieXMedia.utils import time_to_seconds
 from AnnieXMedia.utils.channelplay import get_channeplayCB
 from AnnieXMedia.utils.decorators.language import languageCB
 from AnnieXMedia.utils.decorators.play import PlayWrapper
@@ -94,11 +94,12 @@ async def play_command(
     )
 
     if audio_telegram:
-        if audio_telegram.file_size > config.TG_AUDIO_FILESIZE_LIMIT:
+        audio_size = getattr(audio_telegram, "file_size", 0) or 0
+        audio_dur = getattr(audio_telegram, "duration", 0) or 0
+        if audio_size > config.TG_AUDIO_FILESIZE_LIMIT:
             return await mystic.edit_text(_["play_5"])
 
-        duration_min = seconds_to_min(audio_telegram.duration)
-        if audio_telegram.duration > config.DURATION_LIMIT:
+        if audio_dur > config.DURATION_LIMIT:
             return await mystic.edit_text(
                 _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention)
             )
@@ -132,7 +133,7 @@ async def play_command(
                 )
             except Exception as e:
                 err = (
-                    e
+                    str(e)
                     if type(e).__name__ == "AssistantErr"
                     else _["general_2"].format(type(e).__name__)
                 )
@@ -160,7 +161,7 @@ async def play_command(
             except Exception:
                 return await mystic.edit_text(_["play_7"].format(" | ".join(formats)))
 
-        if video_telegram.file_size > config.TG_VIDEO_FILESIZE_LIMIT:
+        if (getattr(video_telegram, "file_size", 0) or 0) > config.TG_VIDEO_FILESIZE_LIMIT:
             return await mystic.edit_text(_["play_8"])
 
         vid_dur = getattr(video_telegram, "duration", 0) or 0
@@ -199,7 +200,7 @@ async def play_command(
                 )
             except Exception as e:
                 err = (
-                    e
+                    str(e)
                     if type(e).__name__ == "AssistantErr"
                     else _["general_2"].format(type(e).__name__)
                 )
@@ -218,12 +219,15 @@ async def play_command(
                         url, config.PLAYLIST_FETCH_LIMIT, user_id
                     )
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
 
                 plist_type = "yt"
-                plist_id = (
-                    (url.split("="))[1].split("&")[0] if "&" in url else (url.split("="))[1]
-                )
+                if "list=" in url:
+                    plist_id = url.split("list=", 1)[1].split("&", 1)[0]
+                elif "=" in url:
+                    plist_id = url.split("=", 1)[1].split("&", 1)[0]
+                else:
+                    plist_id = url
                 img = config.PLAYLIST_IMG_URL
                 cap = _["play_9"]
                 internal_type = "playlist"
@@ -233,10 +237,10 @@ async def play_command(
                 try:
                     details, track_id = await YouTube.track(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
 
                 img = details["thumb"]
-                cap = _["play_10"].format(details["title"], details["duration_min"])
+                cap = _["play_10"].format(html.escape(str(details["title"])), details["duration_min"])
                 u = url.lower()
                 internal_type = "youtube"
                 log_label = "Youtube shorts" if "youtube.com/shorts/" in u else "Youtube Track"
@@ -252,12 +256,12 @@ async def play_command(
                 try:
                     details, track_id = await Spotify.track(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
                 if not details or not track_id:
                     return await mystic.edit_text(_["play_3"])
 
                 img = details["thumb"]
-                cap = _["play_10"].format(details["title"], details["duration_min"])
+                cap = _["play_10"].format(html.escape(str(details["title"])), details["duration_min"])
                 internal_type = "youtube"
                 log_label = "Spotify Track"
 
@@ -265,7 +269,7 @@ async def play_command(
                 try:
                     details, plist_id = await Spotify.playlist(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
                 if not details or not plist_id:
                     return await mystic.edit_text(_["play_3"])
 
@@ -311,12 +315,12 @@ async def play_command(
                 try:
                     details, track_id = await Apple.track(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
                 if not details or not track_id:
                     return await mystic.edit_text(_["play_3"])
 
                 img = details["thumb"]
-                cap = _["play_10"].format(details["title"], details["duration_min"])
+                cap = _["play_10"].format(html.escape(str(details["title"])), details["duration_min"])
                 internal_type = "youtube"
                 log_label = "Apple Music"
 
@@ -325,7 +329,7 @@ async def play_command(
                 try:
                     details, plist_id = await Apple.playlist(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
                 if not details or not plist_id:
                     return await mystic.edit_text(_["play_3"])
 
@@ -342,12 +346,12 @@ async def play_command(
             try:
                 details, track_id = await Resso.track(url)
             except Exception as e:
-                return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+                return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
             if not details or not track_id:
                 return await mystic.edit_text(_["play_3"])
 
             img = details["thumb"]
-            cap = _["play_10"].format(details["title"], details["duration_min"])
+            cap = _["play_10"].format(html.escape(str(details["title"])), details["duration_min"])
             internal_type = "youtube"
             log_label = "Resso"
 
@@ -355,7 +359,7 @@ async def play_command(
             try:
                 details, track_path = await SoundCloud.download(url)
             except Exception as e:
-                return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+                return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
             if not details or not track_path:
                 return await mystic.edit_text(_["play_3"])
 
@@ -379,7 +383,7 @@ async def play_command(
                 )
             except Exception as e:
                 err = (
-                    e
+                    str(e)
                     if type(e).__name__ == "AssistantErr"
                     else _["general_2"].format(type(e).__name__)
                 )
@@ -415,7 +419,7 @@ async def play_command(
                 )
             except Exception as e:
                 err = (
-                    e
+                    str(e)
                     if type(e).__name__ == "AssistantErr"
                     else _["general_2"].format(type(e).__name__)
                 )
@@ -440,7 +444,7 @@ async def play_command(
         try:
             details, track_id = await YouTube.track(query)
         except Exception as e:
-            return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+            return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
 
         internal_type = "youtube"
         log_label = "Youtube Track"
@@ -549,7 +553,7 @@ async def play_command(
                     await message.reply_photo(
                         photo=details["thumb"],
                         caption=_["play_10"].format(
-                            details["title"].title(),
+                            html.escape(details["title"].title()),
                             details["duration_min"],
                         ),
                         reply_markup=InlineKeyboardMarkup(buttons),
@@ -557,7 +561,7 @@ async def play_command(
                 except Exception:
                     await message.reply_text(
                         text=_["play_10"].format(
-                            details["title"].title(),
+                            html.escape(details["title"].title()),
                             details["duration_min"],
                         ),
                         reply_markup=InlineKeyboardMarkup(buttons),
@@ -577,7 +581,7 @@ async def play_command(
                     await message.reply_photo(
                         photo=details["thumb"],
                         caption=_["play_10"].format(
-                            details["title"],
+                            html.escape(str(details["title"])),
                             details["duration_min"],
                         ),
                         reply_markup=InlineKeyboardMarkup(buttons),
@@ -585,7 +589,7 @@ async def play_command(
                 except Exception:
                     await message.reply_text(
                         text=_["play_10"].format(
-                            details["title"],
+                            html.escape(str(details["title"])),
                             details["duration_min"],
                         ),
                         reply_markup=InlineKeyboardMarkup(buttons),
@@ -597,8 +601,9 @@ async def play_command(
 @languageCB
 @capture_callback_err
 async def play_music(client, CallbackQuery, _):
+    orig_chat_id = CallbackQuery.message.chat.id if CallbackQuery.message else 0
     try:
-        if not CallbackQuery.from_user or not CallbackQuery.data:
+        if not CallbackQuery.from_user or not CallbackQuery.data or not orig_chat_id:
             return await CallbackQuery.answer()
         callback_data = CallbackQuery.data.split(None, 1)[1]
         vidid, user_id, mode, cplay, fplay = callback_data.split("|")
@@ -615,13 +620,15 @@ async def play_music(client, CallbackQuery, _):
         await CallbackQuery.answer()
 
         try:
-            mystic = await CallbackQuery.message.reply_text(
-                _["play_2"].format(channel) if channel else random.choice(AYU)
+            mystic = await app.send_message(
+                orig_chat_id,
+                _["play_2"].format(channel) if channel else random.choice(AYU),
             )
         except FloodWait as e:
             await asyncio.sleep(min(int(e.value), 60))
-            mystic = await CallbackQuery.message.reply_text(
-                _["play_2"].format(channel) if channel else random.choice(AYU)
+            mystic = await app.send_message(
+                orig_chat_id,
+                _["play_2"].format(channel) if channel else random.choice(AYU),
             )
         except RandomIdDuplicate:
             mystic = await app.send_message(
@@ -670,11 +677,12 @@ async def play_music(client, CallbackQuery, _):
 
     except Exception as e:
         err = (
-            e
+            str(e)
             if type(e).__name__ == "AssistantErr"
             else _["general_2"].format(type(e).__name__)
         )
-        return await CallbackQuery.message.reply_text(err)
+        if orig_chat_id:
+            return await app.send_message(orig_chat_id, err)
 
 
 @app.on_callback_query(filters.regex("AnonymousAdmin") & ~BANNED_USERS)
@@ -696,8 +704,9 @@ async def anonymous_check(client, CallbackQuery):
 @languageCB
 @capture_callback_err
 async def play_playlists_command(client, CallbackQuery, _):
+    orig_chat_id = CallbackQuery.message.chat.id if CallbackQuery.message else 0
     try:
-        if not CallbackQuery.from_user or not CallbackQuery.data:
+        if not CallbackQuery.from_user or not CallbackQuery.data or not orig_chat_id:
             return await CallbackQuery.answer()
         callback_data = CallbackQuery.data.split(None, 1)[1]
         videoid, user_id, ptype, mode, cplay, fplay = callback_data.split("|")
@@ -713,17 +722,19 @@ async def play_playlists_command(client, CallbackQuery, _):
         await CallbackQuery.answer()
 
         try:
-            mystic = await CallbackQuery.message.reply_text(
-                _["play_2"].format(channel) if channel else random.choice(AYU)
+            mystic = await app.send_message(
+                orig_chat_id,
+                _["play_2"].format(channel) if channel else random.choice(AYU),
             )
         except FloodWait as e:
             await asyncio.sleep(min(int(e.value), 60))
-            mystic = await CallbackQuery.message.reply_text(
-                _["play_2"].format(channel) if channel else random.choice(AYU)
+            mystic = await app.send_message(
+                orig_chat_id,
+                _["play_2"].format(channel) if channel else random.choice(AYU),
             )
         except RandomIdDuplicate:
             mystic = await app.send_message(
-                CallbackQuery.message.chat.id,
+                orig_chat_id,
                 _["play_2"].format(channel) if channel else random.choice(AYU),
             )
 
@@ -784,11 +795,12 @@ async def play_playlists_command(client, CallbackQuery, _):
 
     except Exception as e:
         err = (
-            e
+            str(e)
             if type(e).__name__ == "AssistantErr"
             else _["general_2"].format(type(e).__name__)
         )
-        return await CallbackQuery.message.reply_text(err)
+        if orig_chat_id:
+            return await app.send_message(orig_chat_id, err)
 
 
 @app.on_callback_query(filters.regex("slider") & ~BANNED_USERS)
@@ -821,7 +833,7 @@ async def slider_queries(client, CallbackQuery, _):
         med = InputMediaPhoto(
             media=thumbnail,
             caption=_["play_10"].format(
-                title.title(),
+                html.escape(title.title()),
                 duration_min,
             ),
         )
@@ -832,4 +844,7 @@ async def slider_queries(client, CallbackQuery, _):
         await CallbackQuery.answer(_["playcb_2"])
 
     except Exception:
-        pass
+        try:
+            await CallbackQuery.answer(_["play_14"], show_alert=False)
+        except Exception:
+            pass

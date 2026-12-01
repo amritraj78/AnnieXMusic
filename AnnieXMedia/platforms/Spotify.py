@@ -51,7 +51,10 @@ class SpotifyAPI:
         if not isinstance(track, dict) or not track.get("name"):
             return None, None
         info = self._format_artists(track.get("name", ""), track.get("artists") or [])
-        data = await VideosSearch(info, limit=1).next()
+        try:
+            data = await asyncio.wait_for(VideosSearch(info, limit=1).next(), timeout=10.0)
+        except Exception:
+            return None, None
         results = data.get("result") or []
         if not results:
             return None, None

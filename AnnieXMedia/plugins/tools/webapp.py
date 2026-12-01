@@ -111,7 +111,7 @@ async def cmd_app(_, message: Message):
             "🎵 **AnnieXMusic Mini App**\n\n"
             "• Live Voice Chat Player & Queue Controls\n"
             "• Instant Song Search & Queue into Group VC\n"
-            "• Built-in 9-in-1 Velvet Aurora Arcade & Leaderboards",
+            "• Built-in 13-in-1 Velvet Aurora Arcade & Leaderboards",
             reply_markup=build_private_webapp_markup(),
         )
 

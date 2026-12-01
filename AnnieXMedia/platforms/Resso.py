@@ -42,7 +42,7 @@ class RessoAPI:
             return None, None
 
         try:
-            data = await VideosSearch(title, limit=1).next()
+            data = await asyncio.wait_for(VideosSearch(title, limit=1).next(), timeout=10.0)
         except Exception:
             return None, None
         search_res = data.get("result") or []

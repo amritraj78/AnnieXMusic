@@ -54,6 +54,27 @@ def _git_collect_updates(branch: str):
     return remote_url, commits
 
 
+async def _graceful_shutdown_for_exec() -> None:
+    """Release port 8080, active calls, HTTP pools, and background tasks before os.execv."""
+    from AnnieXMedia import Carbon
+    from AnnieXMedia.core.call import StreamController
+    from AnnieXMedia.core.self_heal import stop_self_heal
+    from AnnieXMedia.core.server import stop_web_server
+    from AnnieXMedia.utils.downloader import close_http_session
+
+    for step in (
+        stop_self_heal,
+        StreamController.stop,
+        Carbon.close,
+        close_http_session,
+        stop_web_server,
+    ):
+        try:
+            await asyncio.wait_for(step(), timeout=5.0)
+        except Exception:
+            pass
+
+
 @app.on_message(filters.command(["getlog", "logs", "getlogs"]) & SUDOERS)
 @language
 async def log_(client, message, _):
@@ -155,6 +176,7 @@ async def update_(client, message, _):
                 chat_id=config.LOGGER_ID,
                 text=_["server_10"].format(html.escape(redact_secrets(str(err)))),
             )
+    await _graceful_shutdown_for_exec()
     os.execv(sys.executable, [sys.executable, "-m", "AnnieXMedia"])
 
 
@@ -179,4 +201,5 @@ async def restart_(_, message):
         "» ʀᴇsᴛᴀʀᴛ ᴘʀᴏᴄᴇss sᴛᴀʀᴛᴇᴅ, ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ ғᴏʀ ғᴇᴡ sᴇᴄᴏɴᴅs ᴜɴᴛɪʟ ᴛʜᴇ ʙᴏᴛ sᴛᴀʀᴛs..."
     )
 
+    await _graceful_shutdown_for_exec()
     os.execv(sys.executable, [sys.executable, "-m", "AnnieXMedia"])

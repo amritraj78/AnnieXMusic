@@ -6,7 +6,6 @@ from pyrogram.enums import ChatMembersFilter
 from pyrogram.errors import FloodWait
 
 from AnnieXMedia import app
-from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.misc import SUDOERS
 from AnnieXMedia.utils.database import (
     get_active_chats,
@@ -192,7 +191,21 @@ async def auto_clean():
             await asyncio.sleep(5)
 
 
-try:
-    spawn_task(auto_clean(), name="broadcast_auto_clean")
-except RuntimeError:
-    pass
+_broadcast_clean_task: asyncio.Task | None = None
+
+
+def ensure_broadcast_clean_running() -> bool:
+    """Start or restart the broadcast admin-cache refresher task if stopped."""
+    global _broadcast_clean_task
+    if _broadcast_clean_task is not None and not _broadcast_clean_task.done():
+        return False
+    try:
+        _broadcast_clean_task = asyncio.get_running_loop().create_task(
+            auto_clean(), name="broadcast_auto_clean"
+        )
+        return True
+    except RuntimeError:
+        return False
+
+
+ensure_broadcast_clean_running()

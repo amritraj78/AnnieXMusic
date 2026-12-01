@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import asyncio
 import html
 from pyrogram.types import (
     InlineKeyboardButton,
@@ -24,12 +25,16 @@ async def inline_query_handler(client, query):
     else:
         try:
             a = VideosSearch(text, limit=20)
-            data = await a.next()
+            data = await asyncio.wait_for(a.next(), timeout=10.0)
             result = data.get("result", [])
         except Exception:
             result = []
 
         if not result:
+            try:
+                await client.answer_inline_query(query.id, results=[], cache_time=5)
+            except Exception:
+                pass
             return
 
         for x in range(min(15, len(result))):

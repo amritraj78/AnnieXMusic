@@ -38,7 +38,7 @@ async def seek_comm(cli, message: Message, _, chat_id):
         duration_played = 0
     duration_to_skip = int(query)
     duration = playing[0]["dur"]
-    if message.command[0][-2] == "c":
+    if message.command[0].lower().endswith("back"):
         if (duration_played - duration_to_skip) <= 10:
             return await message.reply_text(
                 text=_["admin_23"].format(seconds_to_min(duration_played), duration),
@@ -72,10 +72,10 @@ async def seek_comm(cli, message: Message, _, chat_id):
         )
     except Exception:
         return await mystic.edit_text(_["admin_26"], reply_markup=close_markup(_))
-    if message.command[0][-2] == "c":
-        db[chat_id][0]["played"] -= duration_to_skip
+    if message.command[0].lower().endswith("back"):
+        db[chat_id][0]["played"] = max(0, duration_played - duration_to_skip)
     else:
-        db[chat_id][0]["played"] += duration_to_skip
+        db[chat_id][0]["played"] = duration_played + duration_to_skip
     user_mention = message.from_user.mention if message.from_user else "Admin"
     await mystic.edit_text(
         text=_["admin_25"].format(seconds_to_min(to_seek), user_mention),

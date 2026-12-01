@@ -42,8 +42,10 @@ async def on_voice_chat_members_invited(_, message: Message):
     users = getattr(vcmi, "users", []) if vcmi else []
     for user in users:
         try:
-            name = user.first_name or "User"
-            invited.append(f"[{name}](tg://user?id={user.id})")
+            raw_name = (user.first_name or "User").translate(
+                str.maketrans({"[": "(", "]": ")", "*": "", "_": "", "`": "'"})
+            )
+            invited.append(f"[{raw_name}](tg://user?id={user.id})")
         except Exception:
             continue
 

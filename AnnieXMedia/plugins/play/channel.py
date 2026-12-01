@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import html
 from pyrogram import filters
 from pyrogram.enums import ChatMembersFilter, ChatMemberStatus, ChatType
 from pyrogram.types import Message
@@ -17,7 +18,7 @@ from config import BANNED_USERS
 
 async def playmode_(client, message: Message, _):
     if len(message.command) < 2:
-        return await message.reply_text(_["cplay_1"].format(message.chat.title))
+        return await message.reply_text(_["cplay_1"].format(html.escape(message.chat.title or "Chat")))
     query = message.command[1].lower().strip()
     if (str(query)).lower() == "disable":
         await set_cmode(message.chat.id, None)
@@ -28,7 +29,7 @@ async def playmode_(client, message: Message, _):
             chat_id = chat.linked_chat.id
             await set_cmode(message.chat.id, chat_id)
             return await message.reply_text(
-                _["cplay_3"].format(chat.linked_chat.title, chat.linked_chat.id)
+                _["cplay_3"].format(html.escape(chat.linked_chat.title or "Channel"), chat.linked_chat.id)
             )
         else:
             return await message.reply_text(_["cplay_2"])
@@ -52,6 +53,6 @@ async def playmode_(client, message: Message, _):
         except Exception:
             return await message.reply_text(_["cplay_4"])
         if not message.from_user or crid != message.from_user.id:
-            return await message.reply_text(_["cplay_6"].format(chat.title, cusn or "Hidden"))
+            return await message.reply_text(_["cplay_6"].format(html.escape(chat.title or "Channel"), cusn or "Hidden"))
         await set_cmode(message.chat.id, chat.id)
-        return await message.reply_text(_["cplay_3"].format(chat.title, chat.id))
+        return await message.reply_text(_["cplay_3"].format(html.escape(chat.title or "Channel"), chat.id))

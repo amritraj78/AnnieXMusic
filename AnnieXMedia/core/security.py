@@ -3,7 +3,6 @@
 import asyncio
 import html
 import ipaddress
-import os
 import re
 import socket
 from pathlib import Path

@@ -1,5 +1,7 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
+import ipaddress
 import json
 import os
 import time
@@ -145,7 +147,18 @@ async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWr
         headers.pop("x-client-ip", None)
         peer = writer.get_extra_info("peername")
         if isinstance(peer, tuple) and peer:
-            headers["x-client-ip"] = str(peer[0])
+            peer_ip = str(peer[0])
+            client_ip = peer_ip
+            with contextlib.suppress(ValueError):
+                ip_obj = ipaddress.ip_address(peer_ip)
+                if ip_obj.is_private or ip_obj.is_loopback:
+                    xff = headers.get("x-forwarded-for", "")
+                    if xff:
+                        cand = xff.split(",")[-1].strip()
+                        if cand:
+                            ipaddress.ip_address(cand)
+                            client_ip = cand
+            headers["x-client-ip"] = client_ip
 
         if path == "__TOO_LARGE__":
             resp = _send_response_bytes(
@@ -184,7 +197,15 @@ async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWr
         elif path.startswith("/api/"):
             from AnnieXMedia.core.webapp_api import handle_api_request
 
-            code, payload = await handle_api_request(method, path, query_str, headers, body_bytes)
+            try:
+                code, payload = await handle_api_request(method, path, query_str, headers, body_bytes)
+            except Exception as api_exc:
+                log.warning(f"API handler error on {path}: {api_exc}")
+                with contextlib.suppress(Exception):
+                    from AnnieXMedia.core.self_heal import report_and_heal_error
+
+                    report_and_heal_error(api_exc, source=f"api:{path}")
+                code, payload = 500, {"error": "Internal server error."}
             body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
             resp = _send_response_bytes(code, "application/json; charset=utf-8", body, method)
         elif path == "/":

@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import html
 from pyrogram import filters
 from pyrogram.types import Message
 
@@ -80,14 +81,14 @@ async def authusers(client, message: Message, _):
     else:
         j = 0
         mystic = await message.reply_text(_["auth_6"])
-        text = _["auth_7"].format(message.chat.title)
+        text = _["auth_7"].format(html.escape(message.chat.title or "Chat"))
         for umm in _wtf:
             _umm = await get_authuser(message.chat.id, umm)
             user_id = _umm["auth_user_id"]
             admin_id = _umm["admin_id"]
-            admin_name = _umm["admin_name"]
+            admin_name = html.escape(str(_umm["admin_name"] or "Admin"))
             try:
-                user = (await app.get_users(user_id)).first_name
+                user = html.escape((await app.get_users(user_id)).first_name or str(user_id))
                 j += 1
             except Exception:
                 continue

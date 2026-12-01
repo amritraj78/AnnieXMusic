@@ -1,7 +1,6 @@
 # Authored By Certified Coders © 2025
 import html
 import os
-import re
 import sys
 import asyncio
 import traceback

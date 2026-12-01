@@ -1,7 +1,7 @@
 # Authored By Certified Coders © 2025
 import asyncio
 import html
-from pyrogram import filters, enums, types
+from pyrogram import filters, enums
 from pyrogram.errors import PeerIdInvalid, RPCError, FloodWait
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 

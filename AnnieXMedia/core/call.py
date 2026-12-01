@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import html
 import os
+import time
 from datetime import datetime, timedelta
 from typing import Optional, Union
 
@@ -189,6 +190,12 @@ class Call:
         self.active_calls: set[int] = set()
         self._locks: dict[int, asyncio.Lock] = {}
         self._bg_tasks: set[asyncio.Task] = set()
+        self._last_transition_ts: dict[int, float] = {}
+
+    def _mark_transition(self, chat_id: int) -> None:
+        if len(self._last_transition_ts) > 2048:
+            self._last_transition_ts.pop(next(iter(self._last_transition_ts)), None)
+        self._last_transition_ts[chat_id] = time.monotonic()
 
     def _ensure_clients(self) -> None:
         if self._clients_built:
@@ -291,23 +298,41 @@ class Call:
 
     async def _abort_failed_track(self, client, chat_id: int, pop_front: bool = True) -> None:
         check = db.get(chat_id)
-        if pop_front and check:
-            popped = check.pop(0)
-            await auto_clean(popped)
-        if not db.get(chat_id):
+        if await get_loop(chat_id) > 0:
+            await set_loop(chat_id, 0)
+        autoplay_on = await is_autoplay(chat_id)
+        if not pop_front:
+            if not check and not autoplay_on:
+                await _clear_(chat_id)
+                autoend.pop(chat_id, None)
+                if chat_id in self.active_calls:
+                    try:
+                        await asyncio.wait_for(client.leave_call(chat_id), timeout=5.0)
+                    except Exception:
+                        pass
+                    finally:
+                        self.active_calls.discard(chat_id)
+                return
+            spawn_task(self.play(client, chat_id), name=f"retry_play_{chat_id}")
+            return
+
+        # Only pop directly when stopping completely (1 item left and autoplay disabled);
+        # otherwise let self.play() pop the failed front track once to avoid double-skipping.
+        if not check or (len(check) <= 1 and not autoplay_on):
+            if check:
+                popped = check.pop(0)
+                await auto_clean(popped)
             await _clear_(chat_id)
             autoend.pop(chat_id, None)
             if chat_id in self.active_calls:
                 try:
-                    await client.leave_call(chat_id)
+                    await asyncio.wait_for(client.leave_call(chat_id), timeout=5.0)
                 except Exception:
                     pass
                 finally:
                     self.active_calls.discard(chat_id)
             return
-        task = asyncio.create_task(self.play(client, chat_id))
-        self._bg_tasks.add(task)
-        task.add_done_callback(self._bg_tasks.discard)
+        spawn_task(self.play(client, chat_id), name=f"retry_play_{chat_id}")
 
 
     @capture_internal_err
@@ -378,8 +403,12 @@ class Call:
             assistant = await group_assistant(self, chat_id)
             if assistant is None:
                 return
+            self._mark_transition(chat_id)
             stream = dynamic_media_stream(path=link, video=bool(video), chat_id=chat_id)
-            await assistant.play(chat_id, stream)
+            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+            self._mark_transition(chat_id)
+            if db.get(chat_id) and isinstance(db[chat_id][0], dict):
+                db[chat_id][0]["played_started_at"] = time.time()
 
     @capture_internal_err
     async def vc_users(self, chat_id: int) -> list:
@@ -394,6 +423,7 @@ class Call:
         assistant = await group_assistant(self, chat_id)
         if assistant is None:
             return
+        self._mark_transition(chat_id)
         ffmpeg_params = f"-ss {to_seek} -to {duration}"
         is_video = mode == "video"
         stream = dynamic_media_stream(
@@ -402,7 +432,8 @@ class Call:
             ffmpeg_params=ffmpeg_params,
             chat_id=chat_id,
         )
-        await assistant.play(chat_id, stream)
+        await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+        self._mark_transition(chat_id)
 
     @capture_internal_err
     async def apply_audio_settings(
@@ -464,7 +495,9 @@ class Call:
                 ffmpeg_params=base_params,
                 chat_id=chat_id,
             )
-            await assistant.play(chat_id, stream)
+            self._mark_transition(chat_id)
+            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+            self._mark_transition(chat_id)
             if not await is_music_playing(chat_id):
                 await music_on(chat_id)
             schedule_snapshot_save(chat_id, force=True)
@@ -533,7 +566,9 @@ class Call:
         stream = dynamic_media_stream(path=out, video=is_video, ffmpeg_params=ffmpeg_params, chat_id=chat_id)
 
         if chat_id in db and db[chat_id] and db[chat_id][0].get("file") == file_path:
-            await assistant.play(chat_id, stream)
+            self._mark_transition(chat_id)
+            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+            self._mark_transition(chat_id)
             db[chat_id][0].update({
                 "played": con_seconds,
                 "dur": duration_min,
@@ -580,7 +615,9 @@ class Call:
             )
 
             try:
+                self._mark_transition(chat_id)
                 await self._play_stream_with_recovery(assistant, chat_id, stream)
+                self._mark_transition(chat_id)
             except (NoActiveGroupCall, ChatAdminRequired):
                 raise AssistantErr(_["call_8"])
             except NoAudioSourceFound:
@@ -680,6 +717,8 @@ class Call:
             streamtype = check[0]["streamtype"]
             videoid = check[0]["vidid"]
             check[0]["played"] = 0
+            check[0]["played_started_at"] = time.time()
+            self._mark_transition(chat_id)
             record_played_track(chat_id, check[0])
             schedule_snapshot_save(chat_id, force=True)
 
@@ -695,18 +734,25 @@ class Call:
             if "live_" in queued:
                 n, link = await YouTube.video(videoid, True)
                 if n == 0 or not link:
-                    await app.send_message(original_chat_id, text=_["call_6"])
+                    with contextlib.suppress(Exception):
+                        await app.send_message(original_chat_id, text=_["call_6"])
                     return await self._abort_failed_track(client, chat_id)
 
                 stream = dynamic_media_stream(path=link, video=video, chat_id=chat_id)
                 try:
-                    await client.play(chat_id, stream)
+                    self._mark_transition(chat_id)
+                    await asyncio.wait_for(client.play(chat_id, stream), timeout=45.0)
+                    self._mark_transition(chat_id)
+                    if chat_id in db and db[chat_id]:
+                        db[chat_id][0]["played_started_at"] = time.time()
                 except Exception:
-                    await app.send_message(original_chat_id, text=_["call_6"])
+                    with contextlib.suppress(Exception):
+                        await app.send_message(original_chat_id, text=_["call_6"])
                     return await self._abort_failed_track(client, chat_id)
 
                 img = await get_thumb(videoid)
                 button = stream_markup(_, chat_id)
+                run = None
                 try:
                     run = await app.send_photo(
                         chat_id=original_chat_id,
@@ -720,22 +766,25 @@ class Call:
                         reply_markup=InlineKeyboardMarkup(button),
                     )
                 except Exception:
-                    run = await app.send_message(
-                        chat_id=original_chat_id,
-                        text=_["stream_1"].format(
-                            f"https://t.me/{app.username}?start=info_{videoid}",
-                            safe_title,
-                            check[0]["dur"],
-                            user,
-                        ),
-                        reply_markup=InlineKeyboardMarkup(button),
-                    )
-                if chat_id in db and db[chat_id]:
+                    with contextlib.suppress(Exception):
+                        run = await app.send_message(
+                            chat_id=original_chat_id,
+                            text=_["stream_1"].format(
+                                f"https://t.me/{app.username}?start=info_{videoid}",
+                                safe_title,
+                                check[0]["dur"],
+                                user,
+                            ),
+                            reply_markup=InlineKeyboardMarkup(button),
+                        )
+                if run and chat_id in db and db[chat_id]:
                     db[chat_id][0]["mystic"] = run
                     db[chat_id][0]["markup"] = "tg"
 
             elif "vid_" in queued:
-                mystic = await app.send_message(original_chat_id, _["call_7"])
+                mystic = None
+                with contextlib.suppress(Exception):
+                    mystic = await app.send_message(original_chat_id, _["call_7"])
                 try:
                     file_path, direct = await YouTube.download(
                         videoid,
@@ -747,22 +796,24 @@ class Call:
                 except Exception:
                     file_path, direct = None, None
                 if not file_path:
-                    try:
-                        await mystic.edit_text(
-                            _["call_6"], link_preview_options=LinkPreviewOptions(is_disabled=True)
-                        )
-                    except Exception:
-                        pass
+                    if mystic:
+                        with contextlib.suppress(Exception):
+                            await mystic.edit_text(
+                                _["call_6"], link_preview_options=LinkPreviewOptions(is_disabled=True)
+                            )
                     return await self._abort_failed_track(client, chat_id)
 
                 stream = dynamic_media_stream(path=file_path, video=video, chat_id=chat_id)
                 try:
-                    await client.play(chat_id, stream)
+                    self._mark_transition(chat_id)
+                    await asyncio.wait_for(client.play(chat_id, stream), timeout=45.0)
+                    self._mark_transition(chat_id)
+                    if chat_id in db and db[chat_id]:
+                        db[chat_id][0]["played_started_at"] = time.time()
                 except Exception:
-                    try:
-                        await mystic.edit_text(_["call_6"])
-                    except Exception:
-                        pass
+                    if mystic:
+                        with contextlib.suppress(Exception):
+                            await mystic.edit_text(_["call_6"])
                     return await self._abort_failed_track(client, chat_id)
 
                 if direct and chat_id in db and db[chat_id]:
@@ -770,10 +821,10 @@ class Call:
 
                 img = await get_thumb(videoid)
                 button = stream_markup(_, chat_id)
-                try:
-                    await mystic.delete()
-                except Exception:
-                    pass
+                if mystic:
+                    with contextlib.suppress(Exception):
+                        await mystic.delete()
+                run = None
                 try:
                     run = await app.send_photo(
                         chat_id=original_chat_id,
@@ -787,29 +838,36 @@ class Call:
                         reply_markup=InlineKeyboardMarkup(button),
                     )
                 except Exception:
-                    run = await app.send_message(
-                        chat_id=original_chat_id,
-                        text=_["stream_1"].format(
-                            f"https://t.me/{app.username}?start=info_{videoid}",
-                            safe_title,
-                            check[0]["dur"],
-                            user,
-                        ),
-                        reply_markup=InlineKeyboardMarkup(button),
-                    )
-                if chat_id in db and db[chat_id]:
+                    with contextlib.suppress(Exception):
+                        run = await app.send_message(
+                            chat_id=original_chat_id,
+                            text=_["stream_1"].format(
+                                f"https://t.me/{app.username}?start=info_{videoid}",
+                                safe_title,
+                                check[0]["dur"],
+                                user,
+                            ),
+                            reply_markup=InlineKeyboardMarkup(button),
+                        )
+                if run and chat_id in db and db[chat_id]:
                     db[chat_id][0]["mystic"] = run
                     db[chat_id][0]["markup"] = "stream"
 
             elif "index_" in queued:
                 stream = dynamic_media_stream(path=videoid, video=video, chat_id=chat_id)
                 try:
-                    await client.play(chat_id, stream)
+                    self._mark_transition(chat_id)
+                    await asyncio.wait_for(client.play(chat_id, stream), timeout=45.0)
+                    self._mark_transition(chat_id)
+                    if chat_id in db and db[chat_id]:
+                        db[chat_id][0]["played_started_at"] = time.time()
                 except Exception:
-                    await app.send_message(original_chat_id, text=_["call_6"])
+                    with contextlib.suppress(Exception):
+                        await app.send_message(original_chat_id, text=_["call_6"])
                     return await self._abort_failed_track(client, chat_id)
 
                 button = stream_markup(_, chat_id)
+                run = None
                 try:
                     run = await app.send_photo(
                         chat_id=original_chat_id,
@@ -818,12 +876,13 @@ class Call:
                         reply_markup=InlineKeyboardMarkup(button),
                     )
                 except Exception:
-                    run = await app.send_message(
-                        chat_id=original_chat_id,
-                        text=_["stream_2"].format(user),
-                        reply_markup=InlineKeyboardMarkup(button),
-                    )
-                if chat_id in db and db[chat_id]:
+                    with contextlib.suppress(Exception):
+                        run = await app.send_message(
+                            chat_id=original_chat_id,
+                            text=_["stream_2"].format(user),
+                            reply_markup=InlineKeyboardMarkup(button),
+                        )
+                if run and chat_id in db and db[chat_id]:
                     db[chat_id][0]["mystic"] = run
                     db[chat_id][0]["markup"] = "tg"
 
@@ -841,13 +900,19 @@ class Call:
                         check[0]["file"] = fb_path
                 stream = dynamic_media_stream(path=queued, video=video, chat_id=chat_id)
                 try:
-                    await client.play(chat_id, stream)
+                    self._mark_transition(chat_id)
+                    await asyncio.wait_for(client.play(chat_id, stream), timeout=45.0)
+                    self._mark_transition(chat_id)
+                    if chat_id in db and db[chat_id]:
+                        db[chat_id][0]["played_started_at"] = time.time()
                 except Exception:
-                    await app.send_message(original_chat_id, text=_["call_6"])
+                    with contextlib.suppress(Exception):
+                        await app.send_message(original_chat_id, text=_["call_6"])
                     return await self._abort_failed_track(client, chat_id)
 
                 if videoid == "telegram":
                     button = stream_markup(_, chat_id)
+                    run = None
                     try:
                         run = await app.send_photo(
                             chat_id=original_chat_id,
@@ -862,19 +927,21 @@ class Call:
                             reply_markup=InlineKeyboardMarkup(button),
                         )
                     except Exception:
-                        run = await app.send_message(
-                            chat_id=original_chat_id,
-                            text=_["stream_1"].format(
-                                config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
-                            ),
-                            reply_markup=InlineKeyboardMarkup(button),
-                        )
-                    if chat_id in db and db[chat_id]:
+                        with contextlib.suppress(Exception):
+                            run = await app.send_message(
+                                chat_id=original_chat_id,
+                                text=_["stream_1"].format(
+                                    config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
+                                ),
+                                reply_markup=InlineKeyboardMarkup(button),
+                            )
+                    if run and chat_id in db and db[chat_id]:
                         db[chat_id][0]["mystic"] = run
                         db[chat_id][0]["markup"] = "tg"
 
                 elif videoid == "soundcloud":
                     button = stream_markup(_, chat_id)
+                    run = None
                     try:
                         run = await app.send_photo(
                             chat_id=original_chat_id,
@@ -885,20 +952,22 @@ class Call:
                             reply_markup=InlineKeyboardMarkup(button),
                         )
                     except Exception:
-                        run = await app.send_message(
-                            chat_id=original_chat_id,
-                            text=_["stream_1"].format(
-                                config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
-                            ),
-                            reply_markup=InlineKeyboardMarkup(button),
-                        )
-                    if chat_id in db and db[chat_id]:
+                        with contextlib.suppress(Exception):
+                            run = await app.send_message(
+                                chat_id=original_chat_id,
+                                text=_["stream_1"].format(
+                                    config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
+                                ),
+                                reply_markup=InlineKeyboardMarkup(button),
+                            )
+                    if run and chat_id in db and db[chat_id]:
                         db[chat_id][0]["mystic"] = run
                         db[chat_id][0]["markup"] = "tg"
 
                 else:
                     img = await get_thumb(videoid)
                     button = stream_markup(_, chat_id)
+                    run = None
                     try:
                         run = await app.send_photo(
                             chat_id=original_chat_id,
@@ -928,6 +997,19 @@ class Call:
                                 reply_markup=InlineKeyboardMarkup(button),
                             )
                         except Exception:
+                            with contextlib.suppress(Exception):
+                                run = await app.send_message(
+                                    chat_id=original_chat_id,
+                                    text=_["stream_1"].format(
+                                        f"https://t.me/{app.username}?start=info_{videoid}",
+                                        safe_title,
+                                        check[0]["dur"],
+                                        user,
+                                    ),
+                                    reply_markup=InlineKeyboardMarkup(button),
+                                )
+                    except Exception:
+                        with contextlib.suppress(Exception):
                             run = await app.send_message(
                                 chat_id=original_chat_id,
                                 text=_["stream_1"].format(
@@ -938,18 +1020,7 @@ class Call:
                                 ),
                                 reply_markup=InlineKeyboardMarkup(button),
                             )
-                    except Exception:
-                        run = await app.send_message(
-                            chat_id=original_chat_id,
-                            text=_["stream_1"].format(
-                                f"https://t.me/{app.username}?start=info_{videoid}",
-                                safe_title,
-                                check[0]["dur"],
-                                user,
-                            ),
-                            reply_markup=InlineKeyboardMarkup(button),
-                        )
-                    if chat_id in db and db[chat_id]:
+                    if run and chat_id in db and db[chat_id]:
                         db[chat_id][0]["mystic"] = run
                         db[chat_id][0]["markup"] = "stream"
 
@@ -996,20 +1067,37 @@ class Call:
         )
 
         async def unified_update_handler(client, update: Update) -> None:
+            chat_id = getattr(update, "chat_id", None)
             try:
                 if isinstance(update, StreamEnded):
+                    if chat_id is None:
+                        return
                     if update.stream_type in (StreamEnded.Type.AUDIO, StreamEnded.Type.VIDEO):
-                        assistant = await group_assistant(self, update.chat_id)
-                        await self.play(assistant, update.chat_id)
+                        if self._lock_for(chat_id).locked():
+                            return
+                        if (time.monotonic() - self._last_transition_ts.get(chat_id, 0.0)) < 2.5:
+                            return
+                        assistant = await group_assistant(self, chat_id)
+                        await self.play(assistant, chat_id)
                 elif isinstance(update, ChatUpdate):
+                    if chat_id is None:
+                        return
                     status = update.status
                     if (status & ChatUpdate.Status.LEFT_CALL) or (status & CRITICAL):
-                        await self.stop_stream(update.chat_id)
+                        await self.stop_stream(chat_id)
                         return
             except Exception as exc:
                 LOGGER(__name__).warning(
-                    f"PyTgCalls update recovery for {getattr(update, 'chat_id', '?')}: {redact_secrets(str(exc))[:180]}"
+                    f"PyTgCalls update recovery for {chat_id or '?'}: {redact_secrets(str(exc))[:180]}"
                 )
+                with contextlib.suppress(Exception):
+                    from AnnieXMedia.core.self_heal import report_and_heal_error
+
+                    report_and_heal_error(
+                        exc,
+                        source="pytgcalls_update",
+                        chat_id=chat_id if isinstance(chat_id, int) else None,
+                    )
 
         for assistant in assistants:
             assistant.on_update()(unified_update_handler)

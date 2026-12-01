@@ -1,7 +1,6 @@
 # Authored By Certified Coders © 2025
 """Persistent Voice Chat queue snapshots (crash/restart auto-resume) and Sleep Timers."""
-import asyncio
-import os
+import html
 import time
 from typing import Any, Dict, List
 
@@ -243,9 +242,10 @@ async def restore_vc_sessions() -> int:
 
             restored += 1
             try:
+                safe_title = html.escape(str(cur.get("title") or "Track").replace("`", "'")[:48])
                 await app.send_message(
                     original_chat_id,
-                    f"♻️ **Auto-Resumed Playback:** `{str(cur.get('title') or 'Track')[:48]}`",
+                    f"♻️ **Auto-Resumed Playback:** <code>{safe_title}</code>",
                 )
             except Exception:
                 pass

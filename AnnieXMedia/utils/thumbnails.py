@@ -1,7 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
 import os
-import re
 import unicodedata
 import aiofiles
 import aiohttp
@@ -132,7 +131,7 @@ async def get_thumb(videoid: str) -> str:
     # YouTube video data fetch
     results = VideosSearch(f"https://www.youtube.com/watch?v={safe_vid}", limit=1)
     try:
-        results_data = await results.next()
+        results_data = await asyncio.wait_for(results.next(), timeout=10.0)
         result_items = results_data.get("result", [])
         if not result_items:
             return YOUTUBE_IMG_URL

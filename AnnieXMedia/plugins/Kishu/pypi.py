@@ -1,7 +1,7 @@
 # Authored By Certified Coders © 2025
 import re
 import aiohttp
-from pyrogram import Client, filters
+from pyrogram import filters
 from pyrogram.enums import ParseMode
 from AnnieXMedia import app
 from AnnieXMedia.core.http_pool import get_http_session

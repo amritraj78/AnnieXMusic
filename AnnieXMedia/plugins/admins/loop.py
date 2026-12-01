@@ -35,7 +35,7 @@ async def admins(cli, message: Message, _, chat_id):
     elif state.lower() == "enable":
         await set_loop(chat_id, 10)
         return await message.reply_text(
-            text=_["admin_18"].format(state, user_mention),
+            text=_["admin_18"].format(10, user_mention),
             reply_markup=close_markup(_),
         )
     elif state.lower() == "disable":

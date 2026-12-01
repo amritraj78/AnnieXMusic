@@ -1,7 +1,7 @@
 # Authored By Certified Coders © 2025
 import html
 import secrets
-from pyrogram import Client, filters, enums
+from pyrogram import filters, enums
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from AnnieXMedia import app
 from config import BOT_USERNAME

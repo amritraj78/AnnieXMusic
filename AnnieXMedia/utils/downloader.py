@@ -13,7 +13,10 @@ import aiohttp
 from yt_dlp import YoutubeDL
 
 from AnnieXMedia.core.dir import CACHE_DIR, DOWNLOAD_DIR
-from AnnieXMedia.core.http_pool import close_http_session, get_http_session
+from AnnieXMedia.core import http_pool as _http_pool
+from AnnieXMedia.core.http_pool import get_http_session
+
+close_http_session = _http_pool.close_http_session
 from AnnieXMedia.core.security import is_safe_http_url, sanitize_ext, sanitize_id_token
 from AnnieXMedia.utils.cookie_handler import get_valid_cookie_file
 from AnnieXMedia.utils.tuning import CHUNK_SIZE, SEM
@@ -81,7 +84,7 @@ def get_ytdlp_base_opts() -> Dict[str, object]:
         "overwrites": False,
         "continuedl": True,
         "noprogress": True,
-        "concurrent_fragment_downloads": 16,
+        "concurrent_fragment_downloads": 6,
         "http_chunk_size": 1 << 20,
         "socket_timeout": 15,
         "retries": 1,
@@ -732,7 +735,6 @@ async def _fallback_download_audio(vid: str, title: str) -> Optional[Tuple[str, 
         if path := await downloader(vid, cand):
             return path, source_label
 
-    loop = asyncio.get_running_loop()
     sc_path = await run_sync_with_semaphore(_soundcloud_fallback_sync, vid, queries, title)
     if sc_path:
         return sc_path, "SoundCloud-Search"
@@ -825,32 +827,37 @@ async def deduplicate_download(key: str, runner):
 
 
 async def race_ytdlp_and_api(yt_task, api_task, title: str):
-    done, pending = await asyncio.wait(
-        {yt_task, api_task}, return_when=asyncio.FIRST_COMPLETED
-    )
-    for task in done:
-        try:
-            result = task.result()
-            if result and os.path.exists(result):
-                source = "yt-dlp" if task is yt_task else "API"
-                log_download_source(title, source)
-                for p in pending:
-                    p.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await p
-                return result
-        except Exception:
-            pass
-    for task in pending:
-        try:
-            result = await task
-            if result and os.path.exists(result):
-                source = "yt-dlp" if task is yt_task else "API"
-                log_download_source(title, source)
-                return result
-        except (asyncio.CancelledError, Exception):
-            pass
-    return None
+    pending = {yt_task, api_task}
+    try:
+        done, pending = await asyncio.wait(
+            {yt_task, api_task}, return_when=asyncio.FIRST_COMPLETED
+        )
+        for task in done:
+            try:
+                result = task.result()
+                if result and os.path.exists(result):
+                    source = "yt-dlp" if task is yt_task else "API"
+                    log_download_source(title, source)
+                    return result
+            except Exception:
+                pass
+        for task in list(pending):
+            pending.discard(task)
+            try:
+                result = await task
+                if result and os.path.exists(result):
+                    source = "yt-dlp" if task is yt_task else "API"
+                    log_download_source(title, source)
+                    return result
+            except (asyncio.CancelledError, Exception):
+                pass
+        return None
+    finally:
+        for p in pending:
+            if not p.done():
+                p.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await p
 
 
 async def _download_with_fallback(

@@ -28,6 +28,9 @@ _COOKIE_ERR_COOLDOWN = 900.0
 _IDLE_MAINT_SEC = 300.0
 _IDLE_GC_SEC = 900.0
 _MAX_CACHE_KEYS = 4096
+_ERROR_HEAL_COOLDOWN_SEC = 15.0
+_RECONNECT_COOLDOWN_SEC = 20.0
+_MAX_DEBUG_LOG_BYTES = 5 * 1024 * 1024
 
 _bot_down_streak = 0
 _last_alert_ts = 0.0
@@ -35,11 +38,13 @@ _last_cookie_refresh_ts = 0.0
 _last_prune_ts = 0.0
 _last_idle_maint_ts = 0.0
 _last_gc_ts = 0.0
+_last_reconnect_heal_ts = 0.0
 _download_failures = 0
 
 _ghost_ticks: Dict[int, int] = {}
 _leaked_call_ticks: Dict[int, int] = {}
-_overtime_since: Dict[int, float] = {}
+_overtime_since: Dict[int, tuple[int, float]] = {}
+_error_heal_cooldowns: Dict[str, float] = {}
 
 _watchdog_task: Optional[asyncio.Task] = None
 _keepalive_task: Optional[asyncio.Task] = None
@@ -50,15 +55,18 @@ health_state: Dict[str, Any] = {
     "bot_connected": True,
     "assistants_online": 0,
     "recoveries": 0,
+    "auto_healed_errors": 0,
     "ghost_calls_healed": 0,
     "stalled_calls_healed": 0,
     "cookie_refreshes": 0,
     "idle_cleanups": 0,
+    "last_idle_cleanup_at": 0,
     "unhandled_errors": 0,
     "last_keepalive_ok": True,
     "last_keepalive_at": 0,
     "last_check_at": 0,
     "last_error": "",
+    "last_error_source": "",
 }
 
 
@@ -80,9 +88,11 @@ def get_health_snapshot() -> Dict[str, Any]:
         "bot_connected": bool(health_state["bot_connected"]),
         "assistants_online": int(health_state["assistants_online"]),
         "recoveries": int(health_state["recoveries"]),
+        "auto_healed_errors": int(health_state["auto_healed_errors"]),
         "ghost_calls_healed": int(health_state["ghost_calls_healed"]),
         "stalled_calls_healed": int(health_state["stalled_calls_healed"]),
         "idle_cleanups": int(health_state["idle_cleanups"]),
+        "last_idle_cleanup_at": int(health_state["last_idle_cleanup_at"]),
         "unhandled_errors": int(health_state["unhandled_errors"]),
         "last_keepalive_ok": bool(health_state["last_keepalive_ok"]),
         "last_check_at": int(health_state["last_check_at"]),
@@ -104,19 +114,145 @@ async def _notify_logger(msg: str) -> None:
         pass
 
 
+def _should_attempt_error_heal(key: str, cooldown: float = _ERROR_HEAL_COOLDOWN_SEC) -> bool:
+    now = time.time()
+    if len(_error_heal_cooldowns) > 256:
+        cutoff = now - 300.0
+        for k in list(_error_heal_cooldowns.keys()):
+            if _error_heal_cooldowns[k] < cutoff:
+                _error_heal_cooldowns.pop(k, None)
+    last = _error_heal_cooldowns.get(key, 0.0)
+    if (now - last) < cooldown:
+        return False
+    _error_heal_cooldowns[key] = now
+    return True
+
+
+async def _auto_resolve_error(exc: BaseException, source: str, chat_id: Optional[int]) -> None:
+    """Classify runtime exceptions and execute automatic self-healing actions."""
+    global _last_reconnect_heal_ts, _download_failures
+    err_name = type(exc).__name__
+    err_low = str(exc).lower()
+    cid = chat_id if isinstance(chat_id, int) and chat_id < 0 else None
+
+    try:
+        # 1. Stale Voice Chat / missing group call session -> clear call + queue cleanly
+        if err_name in ("NoActiveGroupCall", "ConnectionNotFound", "GroupCallNotFoundError", "NotInCallError") or (
+            "group call" in err_low and ("not found" in err_low or "inactive" in err_low)
+        ):
+            if cid and _should_attempt_error_heal(f"vc:{cid}"):
+                from AnnieXMedia.core.call import StreamController
+
+                if not StreamController._lock_for(cid).locked():
+                    await StreamController.stop_stream(cid)
+                    health_state["auto_healed_errors"] += 1
+                    health_state["recoveries"] += 1
+                    log.info(f"🩹 Auto-healed stale VC state in {cid} after {err_name}")
+            return
+
+        # 2. Invalid/expired peer or invite cache -> flush per-chat cached bindings
+        if err_name in ("PeerIdInvalid", "InviteHashExpired", "ChannelInvalid", "ChannelPrivate", "UsernameInvalid"):
+            if cid and _should_attempt_error_heal(f"peer:{cid}"):
+                from AnnieXMedia.utils import database as udb
+
+                udb.assistantdict.pop(cid, None)
+                udb.channelconnect.pop(cid, None)
+                if hasattr(udb, "links") and isinstance(udb.links, dict):
+                    udb.links.pop(cid, None)
+                health_state["auto_healed_errors"] += 1
+                health_state["recoveries"] += 1
+                log.info(f"🩹 Auto-cleared stale peer/assistant cache for chat {cid}")
+            return
+
+        # 3. YouTube/media extraction failures -> note failure and refresh caches/cookies on threshold
+        if (
+            err_name in ("NoAudioSourceFound", "NoVideoSourceFound", "DownloadError", "ExtractorError")
+            or "sign in" in err_low
+            or "not a bot" in err_low
+            or "http error 403" in err_low
+            or "http error 429" in err_low
+            or "cookies" in err_low
+        ):
+            if "sign in" in err_low or "not a bot" in err_low or "cookies" in err_low or "403" in err_low:
+                _download_failures = max(_download_failures, 3)
+            else:
+                note_download_failure()
+            if _should_attempt_error_heal("yt_cache", cooldown=60.0):
+                await _refresh_cookies_and_caches_if_needed()
+                health_state["auto_healed_errors"] += 1
+            return
+
+        # 4. MongoDB transient disconnection -> verify connection & indexes
+        if err_name in ("AutoReconnect", "ServerSelectionTimeoutError", "NetworkTimeout", "ConnectionFailure") or (
+            "mongodb" in err_low or "serverselection" in err_low
+        ):
+            if _should_attempt_error_heal("mongo_reconnect", cooldown=20.0):
+                try:
+                    await asyncio.wait_for(_mongo_async_.admin.command("ping"), timeout=6.0)
+                    health_state["db_ok"] = True
+                    health_state["auto_healed_errors"] += 1
+                    health_state["recoveries"] += 1
+                    log.info("🩹 Auto-healed MongoDB connection health probe.")
+                except Exception:
+                    health_state["db_ok"] = False
+            return
+
+        # 5. Disconnected Telegram client / socket timeouts -> reconnect bot & assistants early
+        if (
+            isinstance(exc, (ConnectionError, TimeoutError, asyncio.TimeoutError, BrokenPipeError))
+            or err_name in ("ConnectionNotFound", "TelegramServerError")
+            or "not been started" in err_low
+            or "not connected" in err_low
+            or "connection lost" in err_low
+        ):
+            now = time.time()
+            if (now - _last_reconnect_heal_ts) >= _RECONNECT_COOLDOWN_SEC:
+                _last_reconnect_heal_ts = now
+                await _check_and_heal_bot()
+                await _check_and_heal_assistants()
+                health_state["auto_healed_errors"] += 1
+                log.info(f"🩹 Triggered early client connection recovery after {err_name} ({source})")
+            return
+    except Exception:
+        pass
+
+
+def report_and_heal_error(
+    exc: BaseException | str,
+    source: str = "runtime",
+    chat_id: Optional[int] = None,
+) -> None:
+    """Record a runtime error and schedule non-blocking automatic resolution."""
+    err_obj = exc if isinstance(exc, BaseException) else RuntimeError(str(exc or "Unknown runtime error"))
+    if isinstance(err_obj, asyncio.CancelledError):
+        return
+    clean_msg = redact_secrets(str(err_obj) or type(err_obj).__name__)[:240]
+    health_state["unhandled_errors"] += 1
+    health_state["last_error"] = clean_msg
+    health_state["last_error_source"] = str(source)[:64]
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    from AnnieXMedia.core.tasks import spawn_task
+
+    spawn_task(_auto_resolve_error(err_obj, source, chat_id), name=f"heal_err_{source}")
+
+
 def install_loop_exception_handler(loop: Optional[asyncio.AbstractEventLoop] = None) -> None:
-    """Prevent uncaught task exceptions from destabilizing the event loop."""
+    """Prevent uncaught task exceptions from destabilizing the event loop and trigger auto-heal."""
     target_loop = loop or asyncio.get_running_loop()
 
     def _handler(_loop: asyncio.AbstractEventLoop, context: Dict[str, Any]) -> None:
-        health_state["unhandled_errors"] += 1
         exc = context.get("exception")
-        raw_msg = str(exc or context.get("message") or "Unknown async error")
-        clean_msg = redact_secrets(raw_msg)[:300]
-        health_state["last_error"] = clean_msg
         if isinstance(exc, asyncio.CancelledError):
             return
+        raw_msg = str(exc or context.get("message") or "Unknown async error")
+        clean_msg = redact_secrets(raw_msg)[:300]
         log.warning(f"🛡️ Self-Heal caught async error: {clean_msg}")
+        report_and_heal_error(exc or RuntimeError(clean_msg), source="event_loop")
 
     target_loop.set_exception_handler(_handler)
 
@@ -216,6 +352,9 @@ async def _heal_calls_and_queues() -> None:
 
     # 2. Heal streams stalled past song end where StreamEnded update was dropped
     for cid in list(active_ids):
+        if StreamController._lock_for(cid).locked():
+            _overtime_since.pop(cid, None)
+            continue
         playing = db.get(cid)
         if not playing or not isinstance(playing, list) or not isinstance(playing[0], dict):
             _overtime_since.pop(cid, None)
@@ -226,14 +365,27 @@ async def _heal_calls_and_queues() -> None:
                 continue
             dur = int(playing[0].get("seconds") or 0)
             played = int(playing[0].get("played") or 0)
+            started_at = float(playing[0].get("played_started_at") or 0.0)
         except (TypeError, ValueError):
             _overtime_since.pop(cid, None)
             continue
 
+        # Never flag a freshly started track as stalled before its actual playback window elapses
+        if started_at > 0 and (now - started_at) < max(dur, 10):
+            _overtime_since.pop(cid, None)
+            continue
+
         if dur > 0 and played >= dur:
-            since = _overtime_since.setdefault(cid, now)
+            track_tok = id(playing[0])
+            prev_obs = _overtime_since.get(cid)
+            if prev_obs is None or prev_obs[0] != track_tok:
+                _overtime_since[cid] = (track_tok, now)
+                continue
+            since = prev_obs[1]
             if now - since >= _STALL_OVERTIME_SEC:
                 _overtime_since.pop(cid, None)
+                if StreamController._lock_for(cid).locked():
+                    continue
                 try:
                     assistant = await group_assistant(StreamController, cid)
                     if assistant is None:
@@ -335,6 +487,15 @@ async def _check_and_heal_runtime_services() -> None:
     except Exception:
         pass
 
+    try:
+        from AnnieXMedia.plugins.misc.broadcast import ensure_broadcast_clean_running
+
+        if ensure_broadcast_clean_running():
+            health_state["recoveries"] += 1
+            log.info("🛡️ Restarted broadcast admin-cache refresher task.")
+    except Exception:
+        pass
+
 
 def _trim_dict_to(d: dict, limit: int = _MAX_CACHE_KEYS) -> int:
     trimmed = 0
@@ -342,6 +503,26 @@ def _trim_dict_to(d: dict, limit: int = _MAX_CACHE_KEYS) -> int:
         d.pop(next(iter(d)), None)
         trimmed += 1
     return trimmed
+
+
+def _prune_runtime_artifacts(now: float) -> None:
+    """Truncate oversized error log and remove stale temp artifacts in cache."""
+    prune_storage_cache()
+    err_log = "ignored_errors.log"
+    try:
+        if os.path.isfile(err_log) and os.path.getsize(err_log) > _MAX_DEBUG_LOG_BYTES:
+            with open(err_log, "w", encoding="utf-8"):
+                pass
+    except OSError:
+        pass
+    if os.path.isdir("cache"):
+        for entry in os.scandir("cache"):
+            if entry.is_file() and entry.name.endswith((".txt", ".ogg", ".wav")):
+                try:
+                    if (now - entry.stat().st_mtime) > 3600:
+                        os.remove(entry.path)
+                except OSError:
+                    pass
 
 
 async def _run_idle_maintenance(now: float) -> None:
@@ -358,10 +539,30 @@ async def _run_idle_maintenance(now: float) -> None:
     _last_idle_maint_ts = now
     trimmed = 0
 
-    for d_name in ("assistantdict", "autoend", "autoplay", "mode_247", "count", "channelconnect", "langm", "loop", "nonadmin", "pause", "playmode", "playtype", "skipmode", "mute"):
+    for d_name in (
+        "assistantdict",
+        "autoend",
+        "autoplay",
+        "mode_247",
+        "count",
+        "channelconnect",
+        "langm",
+        "loop",
+        "links",
+        "nonadmin",
+        "pause",
+        "playmode",
+        "playtype",
+        "skipmode",
+        "mute",
+    ):
         obj = getattr(udb, d_name, None)
         if isinstance(obj, dict):
             trimmed += _trim_dict_to(obj)
+
+    for cfg_d, lim in ((config.adminlist, 2048), (config.lyrical, 2048), (config.confirmer, 1024)):
+        if isinstance(cfg_d, dict):
+            trimmed += _trim_dict_to(cfg_d, lim)
 
     with contextlib.suppress(Exception):
         from AnnieXMedia.plugins.admins.callback import checker, voter
@@ -373,11 +574,33 @@ async def _run_idle_maintenance(now: float) -> None:
                 rel.pop(k, None)
                 trimmed += 1
     with contextlib.suppress(Exception):
+        from AnnieXMedia.plugins.tools.fungames import _RPS_SESSIONS, _WC_GAMES, _prune_rps, _prune_stale_wc
+        before_rps, before_wc = len(_RPS_SESSIONS), len(_WC_GAMES)
+        _prune_rps()
+        _prune_stale_wc()
+        trimmed += max(0, before_rps - len(_RPS_SESSIONS)) + max(0, before_wc - len(_WC_GAMES))
+    with contextlib.suppress(Exception):
         from AnnieXMedia.core import vc_state
         trimmed += _trim_dict_to(vc_state._last_save_ts, 1024)
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.core.call import StreamController
+
+        for k in list(StreamController._locks.keys()):
+            if k not in StreamController.active_calls and not StreamController._locks[k].locked():
+                StreamController._locks.pop(k, None)
+                trimmed += 1
+        trimmed += _trim_dict_to(StreamController._last_transition_ts, 1024)
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.core.webapp_api import _LYRICS_CACHE, _RATE_BUCKETS
+
+        for k in list(_LYRICS_CACHE.keys()):
+            if (now - _LYRICS_CACHE[k][0]) >= 3600:
+                _LYRICS_CACHE.pop(k, None)
+                trimmed += 1
+        trimmed += _trim_dict_to(_RATE_BUCKETS, 1024)
 
     with contextlib.suppress(Exception):
-        await asyncio.to_thread(prune_storage_cache)
+        await asyncio.to_thread(_prune_runtime_artifacts, now)
 
     if (now - _last_gc_ts) >= _IDLE_GC_SEC:
         _last_gc_ts = now
@@ -385,6 +608,7 @@ async def _run_idle_maintenance(now: float) -> None:
             await asyncio.to_thread(gc.collect)
 
     health_state["idle_cleanups"] += 1
+    health_state["last_idle_cleanup_at"] = int(now)
     if trimmed:
         log.debug(f"🧹 Idle self-heal trimmed {trimmed} stale cache entries.")
 
@@ -426,7 +650,7 @@ def _ensure_watchdog_and_keepalive() -> None:
     if not _running:
         return
     try:
-        loop = asyncio.get_running_loop()
+        asyncio.get_running_loop()
     except RuntimeError:
         return
     if _watchdog_task is None or _watchdog_task.done():

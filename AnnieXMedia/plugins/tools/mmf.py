@@ -1,8 +1,9 @@
 # Authored By Certified Coders © 2025
-import os
 import asyncio
-import uuid
+import html
+import os
 import textwrap
+import uuid
 from PIL import Image, ImageDraw, ImageFont
 from pyrogram import filters
 from pyrogram.types import Message
@@ -140,6 +141,6 @@ async def mmf(_, message: Message):
         await app.send_document(chat_id, document=output_file)
         await msg.delete()
     except Exception as e:
-        await msg.edit(f"❌ Failed to memify.\nError: {e}")
+        await msg.edit(f"❌ Failed to memify.\nError: <code>{html.escape(str(e))}</code>")
     finally:
         await asyncio.to_thread(_cleanup_paths, file, output_file)

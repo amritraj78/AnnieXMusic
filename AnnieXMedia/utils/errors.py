@@ -69,8 +69,20 @@ def format_traceback(err, tb, label: str, extras: dict = None) -> str:
 
 async def handle_trace(err, tb, label, filename, extras=None):
     clean_tb = redact_secrets(str(tb))
-    if is_ignored_error(err):
+    if not is_ignored_error(err):
+        try:
+            from AnnieXMedia.core.self_heal import report_and_heal_error
+
+            raw_cid = (extras or {}).get("Chat ID") if isinstance(extras, dict) else None
+            chat_id = raw_cid if isinstance(raw_cid, int) else None
+            report_and_heal_error(err, source=label or "handler", chat_id=chat_id)
+        except Exception:
+            pass
+    else:
         await log_ignored_error(err, clean_tb, label, extras)
+        return
+
+    if not getattr(app, "id", 0) or not getattr(app, "is_connected", False):
         return
 
     caption = format_traceback(err, clean_tb, label, extras)

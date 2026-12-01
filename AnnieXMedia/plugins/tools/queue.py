@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import html
 import os
 
 from pyrogram import filters
@@ -72,7 +73,7 @@ async def get_queue(client, message: Message, _):
     file = got[0]["file"]
     videoid = got[0]["vidid"]
     user = got[0]["by"]
-    title = (got[0]["title"]).title()
+    title = html.escape((got[0]["title"]).title())
     typo = (got[0]["streamtype"]).title()
     DUR = get_duration(got)
     if "live_" in file:
@@ -128,8 +129,8 @@ async def get_queue(client, message: Message, _):
                                     db[chat_id][0]["dur"],
                                 )
                                 await mystic.edit_reply_markup(reply_markup=buttons)
-                            except FloodWait:
-                                pass
+                            except FloodWait as fw:
+                                await asyncio.sleep(min(int(fw.value), 60))
                             except Exception:
                                 pass
                         else:
@@ -161,7 +162,7 @@ async def queued_tracks(client, CallbackQuery: CallbackQuery, _):
         return await CallbackQuery.answer()
     what, videoid = parts[1].split("|", 1)
     try:
-        chat_id, channel = await get_channeplayCB(_, what, CallbackQuery)
+        chat_id, _channel = await get_channeplayCB(_, what, CallbackQuery)
     except Exception:
         return
     if not await is_active_chat(chat_id):
@@ -221,7 +222,7 @@ async def queue_back(client, CallbackQuery: CallbackQuery, _):
         return await CallbackQuery.answer()
     cplay = parts[1]
     try:
-        chat_id, channel = await get_channeplayCB(_, cplay, CallbackQuery)
+        chat_id, _channel = await get_channeplayCB(_, cplay, CallbackQuery)
     except Exception:
         return
     if not await is_active_chat(chat_id):
@@ -233,7 +234,7 @@ async def queue_back(client, CallbackQuery: CallbackQuery, _):
     file = got[0]["file"]
     videoid = got[0]["vidid"]
     user = got[0]["by"]
-    title = (got[0]["title"]).title()
+    title = html.escape((got[0]["title"]).title())
     typo = (got[0]["streamtype"]).title()
     DUR = get_duration(got)
     if "live_" in file:
@@ -288,8 +289,8 @@ async def queue_back(client, CallbackQuery: CallbackQuery, _):
                                     db[chat_id][0]["dur"],
                                 )
                                 await mystic.edit_reply_markup(reply_markup=buttons)
-                            except FloodWait:
-                                pass
+                            except FloodWait as fw:
+                                await asyncio.sleep(min(int(fw.value), 60))
                             except Exception:
                                 pass
                         else:

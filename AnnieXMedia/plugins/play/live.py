@@ -40,6 +40,7 @@ async def play_live_stream(client, CallbackQuery, _):
     forceplay = fplay == "f"
     user_name = CallbackQuery.from_user.first_name if CallbackQuery.from_user else "User"
 
+    orig_chat_id = CallbackQuery.message.chat.id
     try:
         await CallbackQuery.message.delete()
     except Exception:
@@ -49,12 +50,13 @@ async def play_live_stream(client, CallbackQuery, _):
     except Exception:
         pass
 
-    mystic = await CallbackQuery.message.reply_text(
-        _["play_2"].format(channel) if channel else random.choice(AYU)
+    mystic = await app.send_message(
+        orig_chat_id,
+        _["play_2"].format(channel) if channel else random.choice(AYU),
     )
 
     try:
-        details, track_id = await YouTube.track("", videoid=vidid)
+        details, _track_id = await YouTube.track("", videoid=vidid)
     except Exception as e:
         return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
 
@@ -67,7 +69,7 @@ async def play_live_stream(client, CallbackQuery, _):
                 details,
                 chat_id,
                 user_name,
-                CallbackQuery.message.chat.id,
+                orig_chat_id,
                 is_video,
                 streamtype="live",
                 forceplay=forceplay,

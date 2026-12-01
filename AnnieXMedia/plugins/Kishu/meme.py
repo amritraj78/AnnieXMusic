@@ -2,7 +2,7 @@
 import html
 import re
 import aiohttp
-from pyrogram import Client, filters
+from pyrogram import filters
 from AnnieXMedia import app
 from AnnieXMedia.core.http_pool import get_http_session
 from AnnieXMedia.logging import LOGGER

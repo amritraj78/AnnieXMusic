@@ -3,7 +3,7 @@ import os
 import asyncio
 import subprocess
 from PIL import Image
-from pyrogram import Client, filters
+from pyrogram import filters
 from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
 

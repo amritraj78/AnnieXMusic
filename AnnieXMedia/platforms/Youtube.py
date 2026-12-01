@@ -2,7 +2,6 @@
 import asyncio
 import contextlib
 import json
-import os
 import re
 import time
 from typing import Dict, List, Optional, Tuple, Union
@@ -95,7 +94,7 @@ async def cached_youtube_search(query: str) -> List[Dict]:
             _cache.clear()
 
     try:
-        data = await VideosSearch(query, limit=1).next()
+        data = await asyncio.wait_for(VideosSearch(query, limit=1).next(), timeout=10.0)
         result = data.get("result", [])
     except Exception:
         result = []
@@ -171,7 +170,7 @@ class YouTubeAPI:
         if use_cache and not q.startswith("http"):
             res = await cached_youtube_search(q)
             return res[0] if res else None
-        data = await VideosSearch(q, limit=1).next()
+        data = await asyncio.wait_for(VideosSearch(q, limit=1).next(), timeout=10.0)
         result = data.get("result", [])
         return result[0] if result else None
 
@@ -356,7 +355,7 @@ class YouTubeAPI:
             return []
 
         try:
-            plist = await Playlist.get(raw)
+            plist = await asyncio.wait_for(Playlist.get(raw), timeout=15.0)
             items = [video.get("id") for video in plist.get("videos", [])[:limit] if video.get("id")]
             if items:
                 return items
@@ -443,7 +442,9 @@ class YouTubeAPI:
     async def slider(
         self, link: str, query_type: int, videoid: Union[str, bool, None] = None
     ) -> Tuple[str, Optional[str], str, str]:
-        data = await VideosSearch(self._prepare_link(link, videoid), limit=10).next()
+        data = await asyncio.wait_for(
+            VideosSearch(self._prepare_link(link, videoid), limit=10).next(), timeout=10.0
+        )
         results = data.get("result", [])
         if not results or query_type >= len(results):
             raise IndexError(

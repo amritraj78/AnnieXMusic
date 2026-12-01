@@ -64,11 +64,12 @@ async def auto_end():
                     autoend.pop(chat_id, None)
                     continue
                 if datetime.now() > timer:
-                    autoend.pop(chat_id, None)
                     if not await is_active_chat(chat_id) or await is_247(chat_id):
+                        autoend.pop(chat_id, None)
                         continue
                     try:
                         await StreamController.stop_stream(chat_id)
+                        autoend.pop(chat_id, None)
                     except Exception:
                         continue
                     try:

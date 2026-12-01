@@ -15,7 +15,6 @@ from pyrogram.types import ChatAdministratorRights as _Priv
 from AnnieXMedia import app
 from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.logging import LOGGER as _LOGGER_FACTORY
-from AnnieXMedia.misc import SUDOERS
 from AnnieXMedia.utils.database import get_assistant
 from AnnieXMedia.utils.permissions import is_owner_or_sudoer, mention
 

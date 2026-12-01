@@ -3,6 +3,7 @@ import asyncio
 import html
 import random
 from pyrogram import filters
+from pyrogram.errors import MessageIdInvalid
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 from config import (
     BANNED_USERS,
@@ -18,7 +19,6 @@ from config import (
 from strings import get_string
 from AnnieXMedia import YouTube, app
 from AnnieXMedia.core.call import StreamController
-from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils.database import (
     get_active_chats,
@@ -32,7 +32,7 @@ from AnnieXMedia.utils.database import (
     music_on,
     set_loop,
 )
-from AnnieXMedia.utils.decorators import ActualAdminCB, languageCB
+from AnnieXMedia.utils.decorators import ActualAdminCB
 from AnnieXMedia.utils.formatters import seconds_to_min
 from AnnieXMedia.utils.inline import close_markup, stream_markup, stream_markup_timer
 from AnnieXMedia.utils.stream.autoclear import auto_clean
@@ -153,7 +153,7 @@ async def manage_callback(client, callback: CallbackQuery, _):
         return
     command, chat_info = parts[1].split("|", 1)
     try:
-        chat_id, counter = parse_chat_info(chat_info)
+        chat_id, _counter = parse_chat_info(chat_info)
     except ValueError:
         return
     if not await _is_authorized_chat(callback, chat_id):
@@ -332,6 +332,8 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
             file_path, direct = await YouTube.download(videoid, mystic, videoid=True, video=status, title=title)
         except Exception:
             return await mystic.edit_text(_["call_6"])
+        if not file_path:
+            return await mystic.edit_text(_["call_6"])
         try:
             image = await YouTube.thumbnail(videoid, True)
         except Exception:
@@ -340,6 +342,8 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
             await StreamController.skip_stream(chat_id, file_path, video=status, image=image)
         except Exception:
             return await mystic.edit_text(_["call_6"])
+        if direct and chat_id in db and db[chat_id]:
+            db[chat_id][0]["file"] = file_path
         buttons = stream_markup(_, chat_id)
         img = await get_thumb(videoid)
         run = await callback.message.reply_photo(
@@ -510,6 +514,8 @@ async def markup_timer():
                     )
                     if buttons:
                         await mystic.edit_reply_markup(reply_markup=InlineKeyboardMarkup(buttons))
+                except MessageIdInvalid:
+                    playing[0]["mystic"] = None
                 except Exception:
                     continue
             except Exception:

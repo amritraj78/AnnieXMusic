@@ -13,7 +13,6 @@ from pyrogram.types import Message
 from AnnieXMedia import app
 from AnnieXMedia.core.dir import BACKUP_DIR
 from AnnieXMedia.core.mongo import mongodb
-from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.utils.security import redact_secrets
 from config import LOGGER_ID, OWNER_ID

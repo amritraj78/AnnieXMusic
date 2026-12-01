@@ -8,7 +8,7 @@ from pyrogram.enums import ParseMode
 from pymongo import MongoClient
 
 from AnnieXMedia import app
-from AnnieXMedia.utils.security import _resolve_safe_host, redact_secrets
+from AnnieXMedia.utils.security import redact_secrets, resolve_safe_target
 
 mongo_url_pattern = re.compile(r"^mongodb(?:\+srv)?://[^\s]+$")
 _MONGO_SEM = asyncio.Semaphore(3)
@@ -47,13 +47,16 @@ async def _is_safe_mongo_url(url: str) -> tuple[bool, str]:
         return False, "No MongoDB host provided."
 
     for host_port in hosts:
-        # Handle IPv6 [addr]:port or host:port
         if host_port.startswith("["):
             host = host_port[1:].split("]", 1)[0]
+            target_url = f"http://[{host}]/"
         else:
             host = host_port.split(":", 1)[0]
-        ips = await _resolve_safe_host(host)
-        if not ips:
+            target_url = f"http://{host}/"
+        if not host:
+            return False, "No MongoDB host provided."
+        ok, _, _ = await resolve_safe_target(target_url)
+        if not ok:
             return False, "Internal, private, or unresolvable MongoDB host is blocked."
 
     return True, ""

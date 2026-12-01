@@ -119,7 +119,7 @@ async def start_pm(client, message: Message, _):
                 vid_id = quote(str(name).replace("info_", "", 1)[:64], safe="-_")
                 query = f"https://www.youtube.com/watch?v={vid_id}"
                 results = VideosSearch(query, limit=1)
-                data = await results.next()
+                data = await asyncio.wait_for(results.next(), timeout=10.0)
                 result = (data.get("result") or [None])[0]
                 if not result:
                     await m.edit_text("No results found.")

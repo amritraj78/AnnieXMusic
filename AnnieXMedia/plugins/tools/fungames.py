@@ -6,7 +6,7 @@ import random
 import re
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict
 
 from pyrogram import filters
 from pyrogram.enums import ChatMemberStatus

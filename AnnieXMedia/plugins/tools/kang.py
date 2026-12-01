@@ -150,7 +150,7 @@ async def kang(client, message):
     tmp_dir = tempfile.mkdtemp()
 
     try:
-        kind, path, is_anim, is_vid = await _prepare_media(message, tmp_dir, notify)
+        _kind, path, is_anim, is_vid = await _prepare_media(message, tmp_dir, notify)
         uid = message.from_user.id
         uname = message.from_user.first_name
         limit = 50 if is_anim or is_vid else 120

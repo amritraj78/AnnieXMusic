@@ -25,7 +25,6 @@ commands = {
     "nope": {"emoji": "👎", "text": "said nope"},
     "cuddle": {"emoji": "🤗", "text": "cuddled"},
     "feed": {"emoji": "🍴", "text": "fed"},
-    "bored": {"emoji": "😴", "text": "was bored"},
     "nom": {"emoji": "😋", "text": "nommed"},
     "yawn": {"emoji": "😪", "text": "yawned"},
     "facepalm": {"emoji": "🤦", "text": "facepalmed"},

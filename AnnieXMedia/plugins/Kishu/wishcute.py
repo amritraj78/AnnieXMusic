@@ -3,7 +3,7 @@ import html
 import random
 
 import aiohttp
-from pyrogram import Client, filters, enums
+from pyrogram import filters, enums
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from AnnieXMedia import app

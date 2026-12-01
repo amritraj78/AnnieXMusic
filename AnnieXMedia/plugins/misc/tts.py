@@ -35,7 +35,7 @@ async def _init_voices() -> None:
         if _voices:
             return
 
-        raw = await edge_tts.list_voices()
+        raw = await asyncio.wait_for(edge_tts.list_voices(), timeout=12.0)
         _voices = [
             {
                 "short_name": v["ShortName"],
@@ -117,7 +117,7 @@ def _session_key(chat_id: int, user_id: int) -> Tuple[int, int]:
 def _put_voice_session(key: Tuple[int, int], text: str) -> None:
     now = time.monotonic()
     while _voice_sessions:
-        oldest_key, (_, ts) = next(iter(_voice_sessions.items()))
+        _, (_, ts) = next(iter(_voice_sessions.items()))
         if now - ts > _SESSION_TTL or len(_voice_sessions) >= _MAX_VOICE_SESSIONS:
             _voice_sessions.popitem(last=False)
         else:

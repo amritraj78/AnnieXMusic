@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import html
 from pyrogram import filters
 from pyrogram.types import Message
 
@@ -55,7 +56,7 @@ async def sudoers_list(client, message: Message, _):
     for users in list(BANNED_USERS):
         try:
             user = await app.get_users(users)
-            user_str = user.first_name if not user.mention else user.mention
+            user_str = user.mention or html.escape(user.first_name or str(users))
             count += 1
             if len(msg) < 3900:
                 msg += f"{count}➤ {user_str}\n"
