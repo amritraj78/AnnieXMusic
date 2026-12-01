@@ -650,7 +650,7 @@ def _ensure_watchdog_and_keepalive() -> None:
     if not _running:
         return
     try:
-        asyncio.get_running_loop()
+        loop = asyncio.get_running_loop()
     except RuntimeError:
         return
     if _watchdog_task is None or _watchdog_task.done():

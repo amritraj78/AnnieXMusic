@@ -1,6 +1,7 @@
 # Authored By Certified Coders © 2025
 """Persistent Voice Chat queue snapshots (crash/restart auto-resume) and Sleep Timers."""
 import html
+import os
 import time
 from typing import Any, Dict, List
 
