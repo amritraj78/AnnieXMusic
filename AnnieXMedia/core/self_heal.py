@@ -109,6 +109,8 @@ def get_health_snapshot() -> Dict[str, Any]:
         "unhandled_errors": int(health_state["unhandled_errors"]),
         "last_keepalive_ok": bool(health_state["last_keepalive_ok"]),
         "last_check_at": int(health_state["last_check_at"]),
+        "last_error": str(health_state.get("last_error") or "")[:180],
+        "last_error_source": str(health_state.get("last_error_source") or "")[:40],
     }
 
 
@@ -302,24 +304,50 @@ async def _check_and_heal_bot() -> bool:
 
 async def _check_and_heal_assistants() -> int:
     from AnnieXMedia import userbot
+    from AnnieXMedia.core import userbot as userbot_mod
+    from AnnieXMedia.core.call import StreamController
 
     online = 0
-    for idx, ub in enumerate((userbot.one, userbot.two, userbot.three, userbot.four, userbot.five), 1):
+    ub_slots = (userbot.one, userbot.two, userbot.three, userbot.four, userbot.five)
+    pt_slots = (
+        StreamController.one,
+        StreamController.two,
+        StreamController.three,
+        StreamController.four,
+        StreamController.five,
+    )
+    for idx, (ub, pt) in enumerate(zip(ub_slots, pt_slots), 1):
         if ub is None:
             continue
         try:
-            if getattr(ub, "is_connected", False):
-                online += 1
-            else:
+            if not getattr(ub, "is_connected", False):
                 log.warning(f"🛡️ Assistant {idx} disconnected; reconnecting...")
-                if not getattr(ub, "is_initialized", True):
-                    await asyncio.wait_for(ub.start(), timeout=15.0)
+                if not getattr(ub, "is_initialized", None):
+                    await asyncio.wait_for(ub.start(), timeout=30.0)
                 else:
-                    await asyncio.wait_for(ub.connect(), timeout=12.0)
+                    try:
+                        await asyncio.wait_for(ub.connect(), timeout=15.0)
+                    except Exception:
+                        with contextlib.suppress(Exception):
+                            await asyncio.wait_for(ub.disconnect(), timeout=5.0)
+                        await asyncio.wait_for(ub.start(), timeout=30.0)
+                if not getattr(ub, "id", None):
+                    me = await asyncio.wait_for(ub.get_me(), timeout=10.0)
+                    ub.id, ub.name, ub.username = me.id, me.first_name, me.username
+                    if idx not in userbot_mod.assistants:
+                        userbot_mod.assistants.append(idx)
+                    if me.id not in userbot_mod.assistantids:
+                        userbot_mod.assistantids.append(me.id)
+                if pt is not None:
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(pt.start(), timeout=15.0)
                 health_state["recoveries"] += 1
-                online += 1
+            online += 1
         except Exception as exc:
-            log.warning(f"🛡️ Assistant {idx} reconnect skipped: {redact_secrets(str(exc))[:160]}")
+            err_txt = redact_secrets(f"{type(exc).__name__}: {exc}")[:200]
+            health_state["last_error"] = err_txt
+            health_state["last_error_source"] = f"assistant_{idx}"
+            log.warning(f"🛡️ Assistant {idx} reconnect skipped: {err_txt}")
     health_state["assistants_online"] = online
     return online
 
