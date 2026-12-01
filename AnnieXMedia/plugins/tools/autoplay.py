@@ -79,6 +79,10 @@ async def cmd_selfheal(_, message: Message):
     except Exception:
         auto_upd = False
 
+    last_err = str(snap.get("last_error") or "").replace("`", "'")
+    last_src = str(snap.get("last_error_source") or "runtime").replace("`", "'")
+    err_line = f"• **Last Error:** `{last_src}: {last_err}`\n" if last_err else ""
+
     await message.reply_text(
         "🛡️ **AnnieXMusic Self-Heal & Automation Telemetry**\n\n"
         f"• **Bot Connected:** `{'Yes' if snap['bot_connected'] else 'No'}`\n"
@@ -90,7 +94,8 @@ async def cmd_selfheal(_, message: Message):
         f"Errors Healed: `{snap['auto_healed_errors']}`)\n"
         f"• **Idle Cleanups:** `{snap['idle_cleanups']}` | **RAM Pressure Cleanups:** `{snap['pressure_cleanups']}`\n"
         f"• **Container RAM Usage:** `{snap['last_ram_pct']:.1f}%` | **Idle Auto-Update:** `{'On' if auto_upd else 'Off'}` (`{snap['auto_updates']}` applied)\n"
-        f"• **Handled Async Errors:** `{snap['unhandled_errors']}`\n\n"
+        f"• **Handled Async Errors:** `{snap['unhandled_errors']}`\n"
+        f"{err_line}\n"
         "💾 **Telegram Track Cache (Sub-1s Play)**\n"
         f"• **Cached Mongo Tracks:** `{cached_total}`\n"
         f"• **Telegram CDN Hits:** `{cache_stats['tg_hits']}`\n"

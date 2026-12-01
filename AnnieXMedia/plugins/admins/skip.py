@@ -1,18 +1,59 @@
 # Authored By Certified Coders © 2025
+import contextlib
 import html
+import time
 from pyrogram import filters
 from pyrogram.types import InlineKeyboardMarkup, LinkPreviewOptions, Message
 
 import config
 from AnnieXMedia import YouTube, app
 from AnnieXMedia.core.call import StreamController
+from AnnieXMedia.core.prefetch import (
+    queue_smart_autoplay_track,
+    record_played_track,
+    schedule_prefetch_next,
+)
+from AnnieXMedia.core.vc_state import schedule_snapshot_save
 from AnnieXMedia.misc import db
-from AnnieXMedia.utils.database import get_loop
+from AnnieXMedia.utils.database import get_loop, is_autoplay
 from AnnieXMedia.utils.decorators import AdminRightsCheck
 from AnnieXMedia.utils.inline import close_markup, stream_markup
 from AnnieXMedia.utils.stream.autoclear import auto_clean
 from AnnieXMedia.utils.thumbnails import get_thumb
 from config import BANNED_USERS
+
+
+async def _send_skip_card(message: Message, photo, caption: str, markup: InlineKeyboardMarkup) -> Message:
+    """Reply with stream photo card, falling back to text if Telegram rejects media."""
+    try:
+        return await message.reply_photo(photo=photo, caption=caption, reply_markup=markup)
+    except Exception:
+        return await message.reply_text(caption, reply_markup=markup)
+
+
+async def _handle_empty_after_skip(
+    message: Message,
+    _,
+    chat_id: int,
+    user_mention: str,
+    last_track: dict | None,
+) -> list | None:
+    """Switch to Smart Autoplay Radio on empty queue if enabled, else stop Voice Chat cleanly."""
+    if last_track and await is_autoplay(chat_id):
+        await queue_smart_autoplay_track(chat_id, last_track)
+        queued_now = db.get(chat_id)
+        if queued_now:
+            return queued_now
+    with contextlib.suppress(Exception):
+        await message.reply_text(
+            text=_["admin_6"].format(
+                user_mention, html.escape(message.chat.title or "Chat")
+            ),
+            reply_markup=close_markup(_),
+        )
+    with contextlib.suppress(Exception):
+        await StreamController.stop_stream(chat_id)
+    return None
 
 
 @app.on_message(
@@ -21,6 +62,7 @@ from config import BANNED_USERS
 @AdminRightsCheck
 async def skip(cli, message: Message, _, chat_id):
     user_mention = message.from_user.mention if message.from_user else "Admin"
+    check = None
     if not len(message.command) < 2:
         loop = await get_loop(chat_id)
         if loop != 0:
@@ -43,17 +85,9 @@ async def skip(cli, message: Message, _, chat_id):
                             if popped:
                                 await auto_clean(popped)
                             if not check:
-                                try:
-                                    await message.reply_text(
-                                        text=_["admin_6"].format(
-                                            user_mention,
-                                            html.escape(message.chat.title or "Chat"),
-                                        ),
-                                        reply_markup=close_markup(_),
-                                    )
-                                    await StreamController.stop_stream(chat_id)
-                                except Exception:
-                                    return
+                                check = await _handle_empty_after_skip(
+                                    message, _, chat_id, user_mention, popped
+                                )
                                 break
                     else:
                         return await message.reply_text(_["admin_11"].format(count))
@@ -72,31 +106,16 @@ async def skip(cli, message: Message, _, chat_id):
             if popped:
                 await auto_clean(popped)
             if not check:
-                await message.reply_text(
-                    text=_["admin_6"].format(
-                        user_mention, html.escape(message.chat.title or "Chat")
-                    ),
-                    reply_markup=close_markup(_),
+                check = await _handle_empty_after_skip(
+                    message, _, chat_id, user_mention, popped
                 )
-                try:
-                    return await StreamController.stop_stream(chat_id)
-                except Exception:
-                    return
         except Exception:
-            try:
-                await message.reply_text(
-                    text=_["admin_6"].format(
-                        user_mention, html.escape(message.chat.title or "Chat")
-                    ),
-                    reply_markup=close_markup(_),
-                )
-                return await StreamController.stop_stream(chat_id)
-            except Exception:
-                return
-    
+            await _handle_empty_after_skip(message, _, chat_id, user_mention, popped)
+            return
+
     if not check:
         return
-    
+
     queued = check[0]["file"]
     title = (check[0]["title"]).title()
     safe_title = html.escape(title)
@@ -106,6 +125,9 @@ async def skip(cli, message: Message, _, chat_id):
     videoid = check[0]["vidid"]
     status = True if str(streamtype) == "video" else None
     db[chat_id][0]["played"] = 0
+    db[chat_id][0]["played_started_at"] = time.time()
+    record_played_track(chat_id, check[0])
+    schedule_snapshot_save(chat_id, force=True)
     exis = (check[0]).get("old_dur")
     if exis:
         db[chat_id][0]["dur"] = exis
@@ -126,7 +148,8 @@ async def skip(cli, message: Message, _, chat_id):
             return await message.reply_text(_["call_6"])
         button = stream_markup(_, chat_id)
         img = await get_thumb(videoid)
-        run = await message.reply_photo(
+        run = await _send_skip_card(
+            message,
             photo=img,
             caption=_["stream_1"].format(
                 f"https://t.me/{app.username}?start=info_{videoid}",
@@ -134,7 +157,7 @@ async def skip(cli, message: Message, _, chat_id):
                 check[0]["dur"],
                 user,
             ),
-            reply_markup=InlineKeyboardMarkup(button),
+            markup=InlineKeyboardMarkup(button),
         )
         db[chat_id][0]["mystic"] = run
         db[chat_id][0]["markup"] = "tg"
@@ -149,9 +172,13 @@ async def skip(cli, message: Message, _, chat_id):
                 title=title,
             )
         except Exception:
-            return await mystic.edit_text(_["call_6"])
+            with contextlib.suppress(Exception):
+                await mystic.edit_text(_["call_6"])
+            return
         if not file_path:
-            return await mystic.edit_text(_["call_6"])
+            with contextlib.suppress(Exception):
+                await mystic.edit_text(_["call_6"])
+            return
         try:
             image = await YouTube.thumbnail(videoid, True)
         except Exception:
@@ -159,12 +186,15 @@ async def skip(cli, message: Message, _, chat_id):
         try:
             await StreamController.skip_stream(chat_id, file_path, video=status, image=image)
         except Exception:
-            return await mystic.edit_text(_["call_6"])
+            with contextlib.suppress(Exception):
+                await mystic.edit_text(_["call_6"])
+            return
         if direct and chat_id in db and db[chat_id]:
             db[chat_id][0]["file"] = file_path
         button = stream_markup(_, chat_id)
         img = await get_thumb(videoid)
-        run = await message.reply_photo(
+        run = await _send_skip_card(
+            message,
             photo=img,
             caption=_["stream_1"].format(
                 f"https://t.me/{app.username}?start=info_{videoid}",
@@ -172,31 +202,28 @@ async def skip(cli, message: Message, _, chat_id):
                 check[0]["dur"],
                 user,
             ),
-            reply_markup=InlineKeyboardMarkup(button),
+            markup=InlineKeyboardMarkup(button),
         )
         db[chat_id][0]["mystic"] = run
         db[chat_id][0]["markup"] = "stream"
-        try:
+        with contextlib.suppress(Exception):
             await mystic.delete()
-        except Exception:
-            pass
     elif "index_" in queued:
         try:
             await StreamController.skip_stream(chat_id, videoid, video=status)
         except Exception:
             return await message.reply_text(_["call_6"])
         button = stream_markup(_, chat_id)
-        run = await message.reply_photo(
+        run = await _send_skip_card(
+            message,
             photo=config.STREAM_IMG_URL,
             caption=_["stream_2"].format(user),
-            reply_markup=InlineKeyboardMarkup(button),
+            markup=InlineKeyboardMarkup(button),
         )
         db[chat_id][0]["mystic"] = run
         db[chat_id][0]["markup"] = "tg"
     else:
-        if videoid == "telegram":
-            image = None
-        elif videoid == "soundcloud":
+        if videoid in ("telegram", "soundcloud"):
             image = None
         else:
             try:
@@ -209,34 +236,37 @@ async def skip(cli, message: Message, _, chat_id):
             return await message.reply_text(_["call_6"])
         if videoid == "telegram":
             button = stream_markup(_, chat_id)
-            run = await message.reply_photo(
+            run = await _send_skip_card(
+                message,
                 photo=config.TELEGRAM_AUDIO_URL
                 if str(streamtype) == "audio"
                 else config.TELEGRAM_VIDEO_URL,
                 caption=_["stream_1"].format(
                     config.SUPPORT_CHAT, safe_short_title, check[0]["dur"], user
                 ),
-                reply_markup=InlineKeyboardMarkup(button),
+                markup=InlineKeyboardMarkup(button),
             )
             db[chat_id][0]["mystic"] = run
             db[chat_id][0]["markup"] = "tg"
         elif videoid == "soundcloud":
             button = stream_markup(_, chat_id)
-            run = await message.reply_photo(
+            run = await _send_skip_card(
+                message,
                 photo=config.SOUNCLOUD_IMG_URL
                 if str(streamtype) == "audio"
                 else config.TELEGRAM_VIDEO_URL,
                 caption=_["stream_1"].format(
                     config.SUPPORT_CHAT, safe_short_title, check[0]["dur"], user
                 ),
-                reply_markup=InlineKeyboardMarkup(button),
+                markup=InlineKeyboardMarkup(button),
             )
             db[chat_id][0]["mystic"] = run
             db[chat_id][0]["markup"] = "tg"
         else:
             button = stream_markup(_, chat_id)
             img = await get_thumb(videoid)
-            run = await message.reply_photo(
+            run = await _send_skip_card(
+                message,
                 photo=img,
                 caption=_["stream_1"].format(
                     f"https://t.me/{app.username}?start=info_{videoid}",
@@ -244,7 +274,8 @@ async def skip(cli, message: Message, _, chat_id):
                     check[0]["dur"],
                     user,
                 ),
-                reply_markup=InlineKeyboardMarkup(button),
+                markup=InlineKeyboardMarkup(button),
             )
             db[chat_id][0]["mystic"] = run
             db[chat_id][0]["markup"] = "stream"
+    schedule_prefetch_next(chat_id)

@@ -1,4 +1,6 @@
 # Authored By Certified Coders © 2025
+import contextlib
+import html
 import random
 from pyrogram import filters
 
@@ -58,7 +60,9 @@ async def play_live_stream(client, CallbackQuery, _):
     try:
         details, _track_id = await YouTube.track("", videoid=vidid)
     except Exception as e:
-        return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+        with contextlib.suppress(Exception):
+            await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
+        return
 
     if not details.get("duration_min"):
         try:
@@ -77,9 +81,13 @@ async def play_live_stream(client, CallbackQuery, _):
         except Exception as e:
             ex_type = type(e).__name__
             err = str(e) if ex_type == "AssistantErr" else _["general_2"].format(ex_type)
-            return await mystic.edit_text(err)
+            with contextlib.suppress(Exception):
+                await mystic.edit_text(err)
+            return
     else:
-        return await mystic.edit_text("» ɴᴏᴛ ᴀ ʟɪᴠᴇ sᴛʀᴇᴀᴍ.")
+        with contextlib.suppress(Exception):
+            await mystic.edit_text("» ɴᴏᴛ ᴀ ʟɪᴠᴇ sᴛʀᴇᴀᴍ.")
+        return
 
     try:
         await mystic.delete()

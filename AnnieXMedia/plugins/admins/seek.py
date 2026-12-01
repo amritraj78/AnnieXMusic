@@ -1,4 +1,6 @@
 # Authored By Certified Coders © 2025
+import contextlib
+import time
 from pyrogram import filters
 from pyrogram.types import Message
 
@@ -76,8 +78,10 @@ async def seek_comm(cli, message: Message, _, chat_id):
         db[chat_id][0]["played"] = max(0, duration_played - duration_to_skip)
     else:
         db[chat_id][0]["played"] = duration_played + duration_to_skip
+    db[chat_id][0]["played_started_at"] = time.time()
     user_mention = message.from_user.mention if message.from_user else "Admin"
-    await mystic.edit_text(
-        text=_["admin_25"].format(seconds_to_min(to_seek), user_mention),
-        reply_markup=close_markup(_),
-    )
+    with contextlib.suppress(Exception):
+        await mystic.edit_text(
+            text=_["admin_25"].format(seconds_to_min(to_seek), user_mention),
+            reply_markup=close_markup(_),
+        )

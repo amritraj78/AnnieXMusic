@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 import random
 import string
@@ -487,13 +488,16 @@ async def play_command(
             )
         except Exception as e:
             err = (
-                e
+                str(e)
                 if type(e).__name__ == "AssistantErr"
                 else _["general_2"].format(type(e).__name__)
             )
-            return await mystic.edit_text(err)
+            with contextlib.suppress(Exception):
+                await mystic.edit_text(err)
+            return
 
-        await mystic.delete()
+        with contextlib.suppress(Exception):
+            await mystic.delete()
         return await play_logs(message, streamtype=log_label)
 
     else:
@@ -673,7 +677,8 @@ async def play_music(client, CallbackQuery, _):
             forceplay=bool(forceplay),
         )
 
-        await mystic.delete()
+        with contextlib.suppress(Exception):
+            await mystic.delete()
 
     except Exception as e:
         err = (
@@ -791,7 +796,8 @@ async def play_playlists_command(client, CallbackQuery, _):
         )
 
         await play_logs(CallbackQuery.message, streamtype=log_label)
-        await mystic.delete()
+        with contextlib.suppress(Exception):
+            await mystic.delete()
 
     except Exception as e:
         err = (

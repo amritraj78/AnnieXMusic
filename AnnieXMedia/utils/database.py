@@ -120,12 +120,31 @@ async def get_assistant(chat_id: int) -> str:
             return userbot_client
 
 
+def _healthy_assistant_slots() -> list[int]:
+    """Return usable assistant slot numbers, skipping revoked sessions and preferring connected ones."""
+    from AnnieXMedia import userbot
+    from AnnieXMedia.core.self_heal import _revoked_assistants
+    from AnnieXMedia.core.userbot import assistants
+
+    active = [idx for idx in assistants if idx not in _revoked_assistants]
+    if not active:
+        return []
+    slot_map = {1: userbot.one, 2: userbot.two, 3: userbot.three, 4: userbot.four, 5: userbot.five}
+    connected = [
+        idx
+        for idx in active
+        if slot_map.get(idx) is not None and getattr(slot_map.get(idx), "is_connected", False)
+    ]
+    return connected or active
+
+
 async def set_calls_assistant(chat_id):
     from AnnieXMedia.core.userbot import assistants
 
     if not assistants:
         return 1
-    ran_assistant = random.choice(assistants)
+    candidates = _healthy_assistant_slots() or list(assistants)
+    ran_assistant = random.choice(candidates)
     assistantdict[chat_id] = ran_assistant
     await assdb.update_one(
         {"chat_id": chat_id},
@@ -138,6 +157,8 @@ async def set_calls_assistant(chat_id):
 async def group_assistant(self, chat_id: int) -> int:
     from AnnieXMedia.core.userbot import assistants
 
+    healthy = _healthy_assistant_slots()
+    valid_pool = healthy or list(assistants)
     assistant = assistantdict.get(chat_id)
     if not assistant:
         dbassistant = await assdb.find_one({"chat_id": chat_id})
@@ -145,13 +166,12 @@ async def group_assistant(self, chat_id: int) -> int:
             assis = await set_calls_assistant(chat_id)
         else:
             assis = dbassistant["assistant"]
-            if assis in assistants:
+            if assis in valid_pool:
                 assistantdict[chat_id] = assis
-                assis = assis
             else:
                 assis = await set_calls_assistant(chat_id)
     else:
-        if assistant in assistants:
+        if assistant in valid_pool:
             assis = assistant
         else:
             assis = await set_calls_assistant(chat_id)

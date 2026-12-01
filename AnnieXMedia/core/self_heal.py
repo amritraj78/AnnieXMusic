@@ -66,6 +66,60 @@ _PERMANENT_AUTH_ERRORS = (
     "UserDeactivated",
     "UserDeactivatedBan",
 )
+_PERMANENT_AUTH_TOKENS = (
+    "AUTH_KEY_DUPLICATED",
+    "SESSION_REVOKED",
+    "AUTH_KEY_UNREGISTERED",
+    "USER_DEACTIVATED",
+)
+
+
+def is_permanent_auth_error(exc: BaseException | str) -> bool:
+    """Return True when Telegram has permanently invalidated an assistant session."""
+    err_name = type(exc).__name__ if isinstance(exc, BaseException) else ""
+    err_txt = str(exc or "").upper()
+    return err_name in _PERMANENT_AUTH_ERRORS or any(tok in err_txt for tok in _PERMANENT_AUTH_TOKENS)
+
+
+async def mark_assistant_revoked(
+    idx: Optional[int],
+    exc: BaseException | str,
+    source: str = "assistant",
+) -> str:
+    """Record a permanently invalidated assistant slot and notify LOGGER_ID/OWNER_ID once."""
+    from AnnieXMedia import app
+
+    err_name = type(exc).__name__ if isinstance(exc, BaseException) else "AuthError"
+    err_txt = redact_secrets(f"{err_name}: {exc}")[:200]
+    health_state["last_error"] = err_txt
+    health_state["last_error_source"] = f"{source}_{idx}" if idx else str(source)[:40]
+
+    already_marked = bool(idx is not None and idx in _revoked_assistants)
+    if idx is not None:
+        _revoked_assistants.add(idx)
+    with contextlib.suppress(Exception):
+        from AnnieXMedia import userbot as _ub
+
+        ub_slots = (_ub.one, _ub.two, _ub.three, _ub.four, _ub.five)
+        health_state["assistants_online"] = sum(
+            1
+            for s_idx, ub in enumerate(ub_slots, 1)
+            if ub is not None and s_idx not in _revoked_assistants and getattr(ub, "is_connected", False)
+        )
+
+    slot_label = f"Assistant {idx}" if idx else "Assistant"
+    log.error(f"🚨 {slot_label} session invalidated permanently ({err_txt}). Halting retries.")
+    if not already_marked:
+        alert = (
+            f"🚨 <b>{slot_label} Session Expired / Revoked</b>\n\n"
+            f"<code>{err_txt}</code>\n\n"
+            "Please generate a fresh <code>STRING_SESSION</code> and update your environment variables."
+        )
+        for target in (config.LOGGER_ID, config.OWNER_ID):
+            if target and getattr(app, "id", 0) and getattr(app, "is_connected", False):
+                with contextlib.suppress(Exception):
+                    await app.send_message(target, alert)
+    return err_txt
 
 _watchdog_task: Optional[asyncio.Task] = None
 _keepalive_task: Optional[asyncio.Task] = None
@@ -373,7 +427,7 @@ async def release_instance_lease() -> None:
 
 
 async def _check_and_heal_assistants() -> int:
-    from AnnieXMedia import app, userbot
+    from AnnieXMedia import userbot
     from AnnieXMedia.core import userbot as userbot_mod
     from AnnieXMedia.core.call import StreamController
 
@@ -416,23 +470,11 @@ async def _check_and_heal_assistants() -> int:
         except Exception as exc:
             err_name = type(exc).__name__
             err_txt = redact_secrets(f"{err_name}: {exc}")[:200]
-            health_state["last_error"] = err_txt
-            health_state["last_error_source"] = f"assistant_{idx}"
-            if err_name in _PERMANENT_AUTH_ERRORS or any(
-                tok in err_txt.upper() for tok in ("AUTH_KEY_DUPLICATED", "SESSION_REVOKED", "AUTH_KEY_UNREGISTERED")
-            ):
-                _revoked_assistants.add(idx)
-                log.error(f"🚨 Assistant {idx} session invalidated permanently ({err_txt}). Halting retries.")
-                alert = (
-                    f"🚨 <b>Assistant {idx} Session Expired / Revoked</b>\n\n"
-                    f"<code>{err_txt}</code>\n\n"
-                    "Please generate a fresh <code>STRING_SESSION</code> and update your environment variables."
-                )
-                for target in (config.LOGGER_ID, config.OWNER_ID):
-                    if target and getattr(app, "id", 0) and getattr(app, "is_connected", False):
-                        with contextlib.suppress(Exception):
-                            await app.send_message(target, alert)
+            if is_permanent_auth_error(exc):
+                await mark_assistant_revoked(idx, exc, source="assistant")
             else:
+                health_state["last_error"] = err_txt
+                health_state["last_error_source"] = f"assistant_{idx}"
                 log.warning(f"🛡️ Assistant {idx} reconnect skipped: {err_txt}")
     health_state["assistants_online"] = online
     return online

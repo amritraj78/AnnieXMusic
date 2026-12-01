@@ -33,6 +33,7 @@ from AnnieXMedia.utils.database import (
     music_on,
     remove_active_chat,
     remove_active_video_chat,
+    set_calls_assistant,
     set_loop,
 )
 from AnnieXMedia.core.prefetch import (
@@ -438,6 +439,8 @@ class Call:
         )
         await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
         self._mark_transition(chat_id)
+        if db.get(chat_id) and isinstance(db[chat_id][0], dict):
+            db[chat_id][0]["played_started_at"] = time.time()
 
     @capture_internal_err
     async def apply_audio_settings(
@@ -597,6 +600,14 @@ class Call:
             except Exception:
                 pass
 
+    def _slot_index_for(self, assistant) -> Optional[int]:
+        for idx, slot in enumerate(
+            (self.one, self.two, self.three, self.four, self.five), 1
+        ):
+            if slot is assistant:
+                return idx
+        return None
+
     @capture_internal_err
     async def join_call(
         self,
@@ -617,28 +628,53 @@ class Call:
                 path=link, video=bool(video), ffmpeg_params=ffmpeg_params, chat_id=chat_id
             )
 
-            try:
-                self._mark_transition(chat_id)
-                await self._play_stream_with_recovery(assistant, chat_id, stream)
-                self._mark_transition(chat_id)
-            except (NoActiveGroupCall, ChatAdminRequired):
-                raise AssistantErr(_["call_8"])
-            except NoAudioSourceFound:
-                raise AssistantErr(_["call_11"])
-            except NoVideoSourceFound:
-                raise AssistantErr(_["call_12"])
-            except (ConnectionNotFound, TelegramServerError):
-                raise AssistantErr(_["call_10"])
-            except FloodWait as fw:
-                raise AssistantErr(
-                    f"ᴜɴᴀʙʟᴇ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ɢʀᴏᴜᴘ ᴄᴀʟʟ.\nRᴇᴀsᴏɴ: FloodWait ({getattr(fw, 'value', '?')}s)"
-                )
-            except Exception as e:
-                reason = _format_call_error(e)
-                LOGGER(__name__).warning(f"join_call failed in {chat_id}: {reason}")
-                raise AssistantErr(
-                    f"ᴜɴᴀʙʟᴇ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ɢʀᴏᴜᴘ ᴄᴀʟʟ.\nRᴇᴀsᴏɴ: {reason}"
-                )
+            for attempt in range(2):
+                try:
+                    self._mark_transition(chat_id)
+                    await self._play_stream_with_recovery(assistant, chat_id, stream)
+                    self._mark_transition(chat_id)
+                    break
+                except (NoActiveGroupCall, ChatAdminRequired):
+                    raise AssistantErr(_["call_8"])
+                except NoAudioSourceFound:
+                    raise AssistantErr(_["call_11"])
+                except NoVideoSourceFound:
+                    raise AssistantErr(_["call_12"])
+                except (ConnectionNotFound, TelegramServerError):
+                    raise AssistantErr(_["call_10"])
+                except FloodWait as fw:
+                    raise AssistantErr(
+                        f"ᴜɴᴀʙʟᴇ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ɢʀᴏᴜᴘ ᴄᴀʟʟ.\nRᴇᴀsᴏɴ: FloodWait ({getattr(fw, 'value', '?')}s)"
+                    )
+                except Exception as e:
+                    from AnnieXMedia.core.self_heal import (
+                        is_permanent_auth_error,
+                        mark_assistant_revoked,
+                    )
+
+                    if is_permanent_auth_error(e):
+                        await mark_assistant_revoked(
+                            self._slot_index_for(assistant), e, source="join_call"
+                        )
+                        if attempt == 0:
+                            await set_calls_assistant(chat_id)
+                            failover = await group_assistant(self, chat_id)
+                            if failover is not None and failover is not assistant:
+                                LOGGER(__name__).warning(
+                                    f"Failover in {chat_id}: switching to assistant slot {self._slot_index_for(failover)}"
+                                )
+                                assistant = failover
+                                continue
+                        raise AssistantErr(
+                            "ᴜɴᴀʙʟᴇ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ɢʀᴏᴜᴘ ᴄᴀʟʟ.\n"
+                            "Rᴇᴀsᴏɴ: Assistant session invalidated/expired on Telegram (AuthKeyDuplicated). "
+                            "Owner has been alerted to refresh STRING_SESSION."
+                        )
+                    reason = _format_call_error(e)
+                    LOGGER(__name__).warning(f"join_call failed in {chat_id}: {reason}")
+                    raise AssistantErr(
+                        f"ᴜɴᴀʙʟᴇ ᴛᴏ ᴊᴏɪɴ ᴛʜᴇ ɢʀᴏᴜᴘ ᴄᴀʟʟ.\nRᴇᴀsᴏɴ: {reason}"
+                    )
             self.active_calls.add(chat_id)
             await add_active_chat(chat_id)
             await music_on(chat_id)
