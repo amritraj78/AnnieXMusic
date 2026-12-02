@@ -7,8 +7,6 @@ import socket
 import sys
 from datetime import datetime
 
-from git import Repo
-from git.exc import GitCommandError, InvalidGitRepositoryError
 from pyrogram import filters
 from pyrogram.types import LinkPreviewOptions
 
@@ -49,6 +47,8 @@ def cleanup_storage():
 
 
 def _git_collect_updates(branch: str):
+    from git import Repo
+
     repo = Repo()
     remote_url = redact_secrets(repo.remotes.origin.url).split(".git")[0]
     commits = list(repo.iter_commits(f"HEAD..origin/{branch}"))
@@ -71,6 +71,9 @@ async def update_(client, message, _):
         return await message.reply_text(_["server_2"])
 
     response = await message.reply_text(_["server_3"])
+    from git import Repo
+    from git.exc import GitCommandError, InvalidGitRepositoryError
+
     try:
         await asyncio.to_thread(Repo)
     except GitCommandError:

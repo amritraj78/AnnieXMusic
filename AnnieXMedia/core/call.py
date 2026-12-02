@@ -227,7 +227,8 @@ class Call:
                         config.API_HASH,
                         session_string=raw_session,
                         no_updates=False,
-                        workers=4,
+                        workers=2,
+                        max_concurrent_transmissions=1,
                         max_message_cache_size=40,
                         max_topic_cache_size=16,
                         max_sticker_set_name_cache_size=16,
@@ -236,7 +237,7 @@ class Call:
                     )
                     setattr(userbot, call_attr, ub)
             setattr(self, ub_attr, ub)
-            setattr(self, call_attr, PyTgCalls(ub, workers=4) if ub is not None else None)
+            setattr(self, call_attr, PyTgCalls(ub, workers=2) if ub is not None else None)
         self._clients_built = True
 
     def _assistant_ub(self, assistant) -> Optional[Client]:

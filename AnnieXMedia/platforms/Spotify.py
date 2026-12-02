@@ -3,8 +3,6 @@ import asyncio
 import re
 from typing import Optional
 
-import spotipy
-from spotipy.oauth2 import SpotifyClientCredentials
 from youtubesearchpython.aio import VideosSearch
 
 import config
@@ -16,16 +14,28 @@ class SpotifyAPI:
         self.client_id = config.SPOTIFY_CLIENT_ID
         self.client_secret = config.SPOTIFY_CLIENT_SECRET
         self._lock = asyncio.Lock()
-        if self.client_id and self.client_secret:
-            self.client_credentials_manager = SpotifyClientCredentials(
-                self.client_id, self.client_secret, requests_timeout=10
-            )
-            self.spotify = spotipy.Spotify(
+        self.client_credentials_manager = None
+        self._spotify = None
+
+    @property
+    def spotify(self):
+        if self._spotify is None and self.client_id and self.client_secret:
+            import spotipy
+            from spotipy.oauth2 import SpotifyClientCredentials
+
+            if self.client_credentials_manager is None:
+                self.client_credentials_manager = SpotifyClientCredentials(
+                    self.client_id, self.client_secret, requests_timeout=10
+                )
+            self._spotify = spotipy.Spotify(
                 client_credentials_manager=self.client_credentials_manager,
                 requests_timeout=10,
             )
-        else:
-            self.spotify = None
+        return self._spotify
+
+    @spotify.setter
+    def spotify(self, value):
+        self._spotify = value
 
     async def valid(self, link: Optional[str]) -> bool:
         return bool(re.search(self.regex, link or ""))

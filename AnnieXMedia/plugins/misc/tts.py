@@ -8,7 +8,6 @@ from collections import OrderedDict
 from math import ceil
 from typing import Dict, List, Tuple
 
-import edge_tts
 from pyrogram import Client, filters
 from pyrogram.enums import ChatAction, ParseMode
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
@@ -36,6 +35,8 @@ async def _init_voices() -> None:
     async with _VOICES_LOCK:
         if _voices:
             return
+
+        import edge_tts
 
         raw = await asyncio.wait_for(edge_tts.list_voices(), timeout=12.0)
         _voices = [
@@ -148,6 +149,8 @@ def _cleanup(path: str) -> None:
 
 
 async def _synthesize(voice: str, text: str, out_path: str) -> None:
+    import edge_tts
+
     comm = edge_tts.Communicate(text=text, voice=voice)
     await asyncio.wait_for(comm.save(out_path), timeout=30.0)
 

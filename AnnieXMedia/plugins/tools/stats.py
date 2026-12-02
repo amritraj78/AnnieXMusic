@@ -3,7 +3,6 @@ import asyncio
 import platform
 from sys import version as pyver
 
-import psutil
 from pyrogram import __version__ as pyrover
 from pyrogram import filters
 from pyrogram.types import InputMediaVideo, Message
@@ -111,6 +110,8 @@ async def handle_show_overview(client, callback_query, _):
 
 
 def _collect_system_metrics():
+    import psutil
+
     physical_cores = psutil.cpu_count(logical=False)
     total_cores = psutil.cpu_count(logical=True)
     ram_total_gb = f"{round(psutil.virtual_memory().total / (1024.0 ** 3))} ɢʙ"

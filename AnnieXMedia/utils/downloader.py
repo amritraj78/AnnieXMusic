@@ -12,7 +12,6 @@ from urllib.parse import quote, urljoin
 
 import aiofiles
 import aiohttp
-from yt_dlp import YoutubeDL
 
 from AnnieXMedia.core.dir import CACHE_DIR, DOWNLOAD_DIR
 from AnnieXMedia.core import http_pool as _http_pool
@@ -669,6 +668,8 @@ def _soundcloud_fallback_sync(vid: str, queries: List[str], raw_title: str) -> O
         "ignoreerrors": True,
         "socket_timeout": 12,
     }
+    from yt_dlp import YoutubeDL
+
     best: Optional[Tuple[float, str]] = None
 
     for q in queries[:2]:
@@ -723,6 +724,8 @@ def _dailymotion_fallback_sync(
         "ignoreerrors": True,
         "socket_timeout": 12,
     }
+    from yt_dlp import YoutubeDL
+
     best: Optional[Tuple[float, str]] = None
 
     for q in queries[:2]:
@@ -820,6 +823,7 @@ def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio") -> 
     os.makedirs(CACHE_DIR, exist_ok=True)
     os.makedirs(DOWNLOAD_DIR, exist_ok=True)
     work_dir = tempfile.mkdtemp(dir=CACHE_DIR, prefix="ytdl_")
+    from yt_dlp import YoutubeDL
 
     last_err: Optional[Exception] = None
     try:

@@ -2,12 +2,10 @@
 import asyncio
 import base64
 import contextlib
+import os
 import shlex
 import subprocess
 from typing import Tuple
-
-from git import Repo
-from git.exc import GitCommandError, InvalidGitRepositoryError
 
 import config
 from AnnieXMedia.core.security import redact_secrets
@@ -61,6 +59,14 @@ def _git_auth_env(token: str) -> dict[str, str]:
 def git():
     clean_repo = (config.UPSTREAM_REPO or "").strip()
     token = (getattr(config, "GIT_TOKEN", None) or "").strip()
+    if os.path.isdir(".git"):
+        LOGGER(__name__).info("Git Client Found [VPS DEPLOYER]")
+        return
+    if not clean_repo:
+        return
+    from git import Repo
+    from git.exc import GitCommandError, InvalidGitRepositoryError
+
     try:
         Repo()
         LOGGER(__name__).info("Git Client Found [VPS DEPLOYER]")

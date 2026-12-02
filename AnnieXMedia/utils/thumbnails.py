@@ -1,11 +1,17 @@
 # Authored By Certified Coders © 2025
+from __future__ import annotations
+
 import asyncio
 import os
 import unicodedata
+from typing import TYPE_CHECKING
+
 import aiofiles
 import aiohttp
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 from youtubesearchpython.aio import VideosSearch
+
+if TYPE_CHECKING:
+    from PIL import ImageFont
 from config import YOUTUBE_IMG_URL
 from AnnieXMedia.core.dir import CACHE_DIR
 from AnnieXMedia.core.http_pool import get_http_session
@@ -48,6 +54,8 @@ def trim_to_width(text: str, font: ImageFont.FreeTypeFont, max_w: int) -> str:
 
 
 def _process_image(thumb_path: str, cache_path: str, title: str, views: str, is_live: bool, duration_text: str):
+    from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+
     with Image.open(thumb_path) as _src_img:
         base = _src_img.resize((1280, 720)).convert("RGBA")
     bg = ImageEnhance.Brightness(base.filter(ImageFilter.BoxBlur(10))).enhance(0.6)

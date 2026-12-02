@@ -1,7 +1,6 @@
 # Authored By Certified Coders © 2025
 import socket
 import time
-import heroku3
 
 from pyrogram import filters
 from pyrogram.enums import ChatMemberStatus
@@ -58,6 +57,8 @@ def heroku():
     if is_heroku():
         if HEROKU_API_KEY and HEROKU_APP_NAME:
             try:
+                import heroku3
+
                 Heroku = heroku3.from_key(HEROKU_API_KEY)
                 HAPP = Heroku.app(HEROKU_APP_NAME)
                 LOGGER(__name__).info("ʜᴇʀᴏᴋᴜ ᴀᴘᴘ ᴄᴏɴғɪɢᴜʀᴇᴅ..")

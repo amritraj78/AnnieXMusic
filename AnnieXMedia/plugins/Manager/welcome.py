@@ -4,8 +4,6 @@ import html
 import os
 import uuid
 from collections import OrderedDict
-from functools import lru_cache
-from PIL import Image, ImageDraw, ImageFont
 from pyrogram import filters, enums
 from pyrogram.types import Message, ChatMemberUpdated, InlineKeyboardMarkup, InlineKeyboardButton
 from AnnieXMedia import app
@@ -38,16 +36,20 @@ MAX_TRACKED_CHATS = 2000
 
 last_messages: OrderedDict[int, list] = OrderedDict()
 
-@lru_cache(maxsize=1)
 def cached_bg():
+    from PIL import Image
+
     with Image.open(BG_PATH) as raw_bg:
         return raw_bg.convert("RGBA")
 
-@lru_cache(maxsize=2)
 def cached_font(size=65):
+    from PIL import ImageFont
+
     return ImageFont.truetype(FONT_PATH, size)
 
 def circle(im, size=(835, 839)):
+    from PIL import Image, ImageDraw
+
     im = im.resize(size, Image.LANCZOS).convert("RGBA")
     mask = Image.new("L", size, 0)
     ImageDraw.Draw(mask).ellipse((0, 0, *size), fill=255)
@@ -56,8 +58,10 @@ def circle(im, size=(835, 839)):
     return im
 
 def build_pic(av, fn, uid, un):
+    from PIL import Image, ImageDraw
+
     os.makedirs("downloads", exist_ok=True)
-    bg = cached_bg().copy()
+    bg = cached_bg()
     avatar = None
     try:
         with Image.open(av) as raw_avatar:

@@ -5,7 +5,6 @@ import tempfile
 import inspect
 from uuid import uuid4
 
-from PIL import Image
 from pyrogram import raw, filters
 from pyrogram.errors import StickersetInvalid
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -57,6 +56,8 @@ async def download_sticker(client, message):
             await proc.edit("➣ converting to png…")
             out = f"{path}.png"
             def _to_png():
+                from PIL import Image
+
                 with Image.open(path) as img:
                     img.save(out, "PNG")
             await asyncio.to_thread(_to_png)

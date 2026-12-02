@@ -3,12 +3,20 @@ import html
 from pyrogram import Client, filters
 from pyrogram.types import Message
 from pyrogram.enums import ParseMode
-from nekosbest import Client as NekoClient
 from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
 
 _LOGGER = LOGGER(__name__)
-neko_client = NekoClient()
+_neko_client = None
+
+
+def _get_neko_client():
+    global _neko_client
+    if _neko_client is None:
+        from nekosbest import Client as NekoClient
+
+        _neko_client = NekoClient()
+    return _neko_client
 
 commands = {
     "punch": {"emoji": "💥", "text": "punched"},
@@ -55,7 +63,7 @@ def _html_mention(user, fallback: str = "Admin") -> str:
 
 async def get_animation(action: str):
     try:
-        result = await neko_client.get_image(action)
+        result = await _get_neko_client().get_image(action)
         return result.url
     except Exception as e:
         _LOGGER.warning("NekoClient error: %s", e)

@@ -2,9 +2,17 @@
 from pyrogram import filters
 from pyrogram.types import Message
 from AnnieXMedia import app
-from gpytranslate import Translator
 
-translator = Translator()
+_translator = None
+
+
+def _get_translator():
+    global _translator
+    if _translator is None:
+        from gpytranslate import Translator
+
+        _translator = Translator()
+    return _translator
 
 
 @app.on_message(filters.command("tr"))
@@ -17,6 +25,7 @@ async def translate(_, message: Message):
     content = (reply.text or reply.caption)[:4000]
 
     try:
+        translator = _get_translator()
         if len(message.command) > 1 and (message.text or message.caption):
             arg = (message.text or message.caption or "").split(maxsplit=1)[1].strip().lower()
             if "//" in arg:

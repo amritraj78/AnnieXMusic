@@ -2,7 +2,6 @@
 import asyncio
 import html
 
-import speedtest
 from pyrogram import filters
 from pyrogram.types import Message
 
@@ -12,6 +11,8 @@ from AnnieXMedia.utils.decorators.language import language
 
 
 def run_speedtest():
+    import speedtest
+
     test = speedtest.Speedtest(secure=True)
     test.get_best_server()
     test.download()

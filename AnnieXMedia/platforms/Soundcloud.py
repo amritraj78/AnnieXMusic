@@ -3,8 +3,6 @@ import asyncio
 import re
 from typing import Any, Dict, Optional, Tuple
 
-from yt_dlp import YoutubeDL
-
 from AnnieXMedia.utils.downloader import yt_dlp_download
 from AnnieXMedia.utils.formatters import seconds_to_min
 from AnnieXMedia.core.security import is_safe_http_url
@@ -28,6 +26,8 @@ class SoundAPI:
                 "skip_download": True,
                 "socket_timeout": 12,
             }
+            from yt_dlp import YoutubeDL
+
             with YoutubeDL(opts) as ydl:
                 return ydl.extract_info(u, download=False)
 

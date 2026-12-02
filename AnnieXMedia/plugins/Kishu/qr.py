@@ -2,13 +2,14 @@
 import html
 import io
 import asyncio
-import qrcode
 from pyrogram import filters
 from pyrogram.types import Message
 from AnnieXMedia import app
 
 
 def generate_qr_code(text):
+    import qrcode
+
     qr = qrcode.QRCode(
         version=1,
         error_correction=qrcode.constants.ERROR_CORRECT_L,
@@ -20,9 +21,13 @@ def generate_qr_code(text):
 
     img = qr.make_image(fill_color="white", back_color="black")
     img_bytes = io.BytesIO()
-    img.save(img_bytes, format='PNG')
-    img_bytes.seek(0)
-    return img_bytes
+    try:
+        img.save(img_bytes, format='PNG')
+        img_bytes.seek(0)
+        return img_bytes
+    finally:
+        if hasattr(img, "close"):
+            img.close()
 
 
 @app.on_message(filters.command("qr"))

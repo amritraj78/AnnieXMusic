@@ -5,7 +5,6 @@ import ipaddress
 import json
 import socket
 from datetime import datetime, timezone
-import whois
 from pyrogram import filters
 
 from AnnieXMedia import app
@@ -14,8 +13,13 @@ from AnnieXMedia.utils.security import fetch_url_limited
 
 
 async def get_domain_info(domain_name):
+    def _lookup():
+        import whois
+
+        return whois.whois(domain_name)
+
     try:
-        return await asyncio.to_thread(whois.whois, domain_name)
+        return await asyncio.to_thread(_lookup)
     except Exception as e:
         LOGGER(__name__).debug(f"[WHOIS Error] {e}")
         return None

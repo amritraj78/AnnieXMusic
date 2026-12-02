@@ -6,13 +6,21 @@ from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.utils.security import fetch_url_limited, is_safe_http_url
 import asyncio
-import pyshorteners
+
+_shortener = None
 
 
-shortener = pyshorteners.Shortener(timeout=8)
+def _get_shortener():
+    global _shortener
+    if _shortener is None:
+        import pyshorteners
+
+        _shortener = pyshorteners.Shortener(timeout=8)
+    return _shortener
 
 
 def _shorten_sync(link: str) -> list[tuple[str, str]]:
+    shortener = _get_shortener()
     providers = (
         ("TinyURL", "tinyurl"),
         ("Clck.ru", "clckru"),

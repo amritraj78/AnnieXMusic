@@ -1,12 +1,17 @@
 # Authored By Certified Coders © 2025
+from __future__ import annotations
+
 import asyncio
 import random
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from PIL import Image, ImageDraw, UnidentifiedImageError
 from pyrogram import errors, filters
+
+if TYPE_CHECKING:
+    from PIL import Image
 from pyrogram.enums import ChatType
 from pyrogram.types import Message
 
@@ -38,6 +43,8 @@ def tomorrow() -> str:
 
 
 def circular(path: str | Path) -> Image.Image:
+    from PIL import Image, ImageDraw, UnidentifiedImageError
+
     try:
         with Image.open(path) as raw:
             img = raw.convert("RGBA").resize((486, 486))
@@ -69,6 +76,8 @@ async def safe_photo(uid: int, name: str) -> Path:
 
 
 def _compose_couple_image(p1: Path, p2: Path, out_path: Path):
+    from PIL import Image
+
     with Image.open(ASSETS / "annie/couple.png") as raw_base:
         base = raw_base.convert("RGBA")
     a1 = circular(p1)

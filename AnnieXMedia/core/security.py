@@ -9,8 +9,6 @@ from pathlib import Path
 from typing import Iterable, Optional, Tuple
 from urllib.parse import quote, urljoin, urlparse
 
-import httpx
-
 _BAD_HOSTNAMES = frozenset(
     {
         "localhost",
@@ -115,6 +113,8 @@ async def fetch_url_limited(
     """
     current_url = (url or "").strip()
     req_headers = dict(headers or {})
+    import httpx
+
     async with httpx.AsyncClient(
         timeout=timeout, follow_redirects=False, trust_env=False
     ) as client:

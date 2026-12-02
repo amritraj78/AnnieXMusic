@@ -7,7 +7,6 @@ import time
 from typing import Dict, List, Optional, Tuple, Union
 
 import aiohttp
-import yt_dlp
 from pyrogram.enums import MessageEntityType
 from pyrogram.types import Message
 from youtubesearchpython.aio import VideosSearch, Playlist
@@ -398,6 +397,8 @@ class YouTubeAPI:
 
         def _extract_sync():
             try:
+                import yt_dlp
+
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     return ydl.extract_info(link, download=False)
             except Exception:

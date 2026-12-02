@@ -4,12 +4,13 @@ import html
 import os
 import textwrap
 import uuid
-from PIL import Image, ImageDraw, ImageFont
 from pyrogram import filters
 from pyrogram.types import Message
 from AnnieXMedia import app
 
 def _sync_drawText(image_path: str, text: str, output_file: str) -> str:
+    from PIL import Image, ImageDraw, ImageFont
+
     try:
         with Image.open(image_path) as orig:
             img = orig.convert("RGBA")
@@ -80,6 +81,7 @@ def _sync_drawText(image_path: str, text: str, output_file: str) -> str:
             current_h += u_height + pad
 
     img.save(output_file, "webp")
+    img.close()
     return output_file
 
 

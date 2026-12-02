@@ -2,7 +2,6 @@
 import os
 import asyncio
 import subprocess
-from PIL import Image
 from pyrogram import filters
 from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
@@ -21,6 +20,8 @@ def _cleanup_tiny(*paths: str | None) -> None:
 
 
 def _process_tiny_image(ik: str, base_bg_path: str, out_file: str) -> bool:
+    from PIL import Image
+
     fil = None
     im1 = None
     im = None

@@ -1,7 +1,6 @@
 # Authored By Certified Coders © 2025
 import os
 import asyncio
-from PIL import Image
 from pyrogram import raw
 from pyrogram.file_id import FileId
 
@@ -14,6 +13,8 @@ async def resize_file_to_sticker_size(file_path: str) -> str:
     Runs the CPU‑bound work in a thread to avoid blocking the event loop.
     """
     def _sync_resize() -> str:
+        from PIL import Image
+
         with Image.open(file_path) as src:
             im = src.convert("RGBA")
         im.thumbnail(STICKER_DIMENSIONS)

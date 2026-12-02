@@ -5,7 +5,6 @@ from urllib.parse import parse_qsl, urlsplit
 from pyrogram import Client, filters
 from pyrogram.types import Message
 from pyrogram.enums import ParseMode
-from pymongo import MongoClient
 
 from AnnieXMedia import app
 from AnnieXMedia.utils.security import redact_secrets, resolve_safe_target
@@ -63,6 +62,8 @@ async def _is_safe_mongo_url(url: str) -> tuple[bool, str]:
 
 
 def _test_mongo_sync(url: str):
+    from pymongo import MongoClient
+
     client = MongoClient(url, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000, socketTimeoutMS=5000)
     try:
         client.server_info()

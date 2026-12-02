@@ -3,7 +3,6 @@ import asyncio
 import re
 from typing import List, Optional, Tuple, Union
 
-from bs4 import BeautifulSoup
 from youtubesearchpython.aio import VideosSearch
 
 from AnnieXMedia.core.security import fetch_url_limited
@@ -31,6 +30,8 @@ class AppleAPI:
         html_text = body.decode("utf-8", errors="replace")
 
         def _parse_title(raw_html: str) -> Optional[str]:
+            from bs4 import BeautifulSoup
+
             soup = BeautifulSoup(raw_html, "html.parser")
             for tag in soup.find_all("meta"):
                 if tag.get("property") == "og:title":
@@ -80,6 +81,8 @@ class AppleAPI:
         html_text = body.decode("utf-8", errors="replace")
 
         def _parse_songs(raw_html: str) -> List[str]:
+            from bs4 import BeautifulSoup
+
             soup = BeautifulSoup(raw_html, "html.parser")
             applelinks = soup.find_all("meta", attrs={"property": "music:song"})
             out: List[str] = []

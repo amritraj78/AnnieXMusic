@@ -2,7 +2,6 @@
 import html
 from pyrogram import filters, Client
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, LinkPreviewOptions
-from unidecode import unidecode
 
 from AnnieXMedia import app
 from AnnieXMedia.misc import SUDOERS
@@ -15,6 +14,8 @@ from AnnieXMedia.utils.database import (
 
 @app.on_message(filters.command(["activevc", "activevoice", "vc"]) & SUDOERS)
 async def activevc(_, message: Message):
+    from unidecode import unidecode
+
     mystic = await message.reply_text("» ɢᴇᴛᴛɪɴɢ ᴀᴄᴛɪᴠᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛs ʟɪsᴛ...")
     served_chats = await get_active_chats()
     text = ""
@@ -40,6 +41,8 @@ async def activevc(_, message: Message):
 
 @app.on_message(filters.command(["activev", "activevideo", "avc"]) & SUDOERS)
 async def activevi_(_, message: Message):
+    from unidecode import unidecode
+
     mystic = await message.reply_text("» ɢᴇᴛᴛɪɴɢ ᴀᴄᴛɪᴠᴇ ᴠɪᴅᴇᴏ ᴄʜᴀᴛs ʟɪsᴛ...")
     served_chats = await get_active_video_chats()
     text = ""
