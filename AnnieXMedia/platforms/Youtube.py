@@ -35,11 +35,17 @@ _formats_lock = asyncio.Lock()
 
 
 async def clear_youtube_caches() -> None:
-    """Reset in-memory YouTube search and format caches during error recovery."""
+    """Reset in-memory YouTube search, format caches, and bot-block cooldown during recovery."""
     async with _cache_lock:
         _cache.clear()
     async with _formats_lock:
         _formats_cache.clear()
+    try:
+        from AnnieXMedia.utils.downloader import clear_yt_bot_cooldown
+
+        clear_yt_bot_cooldown()
+    except Exception:
+        pass
 
 
 # === Constants ===

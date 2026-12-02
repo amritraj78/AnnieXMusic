@@ -45,7 +45,7 @@ HELP_2 = """
 • /skip (/next) : ꜱᴋɪᴘ ᴏʀ ᴛʀɪɢɢᴇʀ ᴀᴜᴛᴏᴘʟᴀʏ ʀᴀᴅɪᴏ.
 • /stop (/end) : ꜱᴛᴏᴘ ᴘʟᴀʏʙᴀᴄᴋ &amp; ᴄʟᴇᴀʀ ǫᴜᴇᴜᴇ.
 • /player | /queue : ᴠɪᴇᴡ ᴘʟᴀʏᴇʀ &amp; ǫᴜᴇᴜᴇ.
-• /bass, /8d, /slowed, /nightcore, /normal (/resetfx) : ᴀᴜᴅɪᴏ ꜰx.
+• /bass, /8d, /lofi, /vocal, /slowed, /nightcore, /normal (/resetfx) : ᴀᴜᴅɪᴏ ꜰx.
 • /volume (/vol) &lt;10-200&gt; : ᴠᴄ ᴠᴏʟᴜᴍᴇ.
 • /sleeptimer (/stimer) &lt;ᴍɪɴꜱ | ᴏꜰꜰ&gt; : ᴀᴜᴛᴏ-ꜱᴛᴏᴘ.
 • /247 [ᴏɴ | ᴏꜰꜰ] : ᴋᴇᴇᴘ ᴠᴄ ᴀʟɪᴠᴇ 24/7.

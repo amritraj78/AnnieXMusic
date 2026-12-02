@@ -306,8 +306,11 @@
     </div>
     <div class="card" id="libraryCard">
       <div class="sec-head">
-        <div class="sec-title">❤️ Saved Library &amp; Playlist</div>
+        <div class="sec-title">❤️ Saved Library <span id="libCount" style="color:var(--muted);font-weight:600;">(0)</span></div>
         <button class="cyan q-mini" onclick="playSavedPlaylist(this)">▶ Play All</button>
+      </div>
+      <div class="input-row" style="margin-bottom:8px;">
+        <input id="libFilter" placeholder="Filter saved tracks by title…" oninput="renderLibrary()">
       </div>
       <div id="libraryList"><div class="empty">Tap ❤️ Save on any playing or searched song!</div></div>
     </div>
@@ -712,7 +715,7 @@ function renderOverview(data) {
         </div>
       </div>
       <div class="chips" style="margin-bottom:4px;">
-        ${[["normal","Normal"],["bass","🔊 Bass"],["8d","🎧 8D"],["slowed","🌊 Slowed"],["nightcore","⚡ Nightcore"]].map(([k,lbl]) =>
+        ${[["normal","Normal"],["bass","🔊 Bass"],["8d","🎧 8D"],["lofi","🎸 Lofi"],["vocal","🎤 Vocal"],["slowed","🌊 Slowed"],["nightcore","⚡ Nightcore"]].map(([k,lbl]) =>
           `<span class="chip ${(cur.fx || "normal") === k ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('fx','${k}')"` : ""}>${lbl}</span>`
         ).join("")}
       </div>
@@ -720,6 +723,12 @@ function renderOverview(data) {
         <span style="font-size:0.8rem;">🔊</span>
         <input type="range" class="seek-slider" min="10" max="200" step="5" value="${cur.volume || 100}" ${dis} oninput="onVolInput(this.value)" onchange="commitVol(this.value)">
         <span class="vol-val" id="volVal">${cur.volume || 100}%</span>
+      </div>
+      <div class="chips" style="margin-bottom:4px;">
+        <span style="font-size:0.72rem;color:var(--muted);align-self:center;">⏩ Speed:</span>
+        ${[0.85,1.0,1.25,1.5].map(sp =>
+          `<span class="chip ${Math.abs((cur.speed || 1.0) - sp) < 0.05 ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('speed',${sp})"` : ""}>${sp}x</span>`
+        ).join("")}
       </div>
       <div class="chips" style="margin-bottom:0;">
         <span style="font-size:0.72rem;color:var(--muted);align-self:center;">⏳ Sleep:</span>
@@ -744,10 +753,15 @@ function renderOverview(data) {
   } else {
     qEl.innerHTML = cur.queue.map((item, i) => `
       <div class="q-item">
-        <div class="q-item-title">${i + 1}. ${esc(item.title)}</div>
+        <div class="q-item-title">${i + 1}. ${esc(item.title)} <span style="color:var(--muted);font-size:0.71rem;">· ${esc(item.by || "User")}</span></div>
         <div class="q-acts">
           <span style="color:var(--muted);font-size:0.75rem;">${esc(item.duration)}</span>
-          ${cur.can_control ? `<button class="q-mini" title="Play Next" onclick="sendControl('move_top', ${i + 1})">▲</button><button class="q-mini" title="Remove" onclick="sendControl('remove', ${i + 1})">✕</button>` : ""}
+          ${cur.can_control ? `
+            ${i > 0 ? `<button class="q-mini" title="Move Up" onclick="sendControl('move_up', ${i + 1})">↑</button>` : ""}
+            ${i < cur.queue.length - 1 ? `<button class="q-mini" title="Move Down" onclick="sendControl('move_down', ${i + 1})">↓</button>` : ""}
+            ${i > 0 ? `<button class="q-mini" title="Play Next" onclick="sendControl('move_top', ${i + 1})">⏫</button>` : ""}
+            <button class="q-mini" title="Remove" onclick="sendControl('remove', ${i + 1})">✕</button>
+          ` : ""}
         </div>
       </div>`
     ).join("");
@@ -973,17 +987,27 @@ function saveSearchTrack(idx, btn) {
 
 function renderLibrary() {
   const el = document.getElementById("libraryList");
+  const cntEl = document.getElementById("libCount");
+  if (cntEl) cntEl.textContent = `(${state.library.length})`;
   if (!el) return;
   if (!state.library.length) {
     el.innerHTML = '<div class="empty">Tap ❤️ Save on any playing or searched song!</div>';
     return;
   }
-  el.innerHTML = state.library.map((tr, idx) => `
+  const q = ((document.getElementById("libFilter") || {}).value || "").trim().toLowerCase();
+  const indexed = state.library.map((tr, idx) => ({ tr, idx }))
+    .filter(({ tr }) => !q || String(tr.title || "").toLowerCase().includes(q));
+  if (!indexed.length) {
+    el.innerHTML = '<div class="empty">No saved tracks match that filter.</div>';
+    return;
+  }
+  el.innerHTML = indexed.map(({ tr, idx }) => `
     <div class="q-item">
       <div class="q-item-title">${esc(tr.title)} <span style="color:var(--muted);font-size:0.74rem;">(${esc(tr.duration)})</span></div>
       <div class="q-acts">
-        <button class="q-mini primary" onclick="playSavedIdx(${idx}, this)">▶</button>
-        <button class="q-mini" onclick="removeSavedIdx(${idx})">✕</button>
+        <button class="q-mini primary" title="Play Audio" onclick="playSavedIdx(${idx}, this, false)">▶</button>
+        <button class="q-mini cyan" title="Play Video" onclick="playSavedIdx(${idx}, this, true)">📺</button>
+        <button class="q-mini" title="Remove" onclick="removeSavedIdx(${idx})">✕</button>
       </div>
     </div>`
   ).join("");
@@ -1008,7 +1032,7 @@ async function removeSavedIdx(idx) {
   } catch (e) { showToast(e.message); }
 }
 
-async function playSavedIdx(idx, btn) {
+async function playSavedIdx(idx, btn, isVideo = false) {
   const tr = state.library[idx];
   if (!tr) return;
   const target = document.getElementById("manualChatId").value.trim() || document.getElementById("targetSelect").value;
@@ -1017,7 +1041,7 @@ async function playSavedIdx(idx, btn) {
   try {
     const res = await api("/api/play", {
       method: "POST",
-      body: JSON.stringify({ chat_id: target, query: tr.link, vidid: tr.vidid, title: tr.title, duration: tr.duration, thumb: tr.thumb, video: false })
+      body: JSON.stringify({ chat_id: target, query: tr.link, vidid: tr.vidid, title: tr.title, duration: tr.duration, thumb: tr.thumb, video: !!isVideo })
     });
     showToast((res.status === "queued" ? "Queued #" + res.position : "Now Playing") + ": " + res.title);
     await refreshOverview();
@@ -1058,16 +1082,20 @@ function renderTelemetry(t) {
   const cc = t.cache || {};
   const wf = t.waterfall || {};
   document.getElementById("telCpu").textContent = sys.psutil_available ? (sys.cpu_pct + "%") : "N/A";
-  document.getElementById("telRam").textContent = sys.psutil_available ? `${sys.ram_used_mb}/${sys.ram_total_mb}M` : "N/A";
-  document.getElementById("telDisk").textContent = sys.psutil_available ? `${sys.disk_pct}%` : "N/A";
+  document.getElementById("telRam").textContent = sys.ram_total_mb
+    ? `${sys.ram_used_mb}/${sys.ram_total_mb}M (${sys.ram_pct}%)`
+    : (sh.last_ram_pct ? `${sh.last_ram_pct}%` : "N/A");
+  document.getElementById("telDisk").textContent = sys.disk_pct ? `${sys.disk_pct}%` : "N/A";
   document.getElementById("telTasks").textContent = t.active_tasks ?? 0;
   document.getElementById("telRescue").textContent = wf.rescues ?? 0;
   document.getElementById("telHitRate").textContent = (cc.hit_rate_pct ?? 100) + "%";
   document.getElementById("tel247").textContent = t.mode_247_groups ?? 0;
   document.getElementById("telErrors").textContent = sh.consecutive_download_errors ?? 0;
   const srcPairs = Object.entries(wf.sources || {}).map(([k, v]) => `${k}: ${v}`).join(" · ");
+  const shield = (wf.yt_bot_cooldown_sec || 0) > 0 ? `Bypass ${wf.yt_bot_cooldown_sec}s` : "Ready";
+  const rssTxt = sys.rss_mb ? ` · RSS ${sys.rss_mb}M` : "";
   document.getElementById("telSources").textContent =
-    `Python ${sys.python || "?"} · Cache Hits D:${cc.disk_hits || 0} / TG:${cc.tg_hits || 0} / Miss:${cc.misses || 0}` +
+    `Py ${sys.python || "?"}${rssTxt} · YT Shield: ${shield} · Cache D:${cc.disk_hits || 0} / TG:${cc.tg_hits || 0} / Miss:${cc.misses || 0}` +
     (srcPairs ? ` · Rescues [${srcPairs}]` : "");
 }
 

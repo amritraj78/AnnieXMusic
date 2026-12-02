@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import quote, urljoin
 
@@ -31,7 +32,26 @@ USE_VIDEO_API = bool(VIDEO_API_URL and API_KEY)
 _inflight: Dict[str, asyncio.Future] = {}
 _inflight_lock = asyncio.Lock()
 YOUTUBE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{11}$")
-waterfall_stats: Dict[str, object] = {"rescues": 0, "sources": {}}
+waterfall_stats: Dict[str, object] = {"rescues": 0, "yt_bot_blocks": 0, "sources": {}}
+_YT_BOT_COOLDOWN_SEC = 180.0
+_yt_bot_blocked_until: float = 0.0
+
+
+def note_yt_bot_block() -> None:
+    """Pause cookie-less YouTube audio retries briefly so fallbacks resolve immediately."""
+    global _yt_bot_blocked_until
+    _yt_bot_blocked_until = time.monotonic() + _YT_BOT_COOLDOWN_SEC
+    waterfall_stats["yt_bot_blocks"] = int(waterfall_stats.get("yt_bot_blocks", 0)) + 1
+
+
+def get_yt_bot_cooldown_sec() -> int:
+    remaining = _yt_bot_blocked_until - time.monotonic()
+    return max(0, int(remaining)) if remaining > 0 else 0
+
+
+def clear_yt_bot_cooldown() -> None:
+    global _yt_bot_blocked_until
+    _yt_bot_blocked_until = 0.0
 
 
 def _record_waterfall_rescue(source: str) -> None:
@@ -849,8 +869,15 @@ def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio") -> 
             except Exception as e:
                 last_err = e
                 err_low = str(e).lower()
-                if not has_cookies and players is None and ("sign in" in err_low or "not a bot" in err_low or "cookies" in err_low):
-                    break
+                if not has_cookies and (
+                    "sign in" in err_low
+                    or "not a bot" in err_low
+                    or "confirm you" in err_low
+                    or "cookies" in err_low
+                ):
+                    note_yt_bot_block()
+                    if players is None:
+                        break
 
         LOGGER.warning(
             f"yt-dlp download error for {link}: {last_err or 'no downloadable format found'}"
@@ -947,25 +974,44 @@ async def _download_with_fallback(
     title: str,
     api_coro,
 ) -> Optional[str]:
-    ytdlp_task = asyncio.create_task(
-        run_sync_with_semaphore(download_with_ytdlp_sync, link, fmt, media_type)
+    has_cookies = bool(get_cookie_file())
+    skip_yt = (
+        media_type == "audio"
+        and bool(vid and title)
+        and not has_cookies
+        and get_yt_bot_cooldown_sec() > 0
     )
-    api_task = asyncio.create_task(api_coro) if api_coro is not None else None
-    if api_task:
-        result = await race_ytdlp_and_api(ytdlp_task, api_task, title or "Unknown")
+
+    result: Optional[str] = None
+    if skip_yt:
+        if api_coro is not None:
+            try:
+                api_res = await api_coro
+                if api_res and os.path.exists(api_res):
+                    log_download_source(title or "Unknown", "API")
+                    return api_res
+            except Exception:
+                pass
     else:
-        result = await ytdlp_task
-        if result and title:
-            log_download_source(title, "yt-dlp")
+        ytdlp_task = asyncio.create_task(
+            run_sync_with_semaphore(download_with_ytdlp_sync, link, fmt, media_type)
+        )
+        api_task = asyncio.create_task(api_coro) if api_coro is not None else None
+        if api_task:
+            result = await race_ytdlp_and_api(ytdlp_task, api_task, title or "Unknown")
+        else:
+            result = await ytdlp_task
+            if result and title:
+                log_download_source(title, "yt-dlp")
 
     if result:
         return result
 
     if vid and title:
         if media_type == "audio":
-            # Tier 2.5: Try an alternative YouTube audio/lyrics upload before external sources
+            # Tier 2.5: Try an alternative YouTube audio/lyrics upload only when YouTube is not bot-blocking us
             clean_q = _strip_noise(title)
-            if clean_q:
+            if clean_q and (has_cookies or get_yt_bot_cooldown_sec() == 0):
                 try:
                     from youtubesearchpython.aio import VideosSearch
 

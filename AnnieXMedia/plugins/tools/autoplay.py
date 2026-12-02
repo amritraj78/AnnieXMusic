@@ -12,6 +12,7 @@ from AnnieXMedia.core.self_heal import (
 )
 from AnnieXMedia.core.track_cache import stats as cache_stats, track_cachedb
 from AnnieXMedia.misc import SUDOERS
+from AnnieXMedia.utils.downloader import get_yt_bot_cooldown_sec, waterfall_stats
 from AnnieXMedia.utils.database import (
     autoupdate_off,
     autoupdate_on,
@@ -82,6 +83,11 @@ async def cmd_selfheal(_, message: Message):
     last_err = str(snap.get("last_error") or "").replace("`", "'")
     last_src = str(snap.get("last_error_source") or "runtime").replace("`", "'")
     err_line = f"• **Last Error:** `{last_src}: {last_err}`\n" if last_err else ""
+    yt_cd = get_yt_bot_cooldown_sec()
+    yt_shield = f"Bypass Active (`{yt_cd}s` left)" if yt_cd > 0 else "Ready"
+    rescues = int(waterfall_stats.get("rescues") or 0)
+    src_map = waterfall_stats.get("sources") or {}
+    src_summary = ", ".join(f"{k}: {v}" for k, v in list(src_map.items())[:5]) or "None"
 
     await message.reply_text(
         "🛡️ **AnnieXMusic Self-Heal & Automation Telemetry**\n\n"
@@ -93,7 +99,9 @@ async def cmd_selfheal(_, message: Message):
         f"(Ghost: `{snap['ghost_calls_healed']}`, Stalled: `{snap['stalled_calls_healed']}`, "
         f"Errors Healed: `{snap['auto_healed_errors']}`)\n"
         f"• **Idle Cleanups:** `{snap['idle_cleanups']}` | **RAM Pressure Cleanups:** `{snap['pressure_cleanups']}`\n"
-        f"• **Container RAM Usage:** `{snap['last_ram_pct']:.1f}%` | **Idle Auto-Update:** `{'On' if auto_upd else 'Off'}` (`{snap['auto_updates']}` applied)\n"
+        f"• **Container RAM:** `{snap['last_ram_pct']:.1f}%` (Free: `{snap.get('last_free_mb', 0):.0f}MB`, Process RSS: `{snap.get('last_rss_mb', 0):.0f}MB`)\n"
+        f"• **Idle Auto-Update:** `{'On' if auto_upd else 'Off'}` (`{snap['auto_updates']}` applied)\n"
+        f"• **YouTube Fallback Shield:** `{yt_shield}` | **Rescues:** `{rescues}` (`{src_summary}`)\n"
         f"• **Handled Async Errors:** `{snap['unhandled_errors']}`\n"
         f"{err_line}\n"
         "💾 **Telegram Track Cache (Sub-1s Play)**\n"

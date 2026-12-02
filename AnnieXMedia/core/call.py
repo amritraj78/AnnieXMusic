@@ -98,16 +98,18 @@ AUDIO_FX_FILTERS = {
     "normal": "",
     "bass": "equalizer=f=60:t=q:w=1:g=7,equalizer=f=120:t=q:w=1.2:g=5,acompressor=threshold=-12dB:ratio=3",
     "8d": "apulsator=hz=0.125",
+    "lofi": "lowpass=f=3400,aecho=0.8:0.75:35:0.25",
+    "vocal": "highpass=f=120,equalizer=f=2800:t=q:w=1.2:g=5,acompressor=threshold=-14dB:ratio=2.5",
     "slowed": "asetrate=44100*0.85,aresample=44100,aecho=0.8:0.88:55:0.35",
     "nightcore": "asetrate=44100*1.18,aresample=44100",
 }
-chat_audio_fx: dict[int, dict[str, Union[str, int]]] = {}
+chat_audio_fx: dict[int, dict[str, Union[str, int, float]]] = {}
 
 
-def get_audio_settings(chat_id: int) -> dict[str, Union[str, int]]:
+def get_audio_settings(chat_id: int) -> dict[str, Union[str, int, float]]:
     cfg = chat_audio_fx.get(chat_id)
     if not isinstance(cfg, dict):
-        return {"fx": "normal", "volume": 100}
+        return {"fx": "normal", "volume": 100, "speed": 1.0}
     fx = str(cfg.get("fx") or "normal")
     if fx not in AUDIO_FX_FILTERS:
         fx = "normal"
@@ -115,7 +117,11 @@ def get_audio_settings(chat_id: int) -> dict[str, Union[str, int]]:
         vol = max(10, min(200, int(cfg.get("volume") or 100)))
     except (TypeError, ValueError):
         vol = 100
-    return {"fx": fx, "volume": vol}
+    try:
+        spd = round(max(0.5, min(2.0, float(cfg.get("speed") or 1.0))), 2)
+    except (TypeError, ValueError):
+        spd = 1.0
+    return {"fx": fx, "volume": vol, "speed": spd}
 
 
 def build_ffmpeg_params(chat_id: int, base_params: str = None) -> Optional[str]:
@@ -124,6 +130,9 @@ def build_ffmpeg_params(chat_id: int, base_params: str = None) -> Optional[str]:
     fx_chain = AUDIO_FX_FILTERS.get(str(cfg["fx"]), "")
     if fx_chain:
         af_parts.append(fx_chain)
+    spd = float(cfg.get("speed") or 1.0)
+    if abs(spd - 1.0) >= 0.01:
+        af_parts.append(f"atempo={spd:.2f}")
     vol = int(cfg["volume"])
     if vol != 100:
         af_parts.append(f"volume={vol / 100:.2f}")
@@ -472,11 +481,13 @@ class Call:
         chat_id: int,
         fx: Optional[str] = None,
         volume: Optional[int] = None,
-    ) -> dict[str, Union[str, int]]:
+        speed: Optional[float] = None,
+    ) -> dict[str, Union[str, int, float]]:
         async with self._lock_for(chat_id):
             cur = get_audio_settings(chat_id)
             new_fx = str(cur["fx"])
             new_vol = int(cur["volume"])
+            new_spd = float(cur.get("speed") or 1.0)
             if fx is not None:
                 cand_fx = str(fx).strip().lower()
                 if cand_fx not in AUDIO_FX_FILTERS:
@@ -487,11 +498,16 @@ class Call:
                     new_vol = max(10, min(200, int(volume)))
                 except (TypeError, ValueError):
                     raise AssistantErr("Volume must be between 10 and 200.")
+            if speed is not None:
+                try:
+                    new_spd = round(max(0.5, min(2.0, float(speed))), 2)
+                except (TypeError, ValueError):
+                    raise AssistantErr("Speed must be between 0.5 and 2.0.")
 
-            chat_audio_fx[chat_id] = {"fx": new_fx, "volume": new_vol}
+            chat_audio_fx[chat_id] = {"fx": new_fx, "volume": new_vol, "speed": new_spd}
             playing = db.get(chat_id) or []
             if not playing or not isinstance(playing[0], dict):
-                return {"fx": new_fx, "volume": new_vol}
+                return {"fx": new_fx, "volume": new_vol, "speed": new_spd}
 
             track = playing[0]
             file_path = str(track.get("speed_path") or track.get("file") or "")
@@ -514,7 +530,7 @@ class Call:
                 file_path = vidid
 
             if not file_path:
-                return {"fx": new_fx, "volume": new_vol}
+                return {"fx": new_fx, "volume": new_vol, "speed": new_spd}
 
             played = max(0, int(track.get("played") or 0))
             dur_sec = max(0, int(track.get("seconds") or 0))
@@ -524,7 +540,7 @@ class Call:
 
             assistant = await group_assistant(self, chat_id)
             if assistant is None:
-                return {"fx": new_fx, "volume": new_vol}
+                return {"fx": new_fx, "volume": new_vol, "speed": new_spd}
             stream = dynamic_media_stream(
                 path=file_path,
                 video=is_video,
@@ -537,7 +553,7 @@ class Call:
             if not await is_music_playing(chat_id):
                 await music_on(chat_id)
             schedule_snapshot_save(chat_id, force=True)
-            return {"fx": new_fx, "volume": new_vol}
+            return {"fx": new_fx, "volume": new_vol, "speed": new_spd}
 
     @capture_internal_err
     async def speedup_stream(self, chat_id: int, file_path: str, speed: float, playing: list) -> None:

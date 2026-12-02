@@ -62,6 +62,9 @@ def git():
     if os.path.isdir(".git"):
         LOGGER(__name__).info("Git Client Found [VPS DEPLOYER]")
         return
+    if any(os.getenv(k) for k in ("KOYEB_APP_NAME", "KOYEB_SERVICE_ID", "RENDER_SERVICE_ID", "RAILWAY_ENVIRONMENT")):
+        LOGGER(__name__).info("Container runtime detected [Skipping git bootstrap]")
+        return
     if not clean_repo:
         return
     from git import Repo

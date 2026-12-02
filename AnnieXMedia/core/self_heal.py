@@ -29,7 +29,7 @@ _ALERT_COOLDOWN_SEC = 300.0
 _COOKIE_REFRESH_SEC = 21600.0
 _COOKIE_ERR_COOLDOWN = 900.0
 _IDLE_MAINT_SEC = 300.0
-_IDLE_GC_SEC = 900.0
+_IDLE_GC_SEC = 600.0
 _PRESSURE_CLEAN_SEC = 180.0
 _RAM_PRESSURE_PCT = 84.0
 _MIN_FREE_RAM_MB = 64.0
@@ -143,6 +143,8 @@ health_state: Dict[str, Any] = {
     "pressure_cleanups": 0,
     "auto_updates": 0,
     "last_ram_pct": 0.0,
+    "last_free_mb": 0.0,
+    "last_rss_mb": 0.0,
     "last_idle_cleanup_at": 0,
     "unhandled_errors": 0,
     "last_keepalive_ok": True,
@@ -165,6 +167,11 @@ def reset_download_failures() -> None:
 
 
 def get_health_snapshot() -> Dict[str, Any]:
+    yt_cd = 0
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.utils.downloader import get_yt_bot_cooldown_sec
+
+        yt_cd = int(get_yt_bot_cooldown_sec())
     return {
         "uptime_sec": int(time.time() - _START_TS),
         "db_ok": bool(health_state["db_ok"]),
@@ -178,6 +185,9 @@ def get_health_snapshot() -> Dict[str, Any]:
         "pressure_cleanups": int(health_state["pressure_cleanups"]),
         "auto_updates": int(health_state["auto_updates"]),
         "last_ram_pct": float(health_state["last_ram_pct"]),
+        "last_free_mb": float(health_state["last_free_mb"]),
+        "last_rss_mb": float(health_state["last_rss_mb"]),
+        "yt_bot_cooldown_sec": yt_cd,
         "last_idle_cleanup_at": int(health_state["last_idle_cleanup_at"]),
         "unhandled_errors": int(health_state["unhandled_errors"]),
         "last_keepalive_ok": bool(health_state["last_keepalive_ok"]),
@@ -808,10 +818,25 @@ def _prune_runtime_artifacts(now: float) -> None:
                     pass
 
 
-def _read_system_pressure() -> tuple[float, float, float]:
-    """Return (ram_used_pct, free_ram_mb, disk_used_pct) using container-aware stdlib probes."""
+def _read_rss_mb() -> float:
+    """Return current Python process RSS in MiB using /proc/self/statm."""
+    try:
+        with open("/proc/self/statm", encoding="utf-8") as sf:
+            parts = sf.read().split()
+        if len(parts) >= 2 and parts[1].isdigit():
+            return (int(parts[1]) * os.sysconf("SC_PAGE_SIZE")) / (1024 * 1024)
+    except (OSError, ValueError):
+        pass
+    return 0.0
+
+
+def _read_container_metrics() -> Dict[str, float]:
+    """Return container-aware RAM, free MB, process RSS MB, and disk usage using stdlib probes."""
     ram_pct = 0.0
+    used_mb = 0.0
+    total_mb = 512.0
     free_mb = 512.0
+    rss_mb = _read_rss_mb()
     disk_pct = 0.0
 
     # Prefer container cgroup limits on PaaS (Koyeb/Docker) when finite
@@ -829,6 +854,8 @@ def _read_system_pressure() -> tuple[float, float, float]:
                     max_b = int(max_raw)
                     if 0 < max_b < (1 << 50):
                         ram_pct = min(100.0, (cur_b / max_b) * 100.0)
+                        used_mb = cur_b / (1024 * 1024)
+                        total_mb = max_b / (1024 * 1024)
                         free_mb = max(0.0, (max_b - cur_b) / (1024 * 1024))
                         break
     except OSError:
@@ -847,7 +874,10 @@ def _read_system_pressure() -> tuple[float, float, float]:
             total_kb = meminfo.get("MemTotal", 0)
             avail_kb = meminfo.get("MemAvailable", meminfo.get("MemFree", 0))
             if total_kb > 0:
-                ram_pct = ((total_kb - avail_kb) / total_kb) * 100.0
+                used_kb = max(0, total_kb - avail_kb)
+                ram_pct = (used_kb / total_kb) * 100.0
+                used_mb = used_kb / 1024.0
+                total_mb = total_kb / 1024.0
                 free_mb = avail_kb / 1024.0
         except OSError:
             pass
@@ -860,7 +890,20 @@ def _read_system_pressure() -> tuple[float, float, float]:
     except OSError:
         pass
 
-    return ram_pct, free_mb, disk_pct
+    return {
+        "ram_pct": ram_pct,
+        "used_mb": used_mb,
+        "total_mb": total_mb,
+        "free_mb": free_mb,
+        "rss_mb": rss_mb,
+        "disk_pct": disk_pct,
+    }
+
+
+def _read_system_pressure() -> tuple[float, float, float]:
+    """Return (ram_used_pct, free_ram_mb, disk_used_pct) using container-aware stdlib probes."""
+    m = _read_container_metrics()
+    return m["ram_pct"], m["free_mb"], m["disk_pct"]
 
 
 def _trim_all_runtime_caches(now: float) -> int:
@@ -966,6 +1009,8 @@ async def _run_pressure_cleanup(now: float) -> None:
     global _last_pressure_prune_ts
     ram_pct, free_mb, disk_pct = await asyncio.to_thread(_read_system_pressure)
     health_state["last_ram_pct"] = round(ram_pct, 1)
+    health_state["last_free_mb"] = round(free_mb, 1)
+    health_state["last_rss_mb"] = round(await asyncio.to_thread(_read_rss_mb), 1)
 
     under_pressure = (
         ram_pct >= _RAM_PRESSURE_PCT
@@ -984,11 +1029,14 @@ async def _run_pressure_cleanup(now: float) -> None:
 
     ram_after, free_after, _ = await asyncio.to_thread(_read_system_pressure)
     health_state["last_ram_pct"] = round(ram_after or ram_pct, 1)
+    health_state["last_free_mb"] = round(free_after, 1)
+    health_state["last_rss_mb"] = round(await asyncio.to_thread(_read_rss_mb), 1)
     reclaimed_mb = max(0.0, free_after - free_mb)
     health_state["pressure_cleanups"] += 1
     msg = (
         f"⚡ Pressure self-heal reclaimed RAM/disk (RAM={health_state['last_ram_pct']:.1f}%, "
-        f"free={free_after:.0f}MB, +{reclaimed_mb:.1f}MB, disk={disk_pct:.1f}%, trimmed={trimmed})."
+        f"free={free_after:.0f}MB, rss={health_state['last_rss_mb']:.0f}MB, +{reclaimed_mb:.1f}MB, "
+        f"disk={disk_pct:.1f}%, trimmed={trimmed})."
     )
     if trimmed > 0 or reclaimed_mb >= 2.0:
         log.info(msg)

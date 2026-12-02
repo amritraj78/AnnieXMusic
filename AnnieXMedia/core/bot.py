@@ -31,6 +31,9 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("volume", "Adjust VC volume 10 to 200 percent"),
     BotCommand("bass", "Enable bass boost DSP audio FX"),
     BotCommand("8d", "Enable 8D surround audio FX"),
+    BotCommand("lofi", "Enable warm Lofi vinyl audio FX"),
+    BotCommand("vocal", "Enable crystal vocal boost audio FX"),
+    BotCommand("slowed", "Enable slowed and reverb audio FX"),
     BotCommand("nightcore", "Enable nightcore audio FX"),
     BotCommand("sleeptimer", "Auto stop VC after set minutes"),
     BotCommand("247", "Toggle 24/7 voice chat mode"),
@@ -46,6 +49,8 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("reboot", "Reset group queue and VC state"),
     BotCommand("stats", "View bot and database statistics"),
     BotCommand("ping", "Check bot latency and uptime"),
+    BotCommand("selfheal", "Inspect watchdog and self-heal status"),
+    BotCommand("autoupdate", "Configure idle-safe auto updates"),
 ]
 
 

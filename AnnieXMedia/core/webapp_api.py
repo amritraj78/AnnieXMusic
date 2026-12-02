@@ -20,7 +20,12 @@ from AnnieXMedia.core.call import AUDIO_FX_FILTERS, StreamController, get_audio_
 from AnnieXMedia.core.dir import prune_storage_cache
 from AnnieXMedia.core.mongo import mongodb
 from AnnieXMedia.core.prefetch import clean_song_title, schedule_prefetch_next
-from AnnieXMedia.core.self_heal import get_health_snapshot, report_and_heal_error, run_heal_cycle
+from AnnieXMedia.core.self_heal import (
+    _read_container_metrics,
+    get_health_snapshot,
+    report_and_heal_error,
+    run_heal_cycle,
+)
 from AnnieXMedia.core.tasks import active_task_count
 from AnnieXMedia.core.track_cache import stats as cache_stats, track_cachedb
 from AnnieXMedia.core.vc_state import get_sleep_remaining, schedule_snapshot_save, set_sleep_timer
@@ -51,7 +56,7 @@ from AnnieXMedia.utils.database import (
     music_on,
     set_loop,
 )
-from AnnieXMedia.utils.downloader import waterfall_stats
+from AnnieXMedia.utils.downloader import get_yt_bot_cooldown_sec, waterfall_stats
 from AnnieXMedia.utils.formatters import int_to_alpha, seconds_to_min
 from AnnieXMedia.utils.inline import aq_markup, stream_markup
 from AnnieXMedia.utils.security import fetch_url_limited, is_safe_http_url, redact_secrets
@@ -315,6 +320,7 @@ async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]
                     "autoplay": await is_autoplay(cid),
                     "fx": fx_cfg["fx"],
                     "volume": fx_cfg["volume"],
+                    "speed": fx_cfg.get("speed", 1.0),
                     "is_247": await is_247(cid),
                     "sleep_sec": get_sleep_remaining(cid),
                     "current": _serialize_track(q_items[0]) if q_items else None,
@@ -640,7 +646,17 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
                 return 400, {"error": "Invalid volume level."}
             vol = max(10, min(200, vol))
             cfg = await StreamController.apply_audio_settings(chat_id, volume=vol)
-            return 200, {"ok": True, "action": "volume", "fx": cfg["fx"], "volume": cfg["volume"]}
+            return 200, {"ok": True, "action": "volume", "fx": cfg["fx"], "volume": cfg["volume"], "speed": cfg.get("speed", 1.0)}
+
+        if action == "speed":
+            try:
+                spd = float(body.get("value", 1.0))
+            except (TypeError, ValueError):
+                return 400, {"error": "Invalid speed multiplier."}
+            if not (0.5 <= spd <= 2.0):
+                return 400, {"error": "Speed must be between 0.5x and 2.0x."}
+            cfg = await StreamController.apply_audio_settings(chat_id, speed=spd)
+            return 200, {"ok": True, "action": "speed", "fx": cfg["fx"], "volume": cfg["volume"], "speed": cfg.get("speed", 1.0)}
 
         if action == "sleep":
             try:
@@ -744,7 +760,7 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
                 schedule_snapshot_save(chat_id, force=True)
             return 200, {"ok": True, "action": "cleared"}
 
-        if action in ("remove", "move_top"):
+        if action in ("remove", "move_top", "move_up", "move_down"):
             q_list = db.get(chat_id) or []
             try:
                 q_idx = int(body.get("value", -1))
@@ -758,6 +774,18 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
                 schedule_snapshot_save(chat_id, force=True)
                 schedule_prefetch_next(chat_id)
                 return 200, {"ok": True, "action": "removed"}
+            if action == "move_up":
+                if q_idx > 1:
+                    q_list[q_idx - 1], q_list[q_idx] = q_list[q_idx], q_list[q_idx - 1]
+                    schedule_snapshot_save(chat_id, force=True)
+                    schedule_prefetch_next(chat_id)
+                return 200, {"ok": True, "action": "moved_up"}
+            if action == "move_down":
+                if q_idx < len(q_list) - 1:
+                    q_list[q_idx], q_list[q_idx + 1] = q_list[q_idx + 1], q_list[q_idx]
+                    schedule_snapshot_save(chat_id, force=True)
+                    schedule_prefetch_next(chat_id)
+                return 200, {"ok": True, "action": "moved_down"}
             if q_idx > 1:
                 moved = q_list.pop(q_idx)
                 q_list.insert(1, moved)
@@ -1050,35 +1078,42 @@ async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -
 
 
 def _collect_system_metrics() -> Dict[str, Any]:
-    """Read host CPU, RAM, and disk metrics synchronously inside a worker thread."""
+    """Read container-aware RAM/RSS, CPU, and disk metrics inside a worker thread."""
+    cm = _read_container_metrics()
     info: Dict[str, Any] = {
         "python": platform.python_version(),
         "psutil_available": False,
         "cpu_pct": 0.0,
-        "ram_used_mb": 0,
-        "ram_total_mb": 0,
-        "ram_pct": 0.0,
+        "ram_used_mb": round(cm["used_mb"]),
+        "ram_total_mb": round(cm["total_mb"]),
+        "ram_pct": round(cm["ram_pct"], 1),
+        "rss_mb": round(cm["rss_mb"], 1),
         "disk_used_gb": 0.0,
         "disk_total_gb": 0.0,
-        "disk_pct": 0.0,
+        "disk_pct": round(cm["disk_pct"], 1),
     }
     try:
         import psutil
 
-        vm = psutil.virtual_memory()
         disk = psutil.disk_usage(".")
         info.update(
             {
                 "psutil_available": True,
                 "cpu_pct": round(float(psutil.cpu_percent(interval=0.1)), 1),
-                "ram_used_mb": round(vm.used / (1024 * 1024)),
-                "ram_total_mb": round(vm.total / (1024 * 1024)),
-                "ram_pct": round(float(vm.percent), 1),
                 "disk_used_gb": round(disk.used / (1024 ** 3), 2),
                 "disk_total_gb": round(disk.total / (1024 ** 3), 2),
                 "disk_pct": round(float(disk.percent), 1),
             }
         )
+        if cm["ram_pct"] <= 0.0:
+            vm = psutil.virtual_memory()
+            info.update(
+                {
+                    "ram_used_mb": round(vm.used / (1024 * 1024)),
+                    "ram_total_mb": round(vm.total / (1024 * 1024)),
+                    "ram_pct": round(float(vm.percent), 1),
+                }
+            )
     except Exception:
         pass
     return info
@@ -1122,6 +1157,8 @@ async def _build_telemetry_payload() -> Dict[str, Any]:
         },
         "waterfall": {
             "rescues": int(waterfall_stats.get("rescues", 0)),
+            "yt_bot_blocks": int(waterfall_stats.get("yt_bot_blocks", 0)),
+            "yt_bot_cooldown_sec": get_yt_bot_cooldown_sec(),
             "sources": dict(waterfall_stats.get("sources") or {}),
         },
     }
