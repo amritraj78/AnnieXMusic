@@ -40,9 +40,7 @@ def install_req(cmd: str) -> Tuple[str, str, int, int]:
     except RuntimeError:
         return asyncio.run(install_requirements())
 
-    args = shlex.split(cmd)
-    res = subprocess.run(args, capture_output=True, text=True, timeout=120)
-    return (res.stdout.strip(), res.stderr.strip(), res.returncode, 0)
+    return install_requirements()
 
 
 def _git_auth_env(token: str) -> dict[str, str]:

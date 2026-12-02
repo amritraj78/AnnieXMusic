@@ -1,6 +1,7 @@
 # Authored By Certified Coders © 2025
 import html
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardMarkup, Message
 
 from AnnieXMedia import app
@@ -11,7 +12,7 @@ from config import BANNED_USERS
 from AnnieXMedia.utils.errors import capture_err
 
 
-@app.on_message(filters.command(["playmode" , "mode" ] ,prefixes=["/", "!", "%", ",", ".", "@", "#"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["playmode", "mode"], prefixes=["/", "!"]) & filters.group & ~BANNED_USERS)
 @language
 @capture_err
 async def playmode_(client, message: Message, _):
@@ -34,5 +35,6 @@ async def playmode_(client, message: Message, _):
     title = html.escape(message.chat.title or "Group")
     await message.reply_text(
         _["play_22"].format(title),
+        parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(buttons),
     )

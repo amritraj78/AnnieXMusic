@@ -4,18 +4,19 @@ import secrets
 from pyrogram import filters, enums
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from AnnieXMedia import app
-from config import BOT_USERNAME
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS, BOT_USERNAME
 
 
-@app.on_message(filters.command(["genpassword", "genpw"]))
+@app.on_message(filters.command(["genpassword", "genpw"]) & ~BANNED_USERS)
+@capture_err
 async def password(bot, message):
     processing = await message.reply_text("Pʀᴏᴄᴇꜱꜱɪɴɢ...")
 
     characters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890!@#$%^&*()_+"
-    
+
     if len(message.command) > 1:
-        parts = (message.text or message.caption or "").split(None, 1)
-        input_length = parts[1] if len(parts) > 1 else ""
+        input_length = message.command[1].strip()
     else:
         input_length = secrets.choice(["5", "6", "7", "8", "9", "10", "12", "14"])
 

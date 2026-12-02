@@ -88,11 +88,12 @@ async def stream(
     if streamtype == "playlist":
         msg = f"{_['play_19']}\n\n"
         count = 0
+        total_added = 0
         position = 0
         failed_downloads = 0
 
         for search in result:
-            if count >= config.PLAYLIST_FETCH_LIMIT:
+            if total_added >= config.PLAYLIST_FETCH_LIMIT:
                 break
             try:
                 title, duration_min, duration_sec, thumbnail, vidid = await YouTube.details(
@@ -120,6 +121,7 @@ async def stream(
                 )
                 position = max(len(db.get(chat_id) or []) - 1, 0)
                 count += 1
+                total_added += 1
                 msg += f"{count}. {title[:70]}\n"
                 msg += f"{_['play_20']} {position}\n\n"
             else:
@@ -155,6 +157,7 @@ async def stream(
                     "video" if is_video else "audio",
                     forceplay=forceplay,
                 )
+                total_added += 1
                 img = await get_thumb(vidid)
                 button = stream_markup(_, chat_id)
                 stream_text = _["stream_1"].format(
@@ -178,6 +181,7 @@ async def stream(
             link = None
         lines = msg.count("\n")
         car = os.linesep.join(msg.split(os.linesep)[:17]) if lines >= 17 else msg
+        carbon = None
         try:
             carbon = await Carbon.generate(car, randint(100, 10000000))
             playlist_photo = carbon
@@ -202,6 +206,10 @@ async def stream(
                     reply_markup=upl,
                 )
             return None
+        finally:
+            if carbon and os.path.isfile(carbon):
+                with contextlib.suppress(OSError):
+                    os.remove(carbon)
 
     elif streamtype == "youtube":
         link = result["link"]

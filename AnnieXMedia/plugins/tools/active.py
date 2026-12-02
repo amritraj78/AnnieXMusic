@@ -1,6 +1,9 @@
 # Authored By Certified Coders © 2025
+import asyncio
 import html
 from pyrogram import filters, Client
+from pyrogram.enums import ParseMode
+from pyrogram.errors import ChannelInvalid, ChannelPrivate, ChatIdInvalid, FloodWait, PeerIdInvalid
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, LinkPreviewOptions
 
 from AnnieXMedia import app
@@ -11,68 +14,115 @@ from AnnieXMedia.utils.database import (
     remove_active_chat,
     remove_active_video_chat,
 )
+from AnnieXMedia.utils.errors import capture_err
 
-@app.on_message(filters.command(["activevc", "activevoice", "vc"]) & SUDOERS)
+_PERMANENT_CHAT_ERRORS = (ChannelInvalid, ChannelPrivate, PeerIdInvalid, ChatIdInvalid)
+
+
+async def _format_active_list(
+    message: Message,
+    fetch_fn,
+    remove_fn,
+    loading_text: str,
+    empty_text: str,
+    header_text: str,
+    include_id: bool = False,
+):
+    from unidecode import unidecode
+
+    mystic = await message.reply_text(loading_text, parse_mode=ParseMode.HTML)
+    served_chats = await fetch_fn()
+    text = ""
+    j = 0
+    for x in served_chats:
+        try:
+            chat = await app.get_chat(x)
+            title = html.escape(unidecode(chat.title or "Chat").upper())
+            if chat.username:
+                link = f'<a href="https://t.me/{html.escape(chat.username)}">{title}</a>'
+            else:
+                link = title
+            suffix = f" [<code>{x}</code>]" if include_id else ""
+            line = f"<b>{j + 1}.</b> {link}{suffix}\n"
+            if len(text) + len(line) < 3800:
+                text += line
+            j += 1
+        except _PERMANENT_CHAT_ERRORS:
+            await remove_fn(x)
+        except FloodWait as fw:
+            await asyncio.sleep(min(int(fw.value), 10))
+            line = f"<b>{j + 1}.</b> <code>{x}</code>\n"
+            if len(text) + len(line) < 3800:
+                text += line
+            j += 1
+        except Exception:
+            line = f"<b>{j + 1}.</b> <code>{x}</code>\n"
+            if len(text) + len(line) < 3800:
+                text += line
+            j += 1
+
+    if not text:
+        await mystic.edit_text(empty_text, parse_mode=ParseMode.HTML)
+    else:
+        await mystic.edit_text(
+            f"{header_text}\n\n{text}",
+            parse_mode=ParseMode.HTML,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
+
+
+@app.on_message(
+    filters.command(["activevc", "activevoice", "vc"])
+    & SUDOERS
+    & ~filters.forwarded
+    & ~filters.via_bot
+)
+@capture_err
 async def activevc(_, message: Message):
-    from unidecode import unidecode
+    await _format_active_list(
+        message,
+        get_active_chats,
+        remove_active_chat,
+        "» ɢᴇᴛᴛɪɴɢ ᴀᴄᴛɪᴠᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛs ʟɪsᴛ...",
+        f"» ɴᴏ ᴀᴄᴛɪᴠᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛs ᴏɴ {app.mention}.",
+        "<b>» ʟɪsᴛ ᴏғ ᴄᴜʀʀᴇɴᴛʟʏ ᴀᴄᴛɪᴠᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛs :</b>",
+        include_id=False,
+    )
 
-    mystic = await message.reply_text("» ɢᴇᴛᴛɪɴɢ ᴀᴄᴛɪᴠᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛs ʟɪsᴛ...")
-    served_chats = await get_active_chats()
-    text = ""
-    j = 0
-    for x in served_chats:
-        try:
-            chat = await app.get_chat(x)
-            title = html.escape(unidecode(chat.title or "Chat").upper())
-            link = f"<a href=https://t.me/{chat.username}>{title}</a>" if chat.username else title
-            line = f"<b>{j + 1}.</b> {link}\n"
-            if len(text) + len(line) < 3800:
-                text += line
-            j += 1
-        except Exception:
-            await remove_active_chat(x)
-    if not text:
-        await mystic.edit_text(f"» ɴᴏ ᴀᴄᴛɪᴠᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛs ᴏɴ {app.mention}.")
-    else:
-        await mystic.edit_text(
-            f"<b>» ʟɪsᴛ ᴏғ ᴄᴜʀʀᴇɴᴛʟʏ ᴀᴄᴛɪᴠᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛs :</b>\n\n{text}",
-            link_preview_options=LinkPreviewOptions(is_disabled=True),
-        )
 
-@app.on_message(filters.command(["activev", "activevideo", "avc"]) & SUDOERS)
+@app.on_message(
+    filters.command(["activev", "activevideo", "avc"])
+    & SUDOERS
+    & ~filters.forwarded
+    & ~filters.via_bot
+)
+@capture_err
 async def activevi_(_, message: Message):
-    from unidecode import unidecode
+    await _format_active_list(
+        message,
+        get_active_video_chats,
+        remove_active_video_chat,
+        "» ɢᴇᴛᴛɪɴɢ ᴀᴄᴛɪᴠᴇ ᴠɪᴅᴇᴏ ᴄʜᴀᴛs ʟɪsᴛ...",
+        f"» ɴᴏ ᴀᴄᴛɪᴠᴇ ᴠɪᴅᴇᴏ ᴄʜᴀᴛs ᴏɴ {app.mention}.",
+        "<b>» ʟɪsᴛ ᴏғ ᴄᴜʀʀᴇɴᴛʟʏ ᴀᴄᴛɪᴠᴇ ᴠɪᴅᴇᴏ ᴄʜᴀᴛs :</b>",
+        include_id=True,
+    )
 
-    mystic = await message.reply_text("» ɢᴇᴛᴛɪɴɢ ᴀᴄᴛɪᴠᴇ ᴠɪᴅᴇᴏ ᴄʜᴀᴛs ʟɪsᴛ...")
-    served_chats = await get_active_video_chats()
-    text = ""
-    j = 0
-    for x in served_chats:
-        try:
-            chat = await app.get_chat(x)
-            title = html.escape(unidecode(chat.title or "Chat").upper())
-            link = f"<a href=https://t.me/{chat.username}>{title}</a>" if chat.username else title
-            line = f"<b>{j + 1}.</b> {link} [<code>{x}</code>]\n"
-            if len(text) + len(line) < 3800:
-                text += line
-            j += 1
-        except Exception:
-            await remove_active_video_chat(x)
-    if not text:
-        await mystic.edit_text(f"» ɴᴏ ᴀᴄᴛɪᴠᴇ ᴠɪᴅᴇᴏ ᴄʜᴀᴛs ᴏɴ {app.mention}.")
-    else:
-        await mystic.edit_text(
-            f"<b>» ʟɪsᴛ ᴏғ ᴄᴜʀʀᴇɴᴛʟʏ ᴀᴄᴛɪᴠᴇ ᴠɪᴅᴇᴏ ᴄʜᴀᴛs :</b>\n\n{text}",
-            link_preview_options=LinkPreviewOptions(is_disabled=True),
-        )
 
-@app.on_message(filters.command(["ac", "av"]) & SUDOERS)
+@app.on_message(
+    filters.command(["ac", "av"])
+    & SUDOERS
+    & ~filters.forwarded
+    & ~filters.via_bot
+)
+@capture_err
 async def active_count(client: Client, message: Message):
     ac_audio = str(len(await get_active_chats()))
     ac_video = str(len(await get_active_video_chats()))
     await message.reply_text(
         f"✫ <b><u>ᴀᴄᴛɪᴠᴇ ᴄʜᴀᴛs ɪɴғᴏ</u></b> :\n\nᴠᴏɪᴄᴇ : {ac_audio}\nᴠɪᴅᴇᴏ  : {ac_video}",
+        parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("✯ ᴄʟᴏsᴇ ✯", callback_data="close")]]
-        )
+        ),
     )

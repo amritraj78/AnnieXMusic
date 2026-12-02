@@ -8,6 +8,7 @@ from io import StringIO
 from time import time
 
 from pyrogram import filters, Client
+from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from config import OWNER_ID
@@ -34,14 +35,18 @@ def _remove_file_if_exists(path: str | None) -> None:
 
 
 async def aexec(code, client, message):
+    ns = {"client": client, "message": message}
     exec(
-        "async def __aexec(client, message): "
-        + "".join(f"\n {a}" for a in code.split("\n"))
+        "async def __aexec(client, message):"
+        + "".join(f"\n {line}" for line in code.split("\n")),
+        globals(),
+        ns,
     )
-    return await locals()["__aexec"](client, message)
+    return await ns["__aexec"](client, message)
 
 
 async def edit_or_reply(msg: Message, **kwargs):
+    kwargs.setdefault("parse_mode", ParseMode.HTML)
     # Use edit_text if the message was sent by the bot itself; otherwise, use reply.
     func = msg.edit_text if msg.from_user and msg.from_user.is_self else msg.reply
     await func(**kwargs)
@@ -77,7 +82,9 @@ async def executor(client: Client, message: Message):
         stdout, stderr, exc = None, None, None
 
         try:
-            await aexec(cmd, client, message)
+            await asyncio.wait_for(aexec(cmd, client, message), timeout=120.0)
+        except asyncio.TimeoutError:
+            exc = "Evaluation timed out after 120s."
         except Exception:
             exc = traceback.format_exc()
         finally:
@@ -125,6 +132,7 @@ async def executor(client: Client, message: Message):
                 chat_id=message.chat.id,
                 document=filename,
                 caption=f"<b>⥤ ᴇᴠᴀʟ :</b>\n<code>{safe_cmd}</code>\n\n<b>⥤ ʀᴇsᴜʟᴛ :</b>\nAttached Document",
+                parse_mode=ParseMode.HTML,
                 reply_markup=keyboard,
             )
             try:
@@ -224,6 +232,7 @@ async def shellrunner(_, message: Message):
                 out_path,
                 reply_to_message_id=message.id,
                 caption="<code>Output</code>",
+                parse_mode=ParseMode.HTML,
             )
         finally:
             await asyncio.to_thread(_remove_file_if_exists, out_path)

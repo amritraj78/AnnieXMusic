@@ -4,8 +4,8 @@ import html
 import random
 import time
 from urllib.parse import quote
-from pyrogram import filters
-from pyrogram.enums import ChatType
+from pyrogram import StopPropagation, filters
+from pyrogram.enums import ChatType, ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Message, WebAppInfo
 from youtubesearchpython.aio import VideosSearch
 
@@ -24,6 +24,7 @@ from AnnieXMedia.utils.database import (
     get_served_chats_count,
     get_served_users_count,
     is_banned_user,
+    is_gbanned_user,
     is_on_off,
 )
 from AnnieXMedia.utils.decorators.language import LanguageStart
@@ -46,6 +47,8 @@ async def delete_sticker_after_delay(message: Message, delay: int) -> None:
 @LanguageStart
 async def start_pm(client, message: Message, _):
     if message.from_user:
+        if await is_banned_user(message.from_user.id) or await is_gbanned_user(message.from_user.id):
+            return
         try:
             await add_served_user(message.from_user.id)
         except Exception:
@@ -54,8 +57,11 @@ async def start_pm(client, message: Message, _):
     parts = (message.text or message.caption or "").split(None, 1)
     if len(parts) > 1:
         name = parts[1]
+        has_https_webapp = str(config.WEBAPP_URL or "").startswith("https://")
 
         if name == "webapp":
+            if not has_https_webapp:
+                return await message.reply_text("Mini App URL is not configured over HTTPS.")
             from AnnieXMedia.plugins.tools.webapp import build_private_webapp_markup
             return await message.reply_text(
                 "🎵 **AnnieXMusic Mini App**\n\nTap below to open the Music Mini App & Neon Arcade!",
@@ -63,6 +69,8 @@ async def start_pm(client, message: Message, _):
             )
 
         if name == "game":
+            if not has_https_webapp:
+                return await message.reply_text("Mini App URL is not configured over HTTPS.")
             from AnnieXMedia.plugins.tools.webapp import build_private_arcade_markup
             return await message.reply_text(
                 "🕹️ **Neon Arcade (13 Games)**\n\nChoose a game below to play and set high scores!",
@@ -70,12 +78,15 @@ async def start_pm(client, message: Message, _):
             )
 
         if name.startswith("game_"):
+            if not has_https_webapp:
+                return await message.reply_text("Mini App URL is not configured over HTTPS.")
             from AnnieXMedia.core.webapp_api import GAME_LABELS
             from AnnieXMedia.plugins.tools.webapp import _GAME_KEY_ALIASES
             req_key = _GAME_KEY_ALIASES.get(name.split("_", 1)[1].lower(), "beats")
-            label = GAME_LABELS.get(req_key, "Neon Arcade")
+            label = html.escape(GAME_LABELS.get(req_key, "Neon Arcade"))
             return await message.reply_text(
-                f"🕹️ **Launching {label}**",
+                f"🕹️ <b>Launching {label}</b>",
+                parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(
                     [[InlineKeyboardButton(f"▶ Play {label}", web_app=WebAppInfo(url=f"{config.WEBAPP_URL}/game?game={req_key}"))]]
                 ),
@@ -83,15 +94,18 @@ async def start_pm(client, message: Message, _):
 
         if name.startswith("help"):
             keyboard = first_page(_)
+            help_cap = _["help_1"].format(html.escape(config.SUPPORT_CHAT))
             try:
                 return await message.reply_photo(
                     photo=HELP_IMG_URL,
-                    caption=_["help_1"].format(config.SUPPORT_CHAT),
+                    caption=help_cap,
+                    parse_mode=ParseMode.HTML,
                     reply_markup=keyboard,
                 )
             except Exception:
                 return await message.reply_text(
-                    text=_["help_1"].format(config.SUPPORT_CHAT),
+                    text=help_cap,
+                    parse_mode=ParseMode.HTML,
                     reply_markup=keyboard,
                     link_preview_options=LinkPreviewOptions(is_disabled=True),
                 )
@@ -116,25 +130,29 @@ async def start_pm(client, message: Message, _):
         if name.startswith("inf"):
             m = await message.reply_text("🔎")
             try:
-                vid_id = quote(str(name).replace("info_", "", 1)[:64], safe="-_")
+                vid_raw = name.replace("info_", "", 1) if name.startswith("info_") else name[3:]
+                vid_id = quote(str(vid_raw)[:64], safe="-_")
                 query = f"https://www.youtube.com/watch?v={vid_id}"
                 results = VideosSearch(query, limit=1)
                 data = await asyncio.wait_for(results.next(), timeout=10.0)
-                result = (data.get("result") or [None])[0]
+                res_list = (data or {}).get("result") or [] if isinstance(data, dict) else []
+                result = res_list[0] if res_list and isinstance(res_list[0], dict) else None
                 if not result:
                     await m.edit_text("No results found.")
                     return
 
-                title = html.escape(str(result.get("title") or "Unknown"))
+                title = html.escape(str(result.get("title") or "Unknown")[:90])
                 duration = html.escape(str(result.get("duration") or "Unknown"))
                 views = html.escape(str((result.get("viewCount") or {}).get("short") or "Unknown"))
-                thumbnail = ((result.get("thumbnails") or [{}])[0].get("url") or "").split("?")[0]
+                thumbs = result.get("thumbnails") or [{}]
+                thumb_cand = thumbs[0] if isinstance(thumbs, list) and thumbs and isinstance(thumbs[0], dict) else {}
+                thumbnail = str(thumb_cand.get("url") or "").split("?")[0]
                 channellink = (result.get("channel") or {}).get("link") or "https://youtube.com"
-                channel = html.escape(str((result.get("channel") or {}).get("name") or "Unknown"))
+                channel = html.escape(str((result.get("channel") or {}).get("name") or "Unknown")[:60])
                 link = result.get("link") or query
                 published = html.escape(str(result.get("publishedTime") or "Unknown"))
 
-                searched_text = _["start_6"].format(title, duration, views, published, channellink, channel, app.mention)
+                searched_text = _["start_6"].format(title, duration, views, published, html.escape(str(channellink)), channel, app.mention)
                 key = InlineKeyboardMarkup(
                     [[InlineKeyboardButton(text=_["S_B_6"], url=link),
                       InlineKeyboardButton(text=_["S_B_4"], url=config.SUPPORT_CHAT)]]
@@ -149,13 +167,15 @@ async def start_pm(client, message: Message, _):
                     await app.send_photo(
                         chat_id=message.chat.id,
                         photo=thumbnail or HELP_IMG_URL,
-                        caption=searched_text[:1024],
+                        caption=searched_text,
+                        parse_mode=ParseMode.HTML,
                         reply_markup=key,
                     )
                 except Exception:
                     await app.send_message(
                         chat_id=message.chat.id,
                         text=searched_text[:4096],
+                        parse_mode=ParseMode.HTML,
                         reply_markup=key,
                         link_preview_options=LinkPreviewOptions(is_disabled=True),
                     )
@@ -197,6 +217,7 @@ async def start_pm(client, message: Message, _):
         await message.reply_video(
             random.choice(START_VIDS),
             caption=caption_text,
+            parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(out),
         )
     except Exception:
@@ -204,16 +225,18 @@ async def start_pm(client, message: Message, _):
             await message.reply_photo(
                 photo=HELP_IMG_URL,
                 caption=caption_text,
+                parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(out),
             )
         except Exception:
             await message.reply_text(
                 text=caption_text,
+                parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(out),
             )
 
     if await is_on_off(2) and message.from_user:
-        username = f"@{message.from_user.username}" if message.from_user.username else "(none)"
+        username = f"@{html.escape(message.from_user.username)}" if message.from_user.username else "(none)"
         try:
             await app.send_message(
                 chat_id=config.LOGGER_ID,
@@ -222,6 +245,7 @@ async def start_pm(client, message: Message, _):
                     f"<b>ᴜsᴇʀ ɪᴅ :</b> <code>{message.from_user.id}</code>\n"
                     f"<b>ᴜsᴇʀɴᴀᴍᴇ :</b> {username}"
                 ),
+                parse_mode=ParseMode.HTML,
             )
         except Exception:
             pass
@@ -236,12 +260,14 @@ async def start_gp(client, message: Message, _):
         await message.reply_video(
             random.choice(START_VIDS),
             caption=_["start_1"].format(app.mention, get_readable_time(uptime)),
+            parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(out),
         )
     except Exception:
         try:
             await message.reply_text(
                 _["start_1"].format(app.mention, get_readable_time(uptime)),
+                parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(out),
             )
         except Exception:
@@ -256,7 +282,7 @@ async def welcome(client, message: Message):
             language = await get_lang(message.chat.id)
             _ = get_string(language)
 
-            if await is_banned_user(member.id):
+            if await is_banned_user(member.id) or await is_gbanned_user(member.id):
                 try:
                     await message.chat.ban_member(member.id)
                 except Exception:
@@ -264,7 +290,7 @@ async def welcome(client, message: Message):
 
             if member.id == app.id:
                 if message.chat.type not in (ChatType.SUPERGROUP, ChatType.FORUM):
-                    await message.reply_text(_["start_4"])
+                    await message.reply_text(_["start_4"], parse_mode=ParseMode.HTML)
                     return await app.leave_chat(message.chat.id)
 
                 if message.chat.id in await blacklisted_chats():
@@ -272,8 +298,9 @@ async def welcome(client, message: Message):
                         _["start_5"].format(
                             app.mention,
                             f"https://t.me/{app.username}?start=sudolist",
-                            config.SUPPORT_CHAT,
+                            html.escape(config.SUPPORT_CHAT),
                         ),
+                        parse_mode=ParseMode.HTML,
                         link_preview_options=LinkPreviewOptions(is_disabled=True),
                     )
                     return await app.leave_chat(message.chat.id)
@@ -283,19 +310,21 @@ async def welcome(client, message: Message):
                 welcome_caption = _["start_3"].format(
                     user_mention,
                     app.mention,
-                    html.escape(message.chat.title or "Group"),
+                    html.escape((message.chat.title or "Group")[:80]),
                     app.mention,
                 )
                 try:
                     await message.reply_video(
                         random.choice(START_VIDS),
-                        caption=welcome_caption[:1024],
+                        caption=welcome_caption,
+                        parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(out),
                     )
                 except Exception:
                     try:
                         await message.reply_text(
                             welcome_caption[:4096],
+                            parse_mode=ParseMode.HTML,
                             reply_markup=InlineKeyboardMarkup(out),
                         )
                     except Exception:
@@ -303,5 +332,7 @@ async def welcome(client, message: Message):
                 await add_served_chat(message.chat.id)
                 await message.stop_propagation()
 
+        except StopPropagation:
+            raise
         except Exception as ex:
             LOGGER(__name__).debug(f"welcome error: {ex}")

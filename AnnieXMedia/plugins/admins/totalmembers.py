@@ -1,7 +1,9 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import csv
-from io import BytesIO, StringIO
+import os
+import tempfile
 from pyrogram import filters
 from pyrogram.errors import FloodWait
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -9,6 +11,7 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from AnnieXMedia import app
 from AnnieXMedia.utils.admin_check import is_admin
 from AnnieXMedia.utils.admin_filters import admin_filter
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from config import BANNED_USERS
 
 _MAX_EXPORT_MEMBERS = 50000
@@ -22,28 +25,43 @@ def _csv_safe(value: str) -> str:
     return s
 
 
-async def collect_members(chat_id, processing_msg):
-    members_list = []
-    async for member in app.get_chat_members(chat_id):
-        if not member.user:
-            continue
-        members_list.append({
-            "username": member.user.username or member.user.first_name or "Unknown",
-            "userid": member.user.id,
-        })
-        if len(members_list) >= _MAX_EXPORT_MEMBERS:
-            break
-        if len(members_list) % 250 == 0:
-            try:
-                await processing_msg.edit_text(f"Collected {len(members_list)} members so far...")
-            except FloodWait as e:
-                await asyncio.sleep(min(e.value, 10))
-            except Exception:
-                pass
-    return members_list
+async def _export_members_to_tempfile(chat_id: int, processing_msg, fmt: str) -> tuple[str, int]:
+    suffix = ".csv" if fmt == "csv" else ".txt"
+    fd, tmp_path = tempfile.mkstemp(prefix="members_", suffix=suffix)
+    count = 0
+    fh = os.fdopen(fd, "w", encoding="utf-8", newline="")
+    try:
+        writer = csv.DictWriter(fh, fieldnames=["username", "userid"]) if fmt == "csv" else None
+        if writer:
+            writer.writeheader()
+        try:
+            async for member in app.get_chat_members(chat_id):
+                if not member.user:
+                    continue
+                uname = member.user.username or member.user.first_name or "Unknown"
+                if writer:
+                    writer.writerow({"username": _csv_safe(uname), "userid": member.user.id})
+                else:
+                    fh.write(f"{uname} - {member.user.id}\n")
+                count += 1
+                if count >= _MAX_EXPORT_MEMBERS:
+                    break
+                if count % 250 == 0:
+                    try:
+                        await processing_msg.edit_text(f"Collected {count} members so far...")
+                    except FloodWait as e:
+                        await asyncio.sleep(min(int(getattr(e, "value", 2) or 2), 8))
+                    except Exception:
+                        pass
+        except FloodWait as fw:
+            await asyncio.sleep(min(int(getattr(fw, "value", 2) or 2), 10))
+    finally:
+        fh.close()
+    return tmp_path, count
 
 
-@app.on_message(filters.command("user") & admin_filter & ~BANNED_USERS)
+@app.on_message(filters.command("user") & filters.group & admin_filter & ~BANNED_USERS)
+@capture_err
 async def user_command(_, message):
     keyboard = InlineKeyboardMarkup(
         [[
@@ -58,6 +76,7 @@ async def user_command(_, message):
 
 
 @app.on_callback_query(filters.regex("^members_") & ~BANNED_USERS)
+@capture_callback_err
 async def members_format_callback(_, callback_query):
     if not callback_query.message or not callback_query.message.chat:
         return
@@ -66,42 +85,31 @@ async def members_format_callback(_, callback_query):
     format_choice = callback_query.data.split("_", 1)[1].lower()
     await callback_query.answer()
 
-    try:
+    with contextlib.suppress(Exception):
         await callback_query.message.edit_reply_markup(reply_markup=None)
-    except Exception:
-        pass
 
     processing_msg = await callback_query.message.reply_text("Collecting members, please wait...")
     chat_id = callback_query.message.chat.id
-    members_list = await collect_members(chat_id, processing_msg)
-
-    if format_choice == "csv":
-        csv_text = StringIO()
-        writer = csv.DictWriter(csv_text, fieldnames=["username", "userid"])
-        writer.writeheader()
-        for member in members_list:
-            writer.writerow({"username": _csv_safe(member["username"]), "userid": member["userid"]})
-        file_bytes = BytesIO(csv_text.getvalue().encode("utf-8"))
-        file_name = "members.csv"
-        caption_text = "Here is the list of chat members in CSV format."
-    else:
-        text_lines = [f"{member['username']} - {member['userid']}" for member in members_list]
-        file_bytes = BytesIO("\n".join(text_lines).encode("utf-8"))
-        file_name = "members.txt"
-        caption_text = "Here is the list of chat members in TXT format."
-
-    file_bytes.seek(0)
-    await app.send_document(
-        chat_id,
-        document=file_bytes,
-        caption=caption_text,
-        file_name=file_name,
-    )
+    tmp_path = None
     try:
+        tmp_path, _ = await _export_members_to_tempfile(chat_id, processing_msg, format_choice)
+        file_name = "members.csv" if format_choice == "csv" else "members.txt"
+        caption_text = (
+            "Here is the list of chat members in CSV format."
+            if format_choice == "csv"
+            else "Here is the list of chat members in TXT format."
+        )
+        await app.send_document(
+            chat_id,
+            document=tmp_path,
+            caption=caption_text,
+            file_name=file_name,
+        )
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            with contextlib.suppress(OSError):
+                os.remove(tmp_path)
+    with contextlib.suppress(Exception):
         await processing_msg.delete()
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(Exception):
         await callback_query.message.delete()
-    except Exception:
-        pass

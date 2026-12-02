@@ -9,9 +9,12 @@ from pyrogram import filters, enums
 from pyrogram.types import LinkPreviewOptions, Message
 
 from AnnieXMedia import app
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 
-@app.on_message(~filters.private & filters.command(["groupdata"]), group=2)
+@app.on_message(filters.group & filters.command(["groupdata"]) & ~BANNED_USERS, group=2)
+@capture_err
 async def groupdata_handler(client, message: Message):
     start_time = time.perf_counter()
 

@@ -84,6 +84,13 @@ async def _exec_proc(*args: str) -> Tuple[bytes, bytes]:
         raise
 
 
+def _extract_utf16_slice(text: str, offset: int, length: int) -> str:
+    if not text or length <= 0 or offset < 0:
+        return ""
+    raw = text.encode("utf-16-le", errors="ignore")
+    return raw[offset * 2 : (offset + length) * 2].decode("utf-16-le", errors="ignore")
+
+
 @capture_internal_err
 async def cached_youtube_search(query: str) -> List[Dict]:
     key = f"q:{query}"
@@ -100,7 +107,7 @@ async def cached_youtube_search(query: str) -> List[Dict]:
 
     try:
         data = await asyncio.wait_for(VideosSearch(query, limit=1).next(), timeout=10.0)
-        result = data.get("result", [])
+        result = (data or {}).get("result", []) if isinstance(data, dict) else []
     except Exception:
         result = []
 
@@ -138,7 +145,11 @@ class YouTubeAPI:
             if YOUTUBE_ID_RE.match(tail):
                 return self.base_url + tail
 
-        return s.split("&")[0] if "watch?v=" in low else s
+        if "list=" not in low:
+            vid = extract_video_id(s)
+            if vid:
+                return self.base_url + vid
+        return s.split("&si=")[0].split("?si=")[0]
 
     # === URL Handling ===
     @capture_internal_err
@@ -153,9 +164,9 @@ class YouTubeAPI:
             entities = (msg.entities or []) + (msg.caption_entities or [])
             for ent in entities:
                 if ent.type == MessageEntityType.URL:
-                    return text[ent.offset: ent.offset + ent.length].split("&si")[0]
-                if ent.type == MessageEntityType.TEXT_LINK:
-                    return ent.url.split("&si")[0]
+                    return _extract_utf16_slice(text, ent.offset, ent.length).split("&si=")[0].split("?si=")[0]
+                if ent.type == MessageEntityType.TEXT_LINK and getattr(ent, "url", None):
+                    return ent.url.split("&si=")[0].split("?si=")[0]
         return None
 
     async def _ensure_watch_url(self, maybe_query_or_url: str) -> Optional[str]:
@@ -169,14 +180,13 @@ class YouTubeAPI:
         return self.base_url + vid if vid else None
 
     # === Metadata Fetching ===
-    @capture_internal_err
     async def _fetch_video_info(self, query: str, *, use_cache: bool = True) -> Optional[Dict]:
         q = self._prepare_link(query)
         if use_cache and not q.startswith("http"):
             res = await cached_youtube_search(q)
             return res[0] if res else None
         data = await asyncio.wait_for(VideosSearch(q, limit=1).next(), timeout=10.0)
-        result = data.get("result", [])
+        result = (data or {}).get("result", []) if isinstance(data, dict) else []
         return result[0] if result else None
 
     @capture_internal_err
@@ -184,7 +194,9 @@ class YouTubeAPI:
         prepared = self._prepare_link(link)
         if not await self.exists(prepared) or not await is_safe_http_url(prepared):
             return False
-        stdout, _ = await _exec_proc("yt-dlp", *(_cookies_args()), "--dump-json", "--", prepared)
+        stdout, _ = await _exec_proc(
+            "yt-dlp", "--no-playlist", *(_cookies_args()), "--dump-json", "--", prepared
+        )
         if not stdout:
             return False
         try:
@@ -193,7 +205,6 @@ class YouTubeAPI:
         except json.JSONDecodeError:
             return False
 
-    @capture_internal_err
     async def details(
         self, link: str, videoid: Union[str, bool, None] = None
     ) -> Tuple[str, Optional[str], int, str, str]:
@@ -249,7 +260,6 @@ class YouTubeAPI:
             pass
         return None
 
-    @capture_internal_err
     async def track(self, link: str, videoid: Union[str, bool, None] = None) -> Tuple[Dict, str]:
         prepared_link = self._prepare_link(link, videoid)
 
@@ -330,6 +340,7 @@ class YouTubeAPI:
             return 0, "Invalid YouTube URL"
         stdout, stderr = await _exec_proc(
             "yt-dlp",
+            "--no-playlist",
             *(_cookies_args()),
             "-g",
             "-f",
@@ -337,9 +348,10 @@ class YouTubeAPI:
             "--",
             link,
         )
+        out_url = stdout.decode("utf-8", errors="replace").strip().split("\n")[0].strip() if stdout else ""
         return (
-            (1, stdout.decode("utf-8", errors="replace").split("\n")[0])
-            if stdout
+            (1, out_url)
+            if out_url
             else (0, stderr.decode("utf-8", errors="replace")[:300])
         )
 
@@ -361,7 +373,11 @@ class YouTubeAPI:
 
         try:
             plist = await asyncio.wait_for(Playlist.get(raw), timeout=15.0)
-            items = [video.get("id") for video in plist.get("videos", [])[:limit] if video.get("id")]
+            items = [
+                video.get("id")
+                for video in ((plist or {}).get("videos", []) if isinstance(plist, dict) else [])[:limit]
+                if isinstance(video, dict) and video.get("id")
+            ]
             if items:
                 return items
         except Exception:
@@ -445,14 +461,13 @@ class YouTubeAPI:
 
         return out, link
 
-    @capture_internal_err
     async def slider(
         self, link: str, query_type: int, videoid: Union[str, bool, None] = None
     ) -> Tuple[str, Optional[str], str, str]:
         data = await asyncio.wait_for(
             VideosSearch(self._prepare_link(link, videoid), limit=10).next(), timeout=10.0
         )
-        results = data.get("result", [])
+        results = (data or {}).get("result", []) if isinstance(data, dict) else []
         if not results or query_type >= len(results):
             raise IndexError(
                 f"Query type index {query_type} out of range (found {len(results)} results)"

@@ -5,6 +5,7 @@ from typing import Dict, List, Tuple
 
 from motor.motor_asyncio import AsyncIOMotorClient
 from config import MONGO_DB_URI
+from AnnieXMedia.core.security import redact_secrets
 from ..logging import LOGGER
 
 LOGGER(__name__).info("Connecting to your Mongo Database...")
@@ -24,7 +25,7 @@ try:
     mongodb = _mongo_async_.Annie
     LOGGER(__name__).info("Connected to your Mongo Database.")
 except Exception as e:
-    LOGGER(__name__).error(f"Failed to connect to your Mongo Database: {e}")
+    LOGGER(__name__).error(f"Failed to connect to your Mongo Database: {redact_secrets(str(e))}")
     sys.exit(1)
 
 
@@ -79,11 +80,16 @@ async def ensure_indexes() -> None:
         tasks.append(mongodb[name].create_index([("user_id", 1)], background=True))
     for name, specs in _EXTRA_INDEXES.items():
         for spec in specs:
-            tasks.append(mongodb[name].create_index(spec, background=True))
+            kw = {"background": True}
+            if name == "pretender":
+                kw["sparse"] = True
+            tasks.append(mongodb[name].create_index(spec, **kw))
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
     failures = [r for r in results if isinstance(r, Exception)]
     if failures:
-        LOGGER(__name__).warning(f"MongoDB index setup completed with {len(failures)} warning(s): {failures[0]}")
+        LOGGER(__name__).warning(
+            f"MongoDB index setup completed with {len(failures)} warning(s): {redact_secrets(str(failures[0]))}"
+        )
     else:
         LOGGER(__name__).info(f"MongoDB indexes verified ({len(tasks)} indexes).")

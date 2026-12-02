@@ -1,8 +1,9 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import time
 
 from pyrogram import filters
-from pyrogram.enums import ChatMembersFilter
+from pyrogram.enums import ChatMembersFilter, ChatType, ParseMode
 from pyrogram.errors import FloodWait
 
 from AnnieXMedia import app
@@ -15,10 +16,13 @@ from AnnieXMedia.utils.database import (
     get_served_users,
 )
 from AnnieXMedia.utils.decorators.language import language
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.formatters import alpha_to_int
 from config import adminlist
 
 IS_BROADCASTING = False
+_admin_refresh_at: dict[int, float] = {}
+_ADMIN_REFRESH_TTL = 120.0
 
 
 _BROADCAST_FLAGS = {"-pin", "-pinloud", "-nobot", "-assistant", "-user"}
@@ -36,7 +40,13 @@ def _extract_flags_and_query(raw_text: str) -> tuple[set[str], str]:
     return flags, " ".join(kept).strip()
 
 
-@app.on_message(filters.command("broadcast") & SUDOERS)
+@app.on_message(
+    filters.command("broadcast")
+    & SUDOERS
+    & ~filters.forwarded
+    & ~filters.via_bot
+)
+@capture_err
 @language
 async def braodcast_message(client, message, _):
     global IS_BROADCASTING
@@ -83,7 +93,7 @@ async def braodcast_message(client, message, _):
                     m = await _send_once_with_floodwait(
                         (lambda cid=i: app.forward_messages(cid, y, x))
                         if message.reply_to_message
-                        else (lambda cid=i: app.send_message(cid, text=query))
+                        else (lambda cid=i: app.send_message(cid, text=query, parse_mode=ParseMode.DISABLED))
                     )
                     if not m:
                         continue
@@ -119,7 +129,7 @@ async def braodcast_message(client, message, _):
                     m = await _send_once_with_floodwait(
                         (lambda uid=i: app.forward_messages(uid, y, x))
                         if message.reply_to_message
-                        else (lambda uid=i: app.send_message(uid, text=query))
+                        else (lambda uid=i: app.send_message(uid, text=query, parse_mode=ParseMode.DISABLED))
                     )
                     if m:
                         susr += 1
@@ -139,14 +149,22 @@ async def braodcast_message(client, message, _):
             for num in list(assistants):
                 sent = 0
                 ub = await get_client(num)
-                if not ub:
+                if not ub or not getattr(ub, "is_connected", False):
                     continue
                 async for dialog in ub.get_dialogs():
+                    chat = getattr(dialog, "chat", None)
+                    if not chat or chat.type not in (
+                        ChatType.GROUP,
+                        ChatType.SUPERGROUP,
+                        ChatType.FORUM,
+                        ChatType.CHANNEL,
+                    ):
+                        continue
                     try:
                         m = await _send_once_with_floodwait(
-                            (lambda dcid=dialog.chat.id, client_ub=ub: client_ub.forward_messages(dcid, y, x))
+                            (lambda dcid=chat.id, client_ub=ub: client_ub.forward_messages(dcid, y, x))
                             if message.reply_to_message
-                            else (lambda dcid=dialog.chat.id, client_ub=ub: client_ub.send_message(dcid, text=query))
+                            else (lambda dcid=chat.id, client_ub=ub: client_ub.send_message(dcid, text=query, parse_mode=ParseMode.DISABLED))
                         )
                         if m:
                             sent += 1
@@ -165,10 +183,16 @@ async def braodcast_message(client, message, _):
 async def auto_clean():
     while True:
         try:
-            await asyncio.sleep(10)
+            await asyncio.sleep(15)
             served_chats = await get_active_chats()
+            active_set = set(served_chats)
+            for stale_cid in list(_admin_refresh_at.keys()):
+                if stale_cid not in active_set:
+                    _admin_refresh_at.pop(stale_cid, None)
+            now = time.monotonic()
             for chat_id in served_chats:
-                if chat_id in adminlist:
+                last_ts = _admin_refresh_at.get(chat_id, 0.0)
+                if chat_id in adminlist and (now - last_ts) < _ADMIN_REFRESH_TTL:
                     continue
                 try:
                     new_admins = []
@@ -183,6 +207,7 @@ async def auto_clean():
                         user_id = await alpha_to_int(user)
                         new_admins.append(user_id)
                     adminlist[chat_id] = new_admins
+                    _admin_refresh_at[chat_id] = time.monotonic()
                 except Exception:
                     continue
         except asyncio.CancelledError:

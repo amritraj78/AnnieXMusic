@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
-from pyrogram.enums import ChatMemberStatus, ChatType
+import html
+from pyrogram.enums import ChatMemberStatus, ChatMembersFilter, ChatType, ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 
 from AnnieXMedia import app
@@ -17,7 +18,52 @@ from AnnieXMedia.utils.database import (
 from config import SUPPORT_CHAT, adminlist, confirmer
 from strings import get_string
 
-from ..formatters import int_to_alpha
+from ..formatters import alpha_to_int, int_to_alpha
+
+_UPVOTE_CMD_MAP = {
+    "skip": "Skip",
+    "next": "Skip",
+    "stop": "Stop",
+    "end": "Stop",
+    "pause": "Pause",
+    "resume": "Resume",
+    "shuffle": "Shuffle",
+    "loop": "Loop",
+    "mute": "Mute",
+    "unmute": "Unmute",
+    "replay": "Replay",
+}
+
+
+async def _ensure_adminlist(chat_id: int) -> list[int]:
+    """Return cached admin/auth user IDs for `chat_id`, populating from Telegram on cold cache."""
+    cached = adminlist.get(chat_id)
+    if cached is not None:
+        return cached
+    ids: list[int] = []
+    try:
+        async for member in app.get_chat_members(
+            chat_id, filter=ChatMembersFilter.ADMINISTRATORS
+        ):
+            user = getattr(member, "user", None)
+            if not user:
+                continue
+            if member.status == ChatMemberStatus.OWNER or (
+                member.privileges and member.privileges.can_manage_video_chats
+            ):
+                ids.append(user.id)
+        for tok in await get_authuser_names(chat_id):
+            try:
+                ids.append(await alpha_to_int(tok))
+            except Exception:
+                continue
+    except Exception:
+        return []
+    if len(adminlist) > 2048:
+        for old_k in list(adminlist.keys())[:512]:
+            adminlist.pop(old_k, None)
+    adminlist[chat_id] = ids
+    return ids
 
 
 def AdminRightsCheck(mystic):
@@ -25,7 +71,8 @@ def AdminRightsCheck(mystic):
         if await is_maintenance() is False:
             if not message.from_user or message.from_user.id not in SUDOERS:
                 return await message.reply_text(
-                    text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={SUPPORT_CHAT}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
+                    text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={html.escape(SUPPORT_CHAT)}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
+                    parse_mode=ParseMode.HTML,
                     link_preview_options=LinkPreviewOptions(is_disabled=True),
                 )
 
@@ -67,25 +114,25 @@ def AdminRightsCheck(mystic):
         if not is_non_admin:
             uid = message.from_user.id if message.from_user else 0
             if uid not in SUDOERS:
-                admins = adminlist.get(message.chat.id)
+                admins = await _ensure_adminlist(message.chat.id)
                 if not admins:
                     return await message.reply_text(_["admin_13"])
                 else:
                     if not uid or uid not in admins:
                         if await is_skipmode(message.chat.id):
-                            upvote = await get_upvote_count(chat_id)
+                            upvote = await get_upvote_count(message.chat.id)
                             text = f"""<b>ᴀᴅᴍɪɴ ʀɪɢʜᴛs ɴᴇᴇᴅᴇᴅ</b>
 
 ʀᴇғʀᴇsʜ ᴀᴅᴍɪɴ ᴄᴀᴄʜᴇ ᴠɪᴀ : /reload
 
 » {upvote} ᴠᴏᴛᴇs ɴᴇᴇᴅᴇᴅ ғᴏʀ ᴘᴇʀғᴏʀᴍɪɴɢ ᴛʜɪs ᴀᴄᴛɪᴏɴ."""
 
-                            command = message.command[0] if message.command else "skip"
+                            command = (message.command[0] if message.command else "skip").lower()
                             if command.startswith("c"):
                                 command = command[1:]
-                            if command == "speed":
+                            MODE = _UPVOTE_CMD_MAP.get(command)
+                            if not MODE:
                                 return await message.reply_text(_["admin_14"])
-                            MODE = command.title()
                             upl = InlineKeyboardMarkup(
                                 [
                                     [
@@ -125,7 +172,8 @@ def AdminActual(mystic):
         if await is_maintenance() is False:
             if not message.from_user or message.from_user.id not in SUDOERS:
                 return await message.reply_text(
-                    text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={SUPPORT_CHAT}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
+                    text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={html.escape(SUPPORT_CHAT)}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
+                    parse_mode=ParseMode.HTML,
                     link_preview_options=LinkPreviewOptions(is_disabled=True),
                 )
 
@@ -173,8 +221,9 @@ def ActualAdminCB(mystic):
             return await CallbackQuery.answer("Action not allowed.", show_alert=True)
         if await is_maintenance() is False:
             if CallbackQuery.from_user.id not in SUDOERS:
+                bot_label = getattr(app, "name", None) or "Bot"
                 return await CallbackQuery.answer(
-                    f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
+                    f"{bot_label} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
                     show_alert=True,
                 )
         try:

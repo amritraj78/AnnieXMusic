@@ -90,6 +90,7 @@ def record_played_track(chat_id: int, track: Optional[Dict[str, Any]]) -> None:
         evicted = next(iter(_recent_vidids))
         _recent_vidids.pop(evicted, None)
         _recent_titles.pop(evicted, None)
+        _last_tracks.pop(evicted, None)
     hist = _recent_vidids.setdefault(chat_id, deque(maxlen=_HISTORY_MAX))
     if is_valid_vidid(vid) and vid not in hist:
         hist.append(vid)
@@ -236,7 +237,7 @@ async def queue_smart_autoplay_track(
         for q in _pick_autoplay_queries(last_title, step=len(recent)):
             try:
                 res = await asyncio.wait_for(VideosSearch(q, limit=10).next(), timeout=10.0)
-                items = res.get("result") or []
+                items = (res or {}).get("result") or []
             except Exception:
                 continue
             for item in items:

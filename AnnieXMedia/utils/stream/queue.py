@@ -19,7 +19,7 @@ async def put_queue(
     stream,
     forceplay: Union[bool, str] = None,
 ):
-    title = title.title()
+    title = str(title or "Track").title()
     try:
         duration_in_seconds = max(time_to_seconds(duration) - 3, 0)
     except Exception:
@@ -79,8 +79,13 @@ async def put_queue_index(
 ):
     if "20.212.146.162" in vidid:
         try:
-            dur = await asyncio.to_thread(check_duration, vidid)
-            duration = seconds_to_min(dur)
+            raw_dur = await asyncio.to_thread(check_duration, vidid)
+            if isinstance(raw_dur, (int, float)) and raw_dur > 0:
+                dur = int(raw_dur)
+                duration = seconds_to_min(dur)
+            else:
+                dur = 0
+                duration = "ᴜʀʟ sᴛʀᴇᴀᴍ"
         except Exception:
             duration = "ᴜʀʟ sᴛʀᴇᴀᴍ"
             dur = 0

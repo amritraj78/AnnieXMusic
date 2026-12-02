@@ -17,12 +17,17 @@ async def resize_file_to_sticker_size(file_path: str) -> str:
 
         with Image.open(file_path) as src:
             im = src.convert("RGBA")
-        im.thumbnail(STICKER_DIMENSIONS)
-        new_path = file_path if file_path.lower().endswith(".png") else f"{file_path}.png"
-        im.save(new_path, "PNG")
-        im.close()
+        try:
+            im.thumbnail(STICKER_DIMENSIONS)
+            new_path = file_path if file_path.lower().endswith(".png") else f"{file_path}.png"
+            im.save(new_path, "PNG")
+        finally:
+            im.close()
         if new_path != file_path:
-            os.remove(file_path)
+            try:
+                os.remove(file_path)
+            except OSError:
+                pass
         return new_path
 
     return await asyncio.to_thread(_sync_resize)

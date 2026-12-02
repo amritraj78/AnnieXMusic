@@ -12,7 +12,7 @@ def queue_markup(
     dur: Union[bool, int] = None,
 ):
     safe_vid = str(videoid)
-    if len(safe_vid.encode("utf-8", errors="ignore")) > 40 or "://" in safe_vid:
+    if len(safe_vid.encode("utf-8", errors="ignore")) > 40 or "://" in safe_vid or "|" in safe_vid:
         safe_vid = "index"
 
     not_dur = [

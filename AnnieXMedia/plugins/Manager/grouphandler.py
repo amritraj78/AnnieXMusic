@@ -1,10 +1,14 @@
 # Authored By Certified Coders © 2025
+import contextlib
 import html
+import os
+import tempfile
 from pyrogram import filters
-from pyrogram.enums import ChatType, ChatMemberStatus
+from pyrogram.enums import ChatType, ChatMemberStatus, ParseMode
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 from AnnieXMedia import app
 from AnnieXMedia.utils.admin_filters import admin_filter
+from AnnieXMedia.utils.errors import capture_err
 
 # ------------------- Utility Functions ------------------- #
 
@@ -41,13 +45,17 @@ def admin_mention(message: Message) -> str:
 
 def _view_btn(msg: Message):
     try:
-        return InlineKeyboardMarkup([[InlineKeyboardButton("📝 ᴠɪᴇᴡ ᴍᴇssᴀɢᴇ", url=msg.link)]])
+        link = getattr(msg, "link", None) or ""
+        if isinstance(link, str) and link.startswith("https://"):
+            return InlineKeyboardMarkup([[InlineKeyboardButton("📝 ᴠɪᴇᴡ ᴍᴇssᴀɢᴇ", url=link)]])
+        return None
     except Exception:
         return None
 
 # ------------------- Pin Message ------------------- #
 
 @app.on_message(filters.command("pin") & admin_filter)
+@capture_err
 async def pin(_, message: Message):
     if not is_group(message):
         return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
@@ -62,15 +70,20 @@ async def pin(_, message: Message):
         await message.reply_to_message.pin()
         chat_title = html.escape(message.chat.title or "Group")
         await message.reply_text(
-            f"**sᴜᴄᴄᴇssғᴜʟʟʏ ᴘɪɴɴᴇᴅ ᴍᴇssᴀɢᴇ!**\n\n**ᴄʜᴀᴛ:** {chat_title}\n**ᴀᴅᴍɪɴ:** {admin_mention(message)}",
-            reply_markup=_view_btn(message.reply_to_message)
+            f"<b>sᴜᴄᴄᴇssғᴜʟʟʏ ᴘɪɴɴᴇᴅ ᴍᴇssᴀɢᴇ!</b>\n\n<b>ᴄʜᴀᴛ:</b> {chat_title}\n<b>ᴀᴅᴍɪɴ:</b> {admin_mention(message)}",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_view_btn(message.reply_to_message),
         )
     except Exception as e:
-        await message.reply_text(f"**ғᴀɪʟᴇᴅ ᴛᴏ ᴘɪɴ ᴍᴇssᴀɢᴇ:**\n`{_safe_err(e)}`")
+        await message.reply_text(
+            f"<b>ғᴀɪʟᴇᴅ ᴛᴏ ᴘɪɴ ᴍᴇssᴀɢᴇ:</b>\n<code>{_safe_err(e)}</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
 # ------------------- Unpin Message ------------------- #
 
 @app.on_message(filters.command("unpin") & admin_filter)
+@capture_err
 async def unpin(_, message: Message):
     if not is_group(message):
         return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
@@ -85,15 +98,20 @@ async def unpin(_, message: Message):
         await message.reply_to_message.unpin()
         chat_title = html.escape(message.chat.title or "Group")
         await message.reply_text(
-            f"**sᴜᴄᴄᴇssғᴜʟʟʏ ᴜɴᴘɪɴɴᴇᴅ ᴍᴇssᴀɢᴇ!**\n\n**ᴄʜᴀᴛ:** {chat_title}\n**ᴀᴅᴍɪɴ:** {admin_mention(message)}",
-            reply_markup=_view_btn(message.reply_to_message)
+            f"<b>sᴜᴄᴄᴇssғᴜʟʟʏ ᴜɴᴘɪɴɴᴇᴅ ᴍᴇssᴀɢᴇ!</b>\n\n<b>ᴄʜᴀᴛ:</b> {chat_title}\n<b>ᴀᴅᴍɪɴ:</b> {admin_mention(message)}",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_view_btn(message.reply_to_message),
         )
     except Exception as e:
-        await message.reply_text(f"**ғᴀɪʟᴇᴅ ᴛᴏ ᴜɴᴘɪɴ ᴍᴇssᴀɢᴇ:**\n`{_safe_err(e)}`")
+        await message.reply_text(
+            f"<b>ғᴀɪʟᴇᴅ ᴛᴏ ᴜɴᴘɪɴ ᴍᴇssᴀɢᴇ:</b>\n<code>{_safe_err(e)}</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
 # ------------------- Set / Remove Photo, Title, Description ------------------- #
 
 @app.on_message(filters.command("setphoto") & admin_filter)
+@capture_err
 async def set_photo(_, message: Message):
     if not is_group(message):
         return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
@@ -104,23 +122,47 @@ async def set_photo(_, message: Message):
 
     target = message.reply_to_message
     file_id = None
+    is_doc_img = False
 
     if getattr(target, "photo", None):
         file_id = target.photo.file_id
     elif getattr(target, "document", None) and getattr(target.document, "mime_type", ""):
         if target.document.mime_type.startswith("image/"):
+            if (getattr(target.document, "file_size", 0) or 0) > 10 * 1024 * 1024:
+                return await message.reply_text("**ɪᴍᴀɢᴇ ᴅᴏᴄᴜᴍᴇɴᴛ ᴍᴜsᴛ ʙᴇ ᴜɴᴅᴇʀ 10 ᴍʙ.**")
             file_id = target.document.file_id
+            is_doc_img = True
 
     if not file_id:
         return await message.reply_text("**ᴘʟᴇᴀsᴇ ʀᴇᴘʟʏ ᴡɪᴛʜ ᴀɴ ɪᴍᴀɢᴇ (ᴘʜᴏᴛᴏ ᴏʀ ɪᴍᴀɢᴇ ᴅᴏᴄᴜᴍᴇɴᴛ).**")
 
+    tmp_path = None
     try:
-        await app.set_chat_photo(chat_id=message.chat.id, photo=file_id)
-        await message.reply_text(f"**ɢʀᴏᴜᴘ ᴘʜᴏᴛᴏ ᴜᴘᴅᴀᴛᴇᴅ sᴜᴄᴄᴇssғᴜʟʟʏ!**\nʙʏ {admin_mention(message)}")
+        if is_doc_img:
+            fd, tmp_path = tempfile.mkstemp(prefix="gphoto_", suffix=".jpg")
+            os.close(fd)
+            downloaded = await app.download_media(target, file_name=tmp_path)
+            if not downloaded:
+                raise ValueError("Failed to download image document")
+            await app.set_chat_photo(chat_id=message.chat.id, photo=downloaded)
+        else:
+            await app.set_chat_photo(chat_id=message.chat.id, photo=file_id)
+        await message.reply_text(
+            f"<b>ɢʀᴏᴜᴘ ᴘʜᴏᴛᴏ ᴜᴘᴅᴀᴛᴇᴅ sᴜᴄᴄᴇssғᴜʟʟʏ!</b>\nʙʏ {admin_mention(message)}",
+            parse_mode=ParseMode.HTML,
+        )
     except Exception as e:
-        await message.reply_text(f"**ғᴀɪʟᴇᴅ ᴛᴏ sᴇᴛ ᴘʜᴏᴛᴏ:**\n`{_safe_err(e)}`")
+        await message.reply_text(
+            f"<b>ғᴀɪʟᴇᴅ ᴛᴏ sᴇᴛ ᴘʜᴏᴛᴏ:</b>\n<code>{_safe_err(e)}</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            with contextlib.suppress(OSError):
+                os.remove(tmp_path)
 
 @app.on_message(filters.command("removephoto") & admin_filter)
+@capture_err
 async def remove_photo(_, message: Message):
     if not is_group(message):
         return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
@@ -128,11 +170,18 @@ async def remove_photo(_, message: Message):
         return await message.reply_text("**ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.**")
     try:
         await app.delete_chat_photo(message.chat.id)
-        await message.reply_text(f"**ɢʀᴏᴜᴘ ᴘʜᴏᴛᴏ ʀᴇᴍᴏᴠᴇᴅ!**\nʙʏ {admin_mention(message)}")
+        await message.reply_text(
+            f"<b>ɢʀᴏᴜᴘ ᴘʜᴏᴛᴏ ʀᴇᴍᴏᴠᴇᴅ!</b>\nʙʏ {admin_mention(message)}",
+            parse_mode=ParseMode.HTML,
+        )
     except Exception as e:
-        await message.reply_text(f"**ғᴀɪʟᴇᴅ ᴛᴏ ʀᴇᴍᴏᴠᴇ ᴘʜᴏᴛᴏ:**\n`{_safe_err(e)}`")
+        await message.reply_text(
+            f"<b>ғᴀɪʟᴇᴅ ᴛᴏ ʀᴇᴍᴏᴠᴇ ᴘʜᴏᴛᴏ:</b>\n<code>{_safe_err(e)}</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
 @app.on_message(filters.command("settitle") & admin_filter)
+@capture_err
 async def set_title(_, message: Message):
     if not is_group(message):
         return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
@@ -151,12 +200,19 @@ async def set_title(_, message: Message):
 
     try:
         await message.chat.set_title(title)
-        await message.reply_text(f"**ɢʀᴏᴜᴘ ɴᴀᴍᴇ ᴄʜᴀɴɢᴇᴅ ᴛᴏ:** {html.escape(title)}\nʙʏ {admin_mention(message)}")
+        await message.reply_text(
+            f"<b>ɢʀᴏᴜᴘ ɴᴀᴍᴇ ᴄʜᴀɴɢᴇᴅ ᴛᴏ:</b> {html.escape(title)}\nʙʏ {admin_mention(message)}",
+            parse_mode=ParseMode.HTML,
+        )
     except Exception as e:
-        await message.reply_text(f"**ғᴀɪʟᴇᴅ ᴛᴏ sᴇᴛ ᴛɪᴛʟᴇ:**\n`{_safe_err(e)}`")
+        await message.reply_text(
+            f"<b>ғᴀɪʟᴇᴅ ᴛᴏ sᴇᴛ ᴛɪᴛʟᴇ:</b>\n<code>{_safe_err(e)}</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
 
 @app.on_message(filters.command(["setdescription", "setdiscription"]) & admin_filter)
+@capture_err
 async def set_description(_, message: Message):
     if not is_group(message):
         return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
@@ -175,6 +231,12 @@ async def set_description(_, message: Message):
 
     try:
         await message.chat.set_description(desc)
-        await message.reply_text(f"**ɢʀᴏᴜᴘ ᴅᴇsᴄʀɪᴘᴛɪᴏɴ ᴜᴘᴅᴀᴛᴇᴅ!**\nʙʏ {admin_mention(message)}")
+        await message.reply_text(
+            f"<b>ɢʀᴏᴜᴘ ᴅᴇsᴄʀɪᴘᴛɪᴏɴ ᴜᴘᴅᴀᴛᴇᴅ!</b>\nʙʏ {admin_mention(message)}",
+            parse_mode=ParseMode.HTML,
+        )
     except Exception as e:
-        await message.reply_text(f"**ғᴀɪʟᴇᴅ ᴛᴏ sᴇᴛ ᴅᴇsᴄʀɪᴘᴛɪᴏɴ:**\n`{_safe_err(e)}`")
+        await message.reply_text(
+            f"<b>ғᴀɪʟᴇᴅ ᴛᴏ sᴇᴛ ᴅᴇsᴄʀɪᴘᴛɪᴏɴ:</b>\n<code>{_safe_err(e)}</code>",
+            parse_mode=ParseMode.HTML,
+        )

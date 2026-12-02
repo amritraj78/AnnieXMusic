@@ -1,14 +1,16 @@
 # Authored By Certified Coders © 2025
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 
-from config import BANNED_USERS, adminlist
+from config import BANNED_USERS
 from AnnieXMedia import app
 from AnnieXMedia.core.call import StreamController
-from AnnieXMedia.misc import SUDOERS, db
+from AnnieXMedia.misc import db
 from AnnieXMedia.utils import AdminRightsCheck
-from AnnieXMedia.utils.database import get_cmode, is_active_chat, is_nonadmin_chat
-from AnnieXMedia.utils.decorators.language import languageCB
+from AnnieXMedia.utils.database import get_cmode, is_active_chat
+from AnnieXMedia.utils.decorators.admins import ActualAdminCB
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.inline import close_markup, speed_markup
 
 checker = []
@@ -19,6 +21,7 @@ checker = []
     & filters.group
     & ~BANNED_USERS
 )
+@capture_err
 @AdminRightsCheck
 async def playback(cli, message: Message, _, chat_id):
     playing = db.get(chat_id)
@@ -33,12 +36,14 @@ async def playback(cli, message: Message, _, chat_id):
     upl = speed_markup(_, chat_id)
     return await message.reply_text(
         text=_["admin_28"].format(app.mention),
+        parse_mode=ParseMode.HTML,
         reply_markup=upl,
     )
 
 
 @app.on_callback_query(filters.regex("SpeedUP") & ~BANNED_USERS)
-@languageCB
+@capture_callback_err
+@ActualAdminCB
 async def manage_callback(client, CallbackQuery, _):
     if not CallbackQuery.from_user or not CallbackQuery.message:
         return await CallbackQuery.answer("Action not allowed.", show_alert=True)
@@ -58,15 +63,6 @@ async def manage_callback(client, CallbackQuery, _):
         return await CallbackQuery.answer("Unauthorized chat control.", show_alert=True)
     if not await is_active_chat(chat_id):
         return await CallbackQuery.answer(_["general_5"], show_alert=True)
-    is_non_admin = await is_nonadmin_chat(CallbackQuery.message.chat.id)
-    if not is_non_admin:
-        if CallbackQuery.from_user.id not in SUDOERS:
-            admins = adminlist.get(CallbackQuery.message.chat.id)
-            if not admins:
-                return await CallbackQuery.answer(_["admin_13"], show_alert=True)
-            else:
-                if CallbackQuery.from_user.id not in admins:
-                    return await CallbackQuery.answer(_["admin_14"], show_alert=True)
     playing = db.get(chat_id)
     if not playing:
         return await CallbackQuery.answer(_["queue_2"], show_alert=True)
@@ -104,6 +100,7 @@ async def manage_callback(client, CallbackQuery, _):
         user_mention = CallbackQuery.from_user.mention if CallbackQuery.from_user else "Admin"
         mystic = await CallbackQuery.edit_message_text(
             text=_["admin_32"].format(user_mention),
+            parse_mode=ParseMode.HTML,
         )
         try:
             await StreamController.speedup_stream(
@@ -116,6 +113,7 @@ async def manage_callback(client, CallbackQuery, _):
             return await mystic.edit_text(_["admin_33"], reply_markup=close_markup(_))
         await mystic.edit_text(
             text=_["admin_34"].format(speed, user_mention),
+            parse_mode=ParseMode.HTML,
             reply_markup=close_markup(_),
         )
     finally:

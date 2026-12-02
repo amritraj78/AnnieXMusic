@@ -1,7 +1,11 @@
 # Authored By Certified Coders © 2025
+import html
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 from AnnieXMedia import app
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 _translator = None
 
@@ -15,9 +19,12 @@ def _get_translator():
     return _translator
 
 
-@app.on_message(filters.command("tr"))
+@app.on_message(filters.command("tr") & ~BANNED_USERS)
+@capture_err
 async def translate(_, message: Message):
     reply = message.reply_to_message
+    if reply and getattr(reply, "forum_topic_created", None):
+        reply = None
 
     if not reply or not (reply.text or reply.caption):
         return await message.reply_text("📌 ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴛᴇxᴛ ᴏʀ ᴄᴀᴘᴛɪᴏɴ ᴛᴏ ᴛʀᴀɴsʟᴀᴛᴇ.")
@@ -40,15 +47,19 @@ async def translate(_, message: Message):
         result = await translator(content, sourcelang=source_lang, targetlang=target_lang)
         translated = (getattr(result, "text", None) or "").strip()
         if not translated:
-            return await message.reply_text("❌ **ᴛʀᴀɴsʟᴀᴛɪᴏɴ ʀᴇᴛᴜʀɴᴇᴅ ᴇᴍᴘᴛʏ ᴛᴇxᴛ.**")
+            return await message.reply_text("<b>❌ ᴛʀᴀɴsʟᴀᴛɪᴏɴ ʀᴇᴛᴜʀɴᴇᴅ ᴇᴍᴘᴛʏ ᴛᴇxᴛ.</b>", parse_mode=ParseMode.HTML)
 
-        safe_src = str(source_lang).replace("`", "'")[:32]
-        safe_dst = str(target_lang).replace("`", "'")[:32]
-        safe_txt = translated.replace("`", "'")[:3500]
+        safe_src = html.escape(str(source_lang)[:32])
+        safe_dst = html.escape(str(target_lang)[:32])
+        safe_txt = html.escape(translated[:3500])
         await message.reply_text(
-            f"🌐 **ᴛʀᴀɴsʟᴀᴛᴇᴅ:** `{safe_src}` ➜ `{safe_dst}`\n\n"
-            f"`{safe_txt}`"
+            f"🌐 <b>ᴛʀᴀɴsʟᴀᴛᴇᴅ:</b> <code>{safe_src}</code> ➜ <code>{safe_dst}</code>\n\n"
+            f"<code>{safe_txt}</code>",
+            parse_mode=ParseMode.HTML,
         )
     except Exception as e:
-        safe_err = str(e).replace("`", "'")[:500]
-        await message.reply_text(f"❌ **ᴛʀᴀɴsʟᴀᴛɪᴏɴ ꜰᴀɪʟᴇᴅ:** `{safe_err}`")
+        safe_err = html.escape(str(e)[:500])
+        await message.reply_text(
+            f"❌ <b>ᴛʀᴀɴsʟᴀᴛɪᴏɴ ꜰᴀɪʟᴇᴅ:</b> <code>{safe_err}</code>",
+            parse_mode=ParseMode.HTML,
+        )

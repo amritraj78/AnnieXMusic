@@ -34,7 +34,11 @@ def _mention_html(user) -> str:
 async def _bot_is_admin(chat_id: int) -> bool:
     try:
         me = await app.get_chat_member(chat_id, "self")
-        return me.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER)
+        if me.status == ChatMemberStatus.OWNER:
+            return True
+        if me.status == ChatMemberStatus.ADMINISTRATOR:
+            return bool(me.privileges and me.privileges.can_restrict_members)
+        return False
     except (UserNotParticipant, RPCError):
         return False
 
@@ -205,6 +209,47 @@ async def zombie_group_scan(_: Client, message: Message):
         parse_mode=enums.ParseMode.HTML
     )
 
+async def _ban_user_retry(chat_id: int, uid: int) -> bool:
+    max_retries = 3
+    for attempt in range(max_retries):
+        try:
+            await app.ban_chat_member(chat_id, uid)
+            return True
+        except FloodWait as e:
+            if attempt == max_retries - 1:
+                return False
+            await asyncio.sleep(min(int(e.value), 60))
+        except Exception:
+            return False
+    return False
+
+
+async def _run_ban_cleanup(chat_id: int, status, users: List, start_lbl: str, done_fn) -> None:
+    total = len(users)
+    removed = 0
+    try:
+        sem = asyncio.Semaphore(5)
+
+        async def _limited_ban(uid: int) -> bool:
+            async with sem:
+                return await _ban_user_retry(chat_id, uid)
+
+        batch_size = 15
+        for i in range(0, total, batch_size):
+            if stopProcess.get(chat_id, False):
+                break
+            results = await asyncio.gather(
+                *(_limited_ban(u.id) for u in users[i : i + batch_size]),
+                return_exceptions=True,
+            )
+            removed += sum(1 for r in results if r is True)
+            await safe_edit(status, f"<i>{start_lbl} {removed}/{total}...</i>")
+        await done_fn(removed, total)
+    finally:
+        chatQueue.discard(chat_id)
+        stopProcess.pop(chat_id, None)
+
+
 @app.on_callback_query(filters.regex(r"^clean_zombies:"))
 async def clean_zombies_channel(_: Client, cq: CallbackQuery):
     try:
@@ -221,69 +266,44 @@ async def clean_zombies_channel(_: Client, cq: CallbackQuery):
         return await cq.answer("Only admins of that channel/chat can run this.", show_alert=True)
 
     if not await _bot_is_admin(chat_id):
-        return await cq.answer("I no longer have admin rights.", show_alert=True)
+        return await cq.answer("I no longer have ban permissions.", show_alert=True)
 
     if chat_id in chatQueue:
         return await cq.answer("Cleanup already in progress.", show_alert=True)
 
     chatQueue.add(chat_id)
     stopProcess[chat_id] = False
+    started = False
     try:
         zombies = await scan_deleted_members(chat_id)
-    except Exception:
-        chatQueue.discard(chat_id)
-        stopProcess.pop(chat_id, None)
-        return await cq.answer("Failed to scan members.", show_alert=True)
+        total = len(zombies)
+        if total == 0:
+            await cq.answer("No zombies to remove.", show_alert=True)
+            return
 
-    total = len(zombies)
-    if total == 0:
-        chatQueue.discard(chat_id)
-        stopProcess.pop(chat_id, None)
-        return await cq.answer("No zombies to remove.", show_alert=True)
+        await cq.answer()
+        status = await cq.edit_message_text(
+            f"<i>Removing {total} zombies...</i>",
+            parse_mode=enums.ParseMode.HTML
+        )
 
-    await cq.answer()
-    status = await cq.edit_message_text(
-        f"<i>Removing {total} zombies...</i>",
-        parse_mode=enums.ParseMode.HTML
-    )
-
-    async def ban_user(uid: int) -> bool:
-        max_retries = 3
-        for attempt in range(max_retries):
-            try:
-                await app.ban_chat_member(chat_id, uid)
-                return True
-            except FloodWait as e:
-                if attempt == max_retries - 1:
-                    return False
-                await asyncio.sleep(min(int(e.value), 60))
-            except Exception:
-                return False
-        return False
-
-    async def _worker():
-        removed = 0
-        try:
-            tasks = [ban_user(u.id) for u in zombies]
-            batch_size = 15
-            for i in range(0, len(tasks), batch_size):
-                if stopProcess.get(chat_id, False):
-                    break
-                results = await asyncio.gather(*tasks[i:i + batch_size], return_exceptions=True)
-                removed += sum(1 for r in results if r is True)
-                await safe_edit(status, f"<i>Removed {removed}/{total} zombies...</i>")
+        async def _done(removed: int, tot: int):
             keyboard = generate_channel_keyboard(chat_id, user_id)
             await safe_edit(
                 status,
-                f"<b>Zombies cleaned!</b>\n"
-                f"<code>{removed}</code> out of <code>{total}</code> removed.",
-                reply_markup=keyboard
+                f"<b>Zombies cleaned!</b>\n<code>{removed}</code> out of <code>{tot}</code> removed.",
+                reply_markup=keyboard,
             )
-        finally:
+
+        spawn_task(_run_ban_cleanup(chat_id, status, zombies, "Removed", _done), name="zombie_cleanup")
+        started = True
+    except Exception:
+        await cq.answer("Failed to start zombie cleanup.", show_alert=True)
+    finally:
+        if not started:
             chatQueue.discard(chat_id)
             stopProcess.pop(chat_id, None)
 
-    spawn_task(_worker(), name="zombie_cleanup")
 
 @app.on_callback_query(filters.regex(r"^clean_bots:"))
 async def clean_bots_channel(_: Client, cq: CallbackQuery):
@@ -301,69 +321,43 @@ async def clean_bots_channel(_: Client, cq: CallbackQuery):
         return await cq.answer("Only admins of that channel/chat can run this.", show_alert=True)
 
     if not await _bot_is_admin(chat_id):
-        return await cq.answer("I no longer have admin rights.", show_alert=True)
+        return await cq.answer("I no longer have ban permissions.", show_alert=True)
 
     if chat_id in chatQueue:
         return await cq.answer("Cleanup already in progress.", show_alert=True)
 
     chatQueue.add(chat_id)
     stopProcess[chat_id] = False
+    started = False
     try:
         bots = await scan_bots(chat_id)
-    except Exception:
-        chatQueue.discard(chat_id)
-        stopProcess.pop(chat_id, None)
-        return await cq.answer("Failed to scan bots.", show_alert=True)
+        total = len(bots)
+        if total == 0:
+            await cq.answer("No bots to remove.", show_alert=True)
+            return
 
-    total = len(bots)
-    if total == 0:
-        chatQueue.discard(chat_id)
-        stopProcess.pop(chat_id, None)
-        return await cq.answer("No bots to remove.", show_alert=True)
+        await cq.answer()
+        status = await cq.edit_message_text(
+            f"<i>Removing {total} bots...</i>",
+            parse_mode=enums.ParseMode.HTML
+        )
 
-    await cq.answer()
-    status = await cq.edit_message_text(
-        f"<i>Removing {total} bots...</i>",
-        parse_mode=enums.ParseMode.HTML
-    )
-
-    async def ban_user(uid: int) -> bool:
-        max_retries = 3
-        for attempt in range(max_retries):
-            try:
-                await app.ban_chat_member(chat_id, uid)
-                return True
-            except FloodWait as e:
-                if attempt == max_retries - 1:
-                    return False
-                await asyncio.sleep(min(int(e.value), 60))
-            except Exception:
-                return False
-        return False
-
-    async def _worker():
-        removed = 0
-        try:
-            tasks = [ban_user(b.id) for b in bots]
-            batch_size = 15
-            for i in range(0, len(tasks), batch_size):
-                if stopProcess.get(chat_id, False):
-                    break
-                results = await asyncio.gather(*tasks[i:i + batch_size], return_exceptions=True)
-                removed += sum(1 for r in results if r is True)
-                await safe_edit(status, f"<i>Removed {removed}/{total} bots...</i>")
+        async def _done(removed: int, tot: int):
             keyboard = generate_channel_keyboard(chat_id, user_id)
             await safe_edit(
                 status,
-                f"<b>Bots cleaned!</b>\n"
-                f"<code>{removed}</code> out of <code>{total}</code> removed.",
-                reply_markup=keyboard
+                f"<b>Bots cleaned!</b>\n<code>{removed}</code> out of <code>{tot}</code> removed.",
+                reply_markup=keyboard,
             )
-        finally:
+
+        spawn_task(_run_ban_cleanup(chat_id, status, bots, "Removed", _done), name="zombie_cleanup")
+        started = True
+    except Exception:
+        await cq.answer("Failed to start bot cleanup.", show_alert=True)
+    finally:
+        if not started:
             chatQueue.discard(chat_id)
             stopProcess.pop(chat_id, None)
-
-    spawn_task(_worker(), name="zombie_cleanup")
 
 @app.on_callback_query(filters.regex(r"^close_panel:"))
 async def close_panel(_: Client, cq: CallbackQuery):
@@ -396,58 +390,36 @@ async def execute_zombie_cleanup(_: Client, cq: CallbackQuery):
     if not await is_admin(cq):
         return await cq.answer("Admins only.", show_alert=True)
 
+    if not await _bot_is_admin(chat_id):
+        return await cq.answer("I need ban permissions to remove zombies.", show_alert=True)
+
     if chat_id in chatQueue:
         return await cq.answer("Already running.", show_alert=True)
 
     chatQueue.add(chat_id)
     stopProcess[chat_id] = False
+    started = False
     try:
         zombies = await scan_deleted_members(chat_id)
-    except Exception:
-        chatQueue.discard(chat_id)
-        stopProcess.pop(chat_id, None)
-        return await cq.answer("Failed to scan zombies.", show_alert=True)
+        total = len(zombies)
+        if total == 0:
+            await cq.answer("No zombies found.", show_alert=True)
+            return
 
-    total = len(zombies)
-    if total == 0:
-        chatQueue.discard(chat_id)
-        stopProcess.pop(chat_id, None)
-        return await cq.answer("No zombies found.", show_alert=True)
+        await cq.answer()
+        status = await cq.edit_message_text("<i>Starting cleanup...</i>", parse_mode=enums.ParseMode.HTML)
 
-    await cq.answer()
-    status = await cq.edit_message_text("<i>Starting cleanup...</i>", parse_mode=enums.ParseMode.HTML)
-
-    async def ban_user(uid):
-        max_retries = 3
-        for attempt in range(max_retries):
-            try:
-                await app.ban_chat_member(chat_id, uid)
-                return True
-            except FloodWait as e:
-                if attempt == max_retries - 1:
-                    return False
-                await asyncio.sleep(min(int(e.value), 60))
-            except Exception:
-                return False
-        return False
-
-    async def _worker():
-        removed = 0
-        try:
-            tasks = [ban_user(u.id) for u in zombies]
-            batch_size = 15
-            for i in range(0, len(tasks), batch_size):
-                if stopProcess.get(chat_id, False):
-                    break
-                results = await asyncio.gather(*tasks[i:i + batch_size], return_exceptions=True)
-                removed += sum(1 for r in results if r is True)
-                await safe_edit(status, f"<i>Removed {removed}/{total}...</i>")
+        async def _done(removed: int, _tot: int):
             await safe_edit(status, f"<i>Cleanup complete: <code>{removed}</code> removed.</i>")
-        finally:
+
+        spawn_task(_run_ban_cleanup(chat_id, status, zombies, "Removed", _done), name="zombie_cleanup")
+        started = True
+    except Exception:
+        await cq.answer("Failed to scan zombies.", show_alert=True)
+    finally:
+        if not started:
             chatQueue.discard(chat_id)
             stopProcess.pop(chat_id, None)
-
-    spawn_task(_worker(), name="zombie_cleanup")
 
 @app.on_callback_query(filters.regex(r"^cancel_zombies$"))
 async def cancel_zombie_cleanup(_: Client, cq: CallbackQuery):

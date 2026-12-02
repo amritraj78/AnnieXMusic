@@ -1,7 +1,8 @@
 # Authored By Certified Coders © 2025
+import contextlib
 import html
 from pyrogram import filters
-from pyrogram.enums import ChatType
+from pyrogram.enums import ChatType, ParseMode
 from pyrogram.errors import MessageNotModified
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
@@ -33,6 +34,19 @@ from AnnieXMedia.utils.inline.settings import (
 from AnnieXMedia.utils.inline.start import private_panel
 from config import BANNED_USERS, OWNER_ID
 
+
+async def _edit_settings_panel(callback: CallbackQuery, text: str, markup: InlineKeyboardMarkup) -> None:
+    try:
+        if callback.message.photo or callback.message.video:
+            await callback.edit_message_caption(caption=text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        else:
+            await callback.edit_message_text(text=text, parse_mode=ParseMode.HTML, reply_markup=markup)
+    except MessageNotModified:
+        pass
+    except Exception:
+        pass
+
+
 # ─── SETTINGS MESSAGE ──────────────────────────────────────────────
 
 @app.on_message(filters.command(["settings", "setting"]) & filters.group & ~BANNED_USERS)
@@ -42,6 +56,7 @@ async def settings_mar(client, message: Message, _):
     chat_title = html.escape(message.chat.title or "Group")
     await message.reply_text(
         _["setting_1"].format(app.mention, message.chat.id, chat_title),
+        parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(buttons),
     )
 
@@ -51,20 +66,12 @@ async def settings_mar(client, message: Message, _):
 @app.on_callback_query(filters.regex(r"^SETTINGS_BACK$") & ~BANNED_USERS)
 @languageCB
 async def settings_cb(client, callback: CallbackQuery, _):
-    try:
+    with contextlib.suppress(Exception):
         await callback.answer(_["set_cb_5"])
-    except Exception:
-        pass
     buttons = setting_markup(_)
     chat_title = html.escape(callback.message.chat.title or "Group")
     text = _["setting_1"].format(app.mention, callback.message.chat.id, chat_title)
-    markup = InlineKeyboardMarkup(buttons)
-    try:
-        if callback.message.photo or callback.message.video:
-            return await callback.edit_message_caption(caption=text, reply_markup=markup)
-        return await callback.edit_message_text(text=text, reply_markup=markup)
-    except Exception:
-        pass
+    await _edit_settings_panel(callback, text, InlineKeyboardMarkup(buttons))
 
 
 # ─── SETTINGS BACK (PRIVATE vs. GROUP) ──────────────────────────────
@@ -72,27 +79,17 @@ async def settings_cb(client, callback: CallbackQuery, _):
 @app.on_callback_query(filters.regex(r"^SETTINGS_PRIVATE_BACK$") & ~BANNED_USERS)
 @languageCB
 async def settings_back_markup(client, callback: CallbackQuery, _):
-    try:
+    with contextlib.suppress(Exception):
         await callback.answer()
-    except Exception:
-        pass
 
     if callback.message.chat.type == ChatType.PRIVATE:
-        try:
+        with contextlib.suppress(Exception):
             await app.resolve_peer(OWNER_ID)
-        except Exception:
-            pass
         buttons = private_panel(_)
         text = _["start_2"].format(callback.from_user.mention if callback.from_user else "User", app.mention)
-        markup = InlineKeyboardMarkup(buttons)
-        try:
-            if callback.message.photo or callback.message.video:
-                return await callback.edit_message_caption(caption=text, reply_markup=markup)
-            return await callback.edit_message_text(text=text, reply_markup=markup)
-        except Exception:
-            pass
-    else:
-        buttons = setting_markup(_)
+        return await _edit_settings_panel(callback, text, InlineKeyboardMarkup(buttons))
+    buttons = setting_markup(_)
+    with contextlib.suppress(MessageNotModified):
         return await callback.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(buttons))
 
 # ─── CALLBACK WITHOUT ADMIN RIGHTS ──────────────────────────────────
@@ -149,13 +146,16 @@ async def without_admin_rights(client, callback: CallbackQuery, _):
         Playtype = None if playty == "Everyone" else True
         buttons = playmode_users_markup(_, Direct, Group, Playtype)
     if command == "AUTH_SETTINGS":
-        try:
+        with contextlib.suppress(Exception):
             await callback.answer(_["set_cb_1"], show_alert=True)
-        except Exception:
-            pass
         is_non_admin = await is_nonadmin_chat(callback.message.chat.id)
         buttons = auth_users_markup(_, True) if not is_non_admin else auth_users_markup(_)
+        chat_title = html.escape(callback.message.chat.title or "Group")
+        text = _["setting_1"].format(app.mention, callback.message.chat.id, chat_title)
+        return await _edit_settings_panel(callback, text, InlineKeyboardMarkup(buttons))
     if command == "VOTE_SETTINGS":
+        with contextlib.suppress(Exception):
+            await callback.answer()
         mode = await is_skipmode(callback.message.chat.id)
         current = await get_upvote_count(callback.message.chat.id)
         buttons = vote_mode_markup(_, current, mode)
@@ -170,31 +170,31 @@ async def without_admin_rights(client, callback: CallbackQuery, _):
 @ActualAdminCB
 async def vote_count_adjust(client, callback: CallbackQuery, _):
     command = callback.matches[0].group(1)
-    
+
     if not await is_skipmode(callback.message.chat.id):
         return await callback.answer(_["setting_10"], show_alert=True)
-    
+
     current = await get_upvote_count(callback.message.chat.id)
-    
+    alert_msg = None
     if command == "DECREASE_VOTE_COUNT":
         final = current - 2
         if final < 2:
             final = 2
-            await callback.answer(_["setting_11"], show_alert=True)
+            alert_msg = _["setting_11"]
         await set_upvotes(callback.message.chat.id, final)
     else:  # INCREASE_VOTE_COUNT
         final = current + 2
         if final > 15:
             final = 15
-            await callback.answer(_["setting_12"], show_alert=True)
+            alert_msg = _["setting_12"]
         await set_upvotes(callback.message.chat.id, final)
-    
+
+    with contextlib.suppress(Exception):
+        await callback.answer(alert_msg, show_alert=bool(alert_msg))
+
     buttons = vote_mode_markup(_, final, True)
-    
-    try:
+    with contextlib.suppress(MessageNotModified):
         return await callback.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(buttons))
-    except MessageNotModified:
-        return
 
 # ─── PLAYMODE / PLAYTYPE CHANGE ─────────────────────────────────────
 
@@ -204,8 +204,10 @@ async def vote_count_adjust(client, callback: CallbackQuery, _):
 @ActualAdminCB
 async def playmode_ans(client, callback: CallbackQuery, _):
     command = callback.matches[0].group(1)
-    
+
     if command == "TOGGLE_CHANNEL_MODE":
+        with contextlib.suppress(Exception):
+            await callback.answer(_["set_cb_3"], show_alert=True)
         is_non_admin = await is_nonadmin_chat(callback.message.chat.id)
         if not is_non_admin:
             await add_nonadmin_chat(callback.message.chat.id)
@@ -218,12 +220,10 @@ async def playmode_ans(client, callback: CallbackQuery, _):
         playty = await get_playtype(callback.message.chat.id)
         Playtype = None if playty == "Everyone" else True
         buttons = playmode_users_markup(_, Direct, Group, Playtype)
-    
+
     elif command == "TOGGLE_SEARCH_MODE":
-        try:
+        with contextlib.suppress(Exception):
             await callback.answer(_["set_cb_3"], show_alert=True)
-        except Exception:
-            pass
         playmode = await get_playmode(callback.message.chat.id)
         if playmode == "Direct":
             await set_playmode(callback.message.chat.id, "Inline")
@@ -234,14 +234,12 @@ async def playmode_ans(client, callback: CallbackQuery, _):
         is_non_admin = await is_nonadmin_chat(callback.message.chat.id)
         Group = True if not is_non_admin else None
         playty = await get_playtype(callback.message.chat.id)
-        Playtype = False if playty == "Everyone" else True
+        Playtype = None if playty == "Everyone" else True
         buttons = playmode_users_markup(_, Direct, Group, Playtype)
-    
+
     elif command == "TOGGLE_PLAY_TYPE":
-        try:
+        with contextlib.suppress(Exception):
             await callback.answer(_["set_cb_3"], show_alert=True)
-        except Exception:
-            pass
         playty = await get_playtype(callback.message.chat.id)
         if playty == "Everyone":
             await set_playtype(callback.message.chat.id, "Admin")
@@ -254,11 +252,9 @@ async def playmode_ans(client, callback: CallbackQuery, _):
         is_non_admin = await is_nonadmin_chat(callback.message.chat.id)
         Group = True if not is_non_admin else None
         buttons = playmode_users_markup(_, Direct, Group, Playtype)
-    
-    try:
+
+    with contextlib.suppress(MessageNotModified):
         return await callback.edit_message_reply_markup(reply_markup=InlineKeyboardMarkup(buttons))
-    except MessageNotModified:
-        return
 
 # ─── AUTH USERS (AUTH / AUTHLIST) ─────────────────────────────────────
 
@@ -266,50 +262,57 @@ async def playmode_ans(client, callback: CallbackQuery, _):
 @ActualAdminCB
 async def authusers_mar(client, callback: CallbackQuery, _):
     command = callback.matches[0].group(1)
-    
+
     if command == "VIEW_AUTH_USERS":
         _authusers = await get_authuser_names(callback.message.chat.id)
         if not _authusers:
-            try:
+            with contextlib.suppress(Exception):
                 return await callback.answer(_["setting_4"], show_alert=True)
-            except Exception:
-                return
-        else:
-            try:
-                await callback.answer(_["set_cb_4"], show_alert=True)
-            except Exception:
-                pass
-            counter = 0
-            await callback.edit_message_text(_["auth_6"])
-            msg = _["auth_7"].format(html.escape(callback.message.chat.title or "Chat"))
-            for note in _authusers:
-                _note = await get_authuser(callback.message.chat.id, note)
-                if not isinstance(_note, dict):
-                    continue
-                user_id = _note.get("auth_user_id")
-                admin_id = _note.get("admin_id")
-                admin_name = html.escape(str(_note.get("admin_name") or "Admin"))
-                try:
-                    user_obj = await app.get_users(user_id)
-                    user_name = html.escape(str(user_obj.first_name or "User"))
-                    counter += 1
-                except Exception:
-                    continue
-                entry = f"{counter}➤ {user_name}[<code>{user_id}</code>]\n   {_['auth_8']} {admin_name}[<code>{admin_id}</code>]\n\n"
-                if len(msg) + len(entry) > 3950:
-                    msg += "<i>...list truncated</i>"
-                    break
-                msg += entry
-            upl = InlineKeyboardMarkup(
-                [[
-                    InlineKeyboardButton(text=_["BACK_BUTTON"], callback_data="AUTH_SETTINGS"),
-                    InlineKeyboardButton(text=_["CLOSE_BUTTON"], callback_data="close")
-                ]]
-            )
-            try:
-                return await callback.edit_message_text(msg, reply_markup=upl)
-            except MessageNotModified:
-                return
+            return
+        with contextlib.suppress(Exception):
+            await callback.answer(_["set_cb_4"], show_alert=True)
+        notes_data = []
+        user_ids = []
+        for note in _authusers:
+            _note = await get_authuser(callback.message.chat.id, note)
+            if not isinstance(_note, dict):
+                continue
+            uid = _note.get("auth_user_id")
+            if uid:
+                notes_data.append(_note)
+                user_ids.append(uid)
+        users_map = {}
+        for i in range(0, len(user_ids), 100):
+            with contextlib.suppress(Exception):
+                fetched = await app.get_users(user_ids[i : i + 100])
+                if not isinstance(fetched, list):
+                    fetched = [fetched]
+                for u in fetched:
+                    if u:
+                        users_map[u.id] = u
+        counter = 0
+        msg = _["auth_7"].format(html.escape(callback.message.chat.title or "Chat"))
+        for _note in notes_data:
+            user_id = _note.get("auth_user_id")
+            user_obj = users_map.get(user_id)
+            if not user_obj:
+                continue
+            counter += 1
+            user_name = html.escape(str(user_obj.first_name or "User"))
+            admin_id = _note.get("admin_id")
+            admin_name = html.escape(str(_note.get("admin_name") or "Admin"))
+            entry = f"{counter}➤ {user_name}[<code>{user_id}</code>]\n   {_['auth_8']} {admin_name}[<code>{admin_id}</code>]\n\n"
+            if len(msg) + len(entry) > 3950:
+                msg += "<i>...list truncated</i>"
+                break
+            msg += entry
+        upl = InlineKeyboardMarkup(
+            [[
+                InlineKeyboardButton(text=_["BACK_BUTTON"], callback_data="AUTH_SETTINGS"),
+                InlineKeyboardButton(text=_["CLOSE_BUTTON"], callback_data="close")
+            ]]
+        )
+        return await _edit_settings_panel(callback, msg, upl)
     
     try:
         await callback.answer(_["set_cb_3"], show_alert=True)

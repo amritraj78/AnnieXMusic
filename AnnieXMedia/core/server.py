@@ -20,6 +20,7 @@ _server = None
 _WEB_DIR = Path(__file__).resolve().parent.parent / "assets" / "web"
 _ASSET_CACHE: Dict[str, bytes] = {}
 _MAX_BODY_BYTES = 65536
+_CONN_SEM: Optional[asyncio.Semaphore] = None
 
 _STATUS_MAP = {
     200: "200 OK",
@@ -31,6 +32,7 @@ _STATUS_MAP = {
     413: "413 Payload Too Large",
     429: "429 Too Many Requests",
     500: "500 Internal Server Error",
+    501: "501 Not Implemented",
     502: "502 Bad Gateway",
     503: "503 Service Unavailable",
 }
@@ -79,9 +81,11 @@ async def _read_http_request(
         path, query_str = raw_target, ""
 
     headers: Dict[str, str] = {}
+    deadline = asyncio.get_running_loop().time() + 8.0
     for _ in range(64):
+        rem = max(0.1, deadline - asyncio.get_running_loop().time())
         try:
-            header_line = await asyncio.wait_for(reader.readline(), timeout=2.0)
+            header_line = await asyncio.wait_for(reader.readline(), timeout=min(2.0, rem))
         except (asyncio.TimeoutError, asyncio.LimitOverrunError, ValueError):
             return None
         if not header_line or header_line in (b"\r\n", b"\n", b""):
@@ -89,7 +93,12 @@ async def _read_http_request(
         decoded = header_line.decode("utf-8", errors="ignore").strip()
         if ":" in decoded:
             k, v = decoded.split(":", 1)
-            headers[k.strip().lower()] = v.strip()
+            kl = k.strip().lower()
+            vl = v.strip()
+            headers[kl] = f"{headers[kl]}, {vl}" if kl in headers else vl
+
+    if "transfer-encoding" in headers:
+        return method, "__CHUNKED_UNSUPPORTED__", query_str, headers, b""
 
     body = b""
     if "content-length" in headers:
@@ -139,6 +148,12 @@ def _send_response_bytes(
 
 
 async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+    sem = _CONN_SEM if _CONN_SEM is not None else contextlib.nullcontext()
+    async with sem:
+        await _handle_request_inner(reader, writer)
+
+
+async def _handle_request_inner(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
     try:
         parsed = await _read_http_request(reader)
         if not parsed:
@@ -160,7 +175,11 @@ async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWr
                             client_ip = cand
             headers["x-client-ip"] = client_ip
 
-        if path == "__TOO_LARGE__":
+        if path == "__CHUNKED_UNSUPPORTED__":
+            resp = _send_response_bytes(
+                501, "application/json; charset=utf-8", b'{"error":"Chunked transfer encoding not supported"}\n', method
+            )
+        elif path == "__TOO_LARGE__":
             resp = _send_response_bytes(
                 413, "application/json; charset=utf-8", b'{"error":"Payload too large"}\n', method
             )
@@ -270,7 +289,9 @@ async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWr
 
 
 async def start_web_server(port: int = None):
-    global _server
+    global _server, _CONN_SEM
+    if _CONN_SEM is None:
+        _CONN_SEM = asyncio.Semaphore(64)
     if _server is not None:
         if _server.is_serving():
             return _server

@@ -6,6 +6,8 @@ from pyrogram.errors import PeerIdInvalid, RPCError, FloodWait
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 
 from AnnieXMedia import app
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 
 def get_full_name(user):
@@ -30,28 +32,54 @@ def get_last_seen(status):
 
 
 async def _send_whois(message: Message, _retried: bool = False):
+    loading = None
+
+    async def _send_or_edit(txt: str):
+        if loading is not None:
+            try:
+                await app.edit_message_text(
+                    chat_id=message.chat.id,
+                    message_id=loading.id,
+                    text=txt,
+                    parse_mode=enums.ParseMode.HTML,
+                )
+                return
+            except Exception:
+                pass
+        await message.reply(txt, parse_mode=enums.ParseMode.HTML)
+
     try:
-        if message.reply_to_message:
-            user = message.reply_to_message.from_user
-        elif len(message.command) > 1:
+        if len(message.command) > 1:
             user = await app.get_users(message.command[1])
+            if isinstance(user, list):
+                user = user[0] if user else None
+        elif message.reply_to_message and not getattr(
+            message.reply_to_message, "forum_topic_created", None
+        ):
+            user = message.reply_to_message.from_user
         else:
             user = message.from_user
 
         if not user:
-            return await message.reply("❌ <b>ᴜɴᴀʙʟᴇ ᴛᴏ ғɪɴᴅ ᴜsᴇʀ ɪɴғᴏ.</b>")
+            return await message.reply(
+                "❌ <b>ᴜɴᴀʙʟᴇ ᴛᴏ ғɪɴᴅ ᴜsᴇʀ ɪɴғᴏ.</b>",
+                parse_mode=enums.ParseMode.HTML,
+            )
 
-        loading = await message.reply("🔍 <b>ɢᴀᴛʜᴇʀɪɴɢ ᴜsᴇʀ ɪɴғᴏ...</b>")
+        loading = await message.reply(
+            "🔍 <b>ɢᴀᴛʜᴇʀɪɴɢ ᴜsᴇʀ ɪɴғᴏ...</b>",
+            parse_mode=enums.ParseMode.HTML,
+        )
         await asyncio.sleep(0.5)
 
         chat_user = await app.get_chat(user.id)
 
         name = html.escape(get_full_name(user))
         username = f"@{html.escape(user.username)}" if user.username else "ɴ/ᴀ"
-        bio = html.escape(chat_user.bio) if chat_user.bio else "ɴᴏ ʙɪᴏ"
-        dc_id = getattr(user, "dc_id", "ɴ/ᴀ")
-        last_seen = get_last_seen(user.status)
-        lang = getattr(user, "language_code", "ɴ/ᴀ")
+        bio = html.escape(chat_user.bio) if getattr(chat_user, "bio", None) else "ɴᴏ ʙɪᴏ"
+        dc_id = html.escape(str(getattr(user, "dc_id", None) or "ɴ/ᴀ"))
+        last_seen = html.escape(get_last_seen(user.status))
+        lang = html.escape(str(getattr(user, "language_code", None) or "ɴ/ᴀ"))
 
         text = (
             f"👤 <b>ᴜsᴇʀ ɪɴғᴏ</b>\n"
@@ -88,18 +116,24 @@ async def _send_whois(message: Message, _retried: bool = False):
         )
 
     except PeerIdInvalid:
-        await message.reply("🥀 ɪ ᴄᴏᴜʟᴅɴ'ᴛ ꜰɪɴᴅ ᴛʜᴀᴛ ᴜsᴇʀ.")
+        await _send_or_edit("🥀 ɪ ᴄᴏᴜʟᴅɴ'ᴛ ꜰɪɴᴅ ᴛʜᴀᴛ ᴜsᴇʀ.")
     except FloodWait as e:
         if _retried:
-            return await message.reply(f"⏳ Rate limit exceeded. Wait {int(e.value)}s.")
+            return await _send_or_edit(f"⏳ Rate limit exceeded. Wait {int(e.value)}s.")
+        if loading is not None:
+            try:
+                await loading.delete()
+            except Exception:
+                pass
         await asyncio.sleep(min(int(e.value), 60))
         return await _send_whois(message, _retried=True)
     except RPCError as e:
-        await message.reply(f"⚠️ ʀᴘᴄ ᴇʀʀᴏʀ:\n<code>{html.escape(str(e))}</code>")
+        await _send_or_edit(f"⚠️ ʀᴘᴄ ᴇʀʀᴏʀ:\n<code>{html.escape(str(e))}</code>")
     except Exception as e:
-        await message.reply(f"🥀 ᴇʀʀᴏʀ:\n<code>{html.escape(str(e))}</code>")
+        await _send_or_edit(f"🥀 ᴇʀʀᴏʀ:\n<code>{html.escape(str(e))}</code>")
 
 
-@app.on_message(filters.command(["info", "userinfo", "whois"]))
+@app.on_message(filters.command(["info", "userinfo", "whois"]) & ~BANNED_USERS)
+@capture_err
 async def whois_handler(_, message: Message):
     return await _send_whois(message, _retried=False)

@@ -5,7 +5,7 @@ import html
 import random
 import time
 from pyrogram import filters
-from pyrogram.enums import ChatType
+from pyrogram.enums import ChatType, ParseMode
 from pyrogram.errors import MessageIdInvalid
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 from config import (
@@ -21,6 +21,7 @@ from config import (
 )
 from strings import get_string
 from AnnieXMedia import YouTube, app
+from AnnieXMedia.platforms.Telegram import tg_download_tasks
 from AnnieXMedia.core.call import AUDIO_FX_FILTERS, StreamController, get_audio_settings
 from AnnieXMedia.core.prefetch import (
     queue_smart_autoplay_track,
@@ -97,17 +98,17 @@ async def _execute_admin_action(
         if not await is_music_playing(chat_id):
             return await callback.answer(_["admin_1"], show_alert=True)
         await callback.answer()
-        await music_off(chat_id)
         await StreamController.pause_stream(chat_id)
-        await callback.message.reply_text(_["admin_2"].format(user_mention), reply_markup=close_markup(_))
+        await music_off(chat_id)
+        await callback.message.reply_text(_["admin_2"].format(user_mention), parse_mode=ParseMode.HTML, reply_markup=close_markup(_))
 
     elif command == "Resume":
         if await is_music_playing(chat_id):
             return await callback.answer(_["admin_3"], show_alert=True)
         await callback.answer()
-        await music_on(chat_id)
         await StreamController.resume_stream(chat_id)
-        await callback.message.reply_text(_["admin_4"].format(user_mention), reply_markup=close_markup(_))
+        await music_on(chat_id)
+        await callback.message.reply_text(_["admin_4"].format(user_mention), parse_mode=ParseMode.HTML, reply_markup=close_markup(_))
 
     elif command in ["Stop", "End"]:
         await callback.answer()
@@ -267,12 +268,12 @@ async def upvote_callback(client, callback: CallbackQuery):
 async def _update_stream_card(callback: CallbackQuery, text_msg: str, reply_markup=None):
     try:
         if callback.message and (callback.message.photo or callback.message.video):
-            await callback.edit_message_caption(caption=text_msg, reply_markup=reply_markup)
+            await callback.edit_message_caption(caption=text_msg, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
         else:
-            await callback.edit_message_text(text_msg, reply_markup=reply_markup)
+            await callback.edit_message_text(text_msg, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
     except Exception:
         try:
-            await callback.message.reply_text(text_msg, reply_markup=reply_markup)
+            await callback.message.reply_text(text_msg, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
         except Exception:
             pass
 
@@ -280,9 +281,11 @@ async def _update_stream_card(callback: CallbackQuery, text_msg: str, reply_mark
 async def _reply_photo_safe(target_msg, photo, caption: str, reply_markup: InlineKeyboardMarkup):
     """Send photo reply with text fallback if Telegram rejects photo media."""
     try:
-        return await target_msg.reply_photo(photo=photo, caption=caption, reply_markup=reply_markup)
+        return await target_msg.reply_photo(
+            photo=photo, caption=caption, parse_mode=ParseMode.HTML, reply_markup=reply_markup
+        )
     except Exception:
-        return await target_msg.reply_text(caption, reply_markup=reply_markup)
+        return await target_msg.reply_text(caption, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
 
 
 async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: str, user_mention: str):
@@ -292,6 +295,7 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
         return await callback.answer(_["queue_2"], show_alert=True)
 
     if command == "Skip":
+        await set_loop(chat_id, 0)
         text_msg = f"➻ sᴛʀᴇᴀᴍ sᴋɪᴩᴩᴇᴅ 🎄\n│ \n└ʙʏ : {user_mention} 🥀"
         popped = None
         try:
@@ -365,6 +369,9 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
             await StreamController.skip_stream(chat_id, new_link, video=status, image=image)
         except Exception:
             return await callback.message.reply_text(_["call_6"])
+        await music_on(chat_id)
+        if not db.get(chat_id):
+            return
         buttons = stream_markup(_, chat_id)
         img = await get_thumb(videoid)
         run = await _reply_photo_safe(
@@ -373,8 +380,9 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
             caption=_["stream_1"].format(f"https://t.me/{bot_user}?start=info_{videoid}", safe_short_title, duration, user),
             reply_markup=InlineKeyboardMarkup(buttons),
         )
-        db[chat_id][0]["mystic"] = run
-        db[chat_id][0]["markup"] = "tg"
+        if db.get(chat_id):
+            db[chat_id][0]["mystic"] = run
+            db[chat_id][0]["markup"] = "tg"
         await _update_stream_card(callback, text_msg, close_markup(_))
 
     elif "vid_" in queued:
@@ -399,6 +407,11 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
             with contextlib.suppress(Exception):
                 await mystic.edit_text(_["call_6"])
             return
+        await music_on(chat_id)
+        if not db.get(chat_id):
+            with contextlib.suppress(Exception):
+                await mystic.delete()
+            return
         if direct and chat_id in db and db[chat_id]:
             db[chat_id][0]["file"] = file_path
         buttons = stream_markup(_, chat_id)
@@ -409,8 +422,9 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
             caption=_["stream_1"].format(f"https://t.me/{bot_user}?start=info_{videoid}", safe_short_title, duration, user),
             reply_markup=InlineKeyboardMarkup(buttons),
         )
-        db[chat_id][0]["mystic"] = run
-        db[chat_id][0]["markup"] = "stream"
+        if db.get(chat_id):
+            db[chat_id][0]["mystic"] = run
+            db[chat_id][0]["markup"] = "stream"
         await _update_stream_card(callback, text_msg, close_markup(_))
         with contextlib.suppress(Exception):
             await mystic.delete()
@@ -420,6 +434,9 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
             await StreamController.skip_stream(chat_id, videoid, video=status)
         except Exception:
             return await callback.message.reply_text(_["call_6"])
+        await music_on(chat_id)
+        if not db.get(chat_id):
+            return
         buttons = stream_markup(_, chat_id)
         run = await _reply_photo_safe(
             callback.message,
@@ -427,8 +444,9 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
             caption=_["stream_2"].format(user),
             reply_markup=InlineKeyboardMarkup(buttons),
         )
-        db[chat_id][0]["mystic"] = run
-        db[chat_id][0]["markup"] = "tg"
+        if db.get(chat_id):
+            db[chat_id][0]["mystic"] = run
+            db[chat_id][0]["markup"] = "tg"
         await _update_stream_card(callback, text_msg, close_markup(_))
 
     else:
@@ -443,6 +461,9 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
             await StreamController.skip_stream(chat_id, queued, video=status, image=image)
         except Exception:
             return await callback.message.reply_text(_["call_6"])
+        await music_on(chat_id)
+        if not db.get(chat_id):
+            return
         if videoid == "telegram":
             buttons = stream_markup(_, chat_id)
             run = await _reply_photo_safe(
@@ -451,8 +472,9 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
                 caption=_["stream_1"].format(SUPPORT_CHAT, safe_short_title, duration, user),
                 reply_markup=InlineKeyboardMarkup(buttons),
             )
-            db[chat_id][0]["mystic"] = run
-            db[chat_id][0]["markup"] = "tg"
+            if db.get(chat_id):
+                db[chat_id][0]["mystic"] = run
+                db[chat_id][0]["markup"] = "tg"
         elif videoid == "soundcloud":
             buttons = stream_markup(_, chat_id)
             run = await _reply_photo_safe(
@@ -461,8 +483,9 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
                 caption=_["stream_1"].format(SUPPORT_CHAT, safe_short_title, duration, user),
                 reply_markup=InlineKeyboardMarkup(buttons),
             )
-            db[chat_id][0]["mystic"] = run
-            db[chat_id][0]["markup"] = "tg"
+            if db.get(chat_id):
+                db[chat_id][0]["mystic"] = run
+                db[chat_id][0]["markup"] = "tg"
         else:
             buttons = stream_markup(_, chat_id)
             img = await get_thumb(videoid)
@@ -472,8 +495,9 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
                 caption=_["stream_1"].format(f"https://t.me/{bot_user}?start=info_{videoid}", safe_short_title, duration, user),
                 reply_markup=InlineKeyboardMarkup(buttons),
             )
-            db[chat_id][0]["mystic"] = run
-            db[chat_id][0]["markup"] = "stream"
+            if db.get(chat_id):
+                db[chat_id][0]["mystic"] = run
+                db[chat_id][0]["markup"] = "stream"
         await _update_stream_card(callback, text_msg, close_markup(_))
 
     schedule_prefetch_next(chat_id)
@@ -499,25 +523,30 @@ async def handle_seek(callback: CallbackQuery, _, chat_id: int, command: str, us
             bet = seconds_to_min(duration_played)
             return await callback.answer(
                 f"» ʙᴏᴛ ɪs ᴜɴᴀʙʟᴇ ᴛᴏ sᴇᴇᴋ ʙᴇᴄᴀᴜsᴇ ᴛʜᴇ ᴅᴜʀᴀᴛɪᴏɴ ᴇxᴄᴇᴇᴅs.\n\n"
-                f"ᴄᴜʀʀᴇɴᴛʟʏ ᴩʟᴀʏᴇᴅ :** {bet}** ᴍɪɴᴜᴛᴇs ᴏᴜᴛ ᴏғ **{duration}** ᴍɪɴᴜᴛᴇs.",
+                f"ᴄᴜʀʀᴇɴᴛʟʏ ᴩʟᴀʏᴇᴅ : {bet} ᴍɪɴᴜᴛᴇs ᴏᴜᴛ ᴏғ {duration} ᴍɪɴᴜᴛᴇs.",
                 show_alert=True
             )
-        to_seek = duration_played - duration_to_skip + 1
+        to_seek = max(1, duration_played - duration_to_skip + 1)
     else:
         if (duration_seconds - (duration_played + duration_to_skip)) <= 10:
             bet = seconds_to_min(duration_played)
             return await callback.answer(
                 f"» ʙᴏᴛ ɪs ᴜɴᴀʙʟᴇ ᴛᴏ sᴇᴇᴋ ʙᴇᴄᴀᴜsᴇ ᴛʜᴇ ᴅᴜʀᴀᴛɪᴏɴ ᴇxᴄᴇᴇᴅs.\n\n"
-                f"ᴄᴜʀʀᴇɴᴛʟʏ ᴩʟᴀʏᴇᴅ :** {bet}** ᴍɪɴᴜᴛᴇs ᴏᴜᴛ ᴏғ **{duration}** ᴍɪɴᴜᴛᴇs.",
+                f"ᴄᴜʀʀᴇɴᴛʟʏ ᴩʟᴀʏᴇᴅ : {bet} ᴍɪɴᴜᴛᴇs ᴏᴜᴛ ᴏғ {duration} ᴍɪɴᴜᴛᴇs.",
                 show_alert=True
             )
         to_seek = duration_played + duration_to_skip + 1
     await callback.answer()
     mystic = await callback.message.reply_text(_["admin_24"])
-    if "vid_" in file_path:
+    speed_p = playing[0].get("speed_path")
+    if speed_p:
+        file_path = str(speed_p)
+    elif "vid_" in file_path:
         n, file_path = await YouTube.video(playing[0]["vidid"], True)
-        if n == 0:
+        if n == 0 or not file_path:
             return await mystic.edit_text(_["admin_22"])
+    elif "index_" in file_path:
+        file_path = playing[0]["vidid"]
     try:
         await StreamController.seek_stream(
             chat_id,
@@ -528,17 +557,58 @@ async def handle_seek(callback: CallbackQuery, _, chat_id: int, command: str, us
         )
     except Exception:
         return await mystic.edit_text(_["admin_26"])
-    if int(command) in [1, 3]:
-        db[chat_id][0]["played"] -= duration_to_skip
-    else:
-        db[chat_id][0]["played"] += duration_to_skip
-    db[chat_id][0]["played_started_at"] = time.time()
+    if db.get(chat_id) and isinstance(db[chat_id][0], dict):
+        if int(command) in [1, 3]:
+            db[chat_id][0]["played"] = max(0, duration_played - duration_to_skip)
+        else:
+            db[chat_id][0]["played"] = min(duration_seconds, duration_played + duration_to_skip)
+        db[chat_id][0]["played_started_at"] = time.time()
     seek_message = _["admin_25"].format(seconds_to_min(to_seek), user_mention)
     with contextlib.suppress(Exception):
-        await mystic.edit_text(seek_message)
+        await mystic.edit_text(seek_message, parse_mode=ParseMode.HTML)
 
 
 _markup_task: asyncio.Task | None = None
+_MARKUP_SEM = asyncio.Semaphore(5)
+
+
+async def _refresh_chat_markup(chat_id: int) -> None:
+    async with _MARKUP_SEM:
+        try:
+            if not await is_music_playing(chat_id):
+                return
+            playing = db.get(chat_id)
+            if not playing or not isinstance(playing, list) or not isinstance(playing[0], dict):
+                return
+            duration_seconds = int(playing[0].get("seconds") or 0)
+            if duration_seconds == 0:
+                return
+            mystic = playing[0].get("mystic")
+            if not mystic:
+                return
+            if chat_id in checker and mystic.id in checker[chat_id]:
+                if checker[chat_id][mystic.id] is False:
+                    return
+            try:
+                language = await get_lang(chat_id)
+                _lang = get_string(language)
+            except Exception:
+                _lang = get_string("en")
+            try:
+                buttons = stream_markup_timer(
+                    _lang,
+                    chat_id,
+                    seconds_to_min(int(playing[0].get("played") or 0)),
+                    playing[0].get("dur") or "0:00",
+                )
+                if buttons:
+                    await mystic.edit_reply_markup(reply_markup=InlineKeyboardMarkup(buttons))
+            except MessageIdInvalid:
+                playing[0]["mystic"] = None
+            except Exception:
+                return
+        except Exception:
+            return
 
 
 async def markup_timer():
@@ -551,42 +621,11 @@ async def markup_timer():
         except Exception:
             await asyncio.sleep(4)
             continue
-        for chat_id in active_chats:
-            try:
-                if not await is_music_playing(chat_id):
-                    continue
-                playing = db.get(chat_id)
-                if not playing or not isinstance(playing, list) or not isinstance(playing[0], dict):
-                    continue
-                duration_seconds = int(playing[0].get("seconds") or 0)
-                if duration_seconds == 0:
-                    continue
-                mystic = playing[0].get("mystic")
-                if not mystic:
-                    continue
-                if chat_id in checker and mystic.id in checker[chat_id]:
-                    if checker[chat_id][mystic.id] is False:
-                        continue
-                try:
-                    language = await get_lang(chat_id)
-                    _lang = get_string(language)
-                except Exception:
-                    _lang = get_string("en")
-                try:
-                    buttons = stream_markup_timer(
-                        _lang,
-                        chat_id,
-                        seconds_to_min(int(playing[0].get("played") or 0)),
-                        playing[0].get("dur") or "0:00",
-                    )
-                    if buttons:
-                        await mystic.edit_reply_markup(reply_markup=InlineKeyboardMarkup(buttons))
-                except MessageIdInvalid:
-                    playing[0]["mystic"] = None
-                except Exception:
-                    continue
-            except Exception:
-                continue
+        if active_chats:
+            await asyncio.gather(
+                *(_refresh_chat_markup(cid) for cid in active_chats),
+                return_exceptions=True,
+            )
 
 
 def ensure_markup_timer_running() -> bool:
@@ -624,16 +663,19 @@ async def close_menu(_, query: CallbackQuery):
 @app.on_callback_query(filters.regex("stop_downloading") & ~BANNED_USERS)
 @ActualAdminCB
 async def stop_download(_, query: CallbackQuery, _lang):
-    task = lyrical.get(query.message.id)
+    task = tg_download_tasks.get(query.message.id) or lyrical.get(query.message.id)
     if not task:
         return await query.answer(_lang["tg_4"], show_alert=True)
     if task.done() or task.cancelled():
         return await query.answer(_lang["tg_5"], show_alert=True)
     try:
         task.cancel()
+        tg_download_tasks.pop(query.message.id, None)
         lyrical.pop(query.message.id, None)
         await query.answer(_lang["tg_6"], show_alert=True)
         user_mention = query.from_user.mention if query.from_user else "Admin"
-        return await query.edit_message_text(_lang["tg_7"].format(user_mention))
+        return await query.edit_message_text(
+            _lang["tg_7"].format(user_mention), parse_mode=ParseMode.HTML
+        )
     except Exception:
         return await query.answer(_lang["tg_8"], show_alert=True)

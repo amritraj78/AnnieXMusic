@@ -1,15 +1,18 @@
 # Authored By Certified Coders © 2025
 from datetime import datetime
 import html
+import io
 import aiohttp
 from pyrogram import Client, filters, enums
 from pyrogram.types import Message
-from config import BOT_USERNAME
+from config import BANNED_USERS, BOT_USERNAME
 from AnnieXMedia import app
 from AnnieXMedia.core.http_pool import get_http_session
+from AnnieXMedia.utils.errors import capture_err
 
 
-@app.on_message(filters.command("write"))
+@app.on_message(filters.command("write") & ~BANNED_USERS)
+@capture_err
 async def handwrite(_, message: Message):
     replied_txt = (message.reply_to_message.text or message.reply_to_message.caption) if message.reply_to_message else None
     if replied_txt:
@@ -21,13 +24,15 @@ async def handwrite(_, message: Message):
         text = parts[1]
     else:
         return await message.reply_text(
-            "❌ Please provide some text to write.\n\nUse `/write your message` or reply to a message.",
-            parse_mode=enums.ParseMode.MARKDOWN
+            "❌ Please provide some text to write.\n\nUse <code>/write your message</code> or reply to a message.",
+            parse_mode=enums.ParseMode.HTML,
         )
 
     text = text[:500]
     msg = await message.reply_text("✍️ Please wait...\nWriting your text...")
 
+    img_buf = None
+    image_url = None
     try:
         client = await get_http_session()
         async with client.get(
@@ -37,11 +42,17 @@ async def handwrite(_, message: Message):
         ) as response:
             if response.status != 200:
                 raise Exception(f"API Error {response.status}")
+            ctype = (response.headers.get("Content-Type") or "").lower()
             image_url = str(response.url)
+            if "image/" in ctype:
+                raw = await response.content.read(5 * 1024 * 1024 + 1)
+                if len(raw) <= 5 * 1024 * 1024 and raw:
+                    img_buf = io.BytesIO(raw)
+                    img_buf.name = "write.jpg"
     except Exception:
         return await msg.edit(
             "❌ Failed to generate handwritten text. Try again later.",
-            parse_mode=enums.ParseMode.MARKDOWN
+            parse_mode=enums.ParseMode.HTML,
         )
 
     user_mention = message.from_user.mention if message.from_user else "User"
@@ -59,23 +70,27 @@ async def handwrite(_, message: Message):
 
     try:
         await message.reply_photo(
-            photo=image_url,
+            photo=img_buf if img_buf is not None else image_url,
             caption=caption,
             parse_mode=enums.ParseMode.HTML,
         )
     except Exception:
         await message.reply_text(
-            f"{caption}\n\n{html.escape(image_url)}",
+            f"{caption}\n\n{html.escape(image_url or '')}",
             parse_mode=enums.ParseMode.HTML,
         )
+    finally:
+        if img_buf is not None:
+            img_buf.close()
 
 
-@app.on_message(filters.command("day"))
+@app.on_message(filters.command("day") & ~BANNED_USERS)
+@capture_err
 async def date_to_day_command(client: Client, message: Message):
     if len(message.command) < 2:
         return await message.reply_text(
-            "❌ Please provide a date in this format: `/day 1947-08-15`",
-            parse_mode=enums.ParseMode.MARKDOWN
+            "❌ Please provide a date in this format: <code>/day 1947-08-15</code>",
+            parse_mode=enums.ParseMode.HTML,
         )
 
     input_date = message.command[1].strip()
@@ -84,11 +99,11 @@ async def date_to_day_command(client: Client, message: Message):
         day_of_week = date_object.strftime("%A")
 
         await message.reply_text(
-            f"📆 The day of the week for `{input_date}` is **{day_of_week}**.",
-            parse_mode=enums.ParseMode.MARKDOWN
+            f"📆 The day of the week for <code>{html.escape(input_date)}</code> is <b>{day_of_week}</b>.",
+            parse_mode=enums.ParseMode.HTML,
         )
     except ValueError:
         await message.reply_text(
-            "❌ Invalid date format. Please use: `/day YYYY-MM-DD`",
-            parse_mode=enums.ParseMode.MARKDOWN
+            "❌ Invalid date format. Please use: <code>/day YYYY-MM-DD</code>",
+            parse_mode=enums.ParseMode.HTML,
         )

@@ -3,6 +3,12 @@ import json
 import subprocess
 
 def get_readable_time(seconds: int) -> str:
+    try:
+        seconds = max(0, int(seconds))
+    except (TypeError, ValueError):
+        return "0s"
+    if seconds == 0:
+        return "0s"
     count = 0
     ping_time = ""
     time_list = []
@@ -11,12 +17,14 @@ def get_readable_time(seconds: int) -> str:
         count += 1
         if count < 3:
             remainder, result = divmod(seconds, 60)
-        else:
+        elif count == 3:
             remainder, result = divmod(seconds, 24)
-        if seconds == 0 and remainder == 0:
-            break
+        else:
+            remainder, result = 0, seconds
         time_list.append(int(result))
         seconds = int(remainder)
+        if seconds == 0:
+            break
     for i in range(len(time_list)):
         time_list[i] = str(time_list[i]) + time_suffix_list[i]
     if len(time_list) == 4:
@@ -58,10 +66,17 @@ async def alpha_to_int(user_id_alphabet: str) -> int:
     return user_id
 
 
+_TIME_WEIGHTS = (1, 60, 3600, 86400)
+
+
 def time_to_seconds(time):
     try:
-        stringt = str(time)
-        return sum(int(float(x)) * 60**i for i, x in enumerate(reversed(stringt.split(":"))))
+        parts = str(time).strip().split(":")
+        return sum(
+            int(float(x)) * _TIME_WEIGHTS[i]
+            for i, x in enumerate(reversed(parts))
+            if i < len(_TIME_WEIGHTS)
+        )
     except Exception:
         return 0
 
@@ -125,6 +140,7 @@ def check_duration(file_path):
         "json",
         "-show_format",
         "-show_streams",
+        "-i",
         file_path,
     ]
 
@@ -139,12 +155,16 @@ def check_duration(file_path):
         _json = json.loads(out)
 
         if "format" in _json and "duration" in _json["format"]:
-            return float(_json["format"]["duration"])
+            raw = str(_json["format"]["duration"]).strip()
+            if raw and raw.upper() != "N/A":
+                return float(raw)
 
         if "streams" in _json:
             for s in _json["streams"]:
                 if "duration" in s:
-                    return float(s["duration"])
+                    raw = str(s["duration"]).strip()
+                    if raw and raw.upper() != "N/A":
+                        return float(raw)
     except Exception:
         pass
 

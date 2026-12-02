@@ -125,7 +125,7 @@ def find_local_media(vidid: str, is_video: bool = False) -> Optional[str]:
         exts = ("mp4", "mkv", "webm")
         candidates = [os.path.join(DOWNLOAD_DIR, f"{vidid}.v.{ext}") for ext in exts]
     else:
-        exts = ("mp3", "m4a", "webm", "ogg", "mp4", "mkv")
+        exts = ("mp3", "m4a", "webm", "ogg", "opus", "mp4", "mkv")
         candidates = [os.path.join(DOWNLOAD_DIR, f"{vidid}.{ext}") for ext in exts]
     for path in candidates:
         try:
@@ -175,9 +175,9 @@ async def download_from_tg_cache(vidid: str, is_video: bool = False, title: str 
             return None
 
     result_path: Optional[str] = None
-    ext = sanitize_ext(doc.get("ext") or ("mp4" if is_video else "webm"))
-    if ext == "bin":
-        ext = "mp4" if is_video else "webm"
+    allowed_exts = ("mp4", "mkv", "webm") if is_video else ("mp3", "m4a", "webm", "ogg", "opus", "mp4", "mkv")
+    default_ext = "mp4" if is_video else "webm"
+    ext = sanitize_ext(doc.get("ext") or default_ext, allowed=allowed_exts, default=default_ext)
     suffix = ".v" if is_video else ""
     final_path = os.path.join(DOWNLOAD_DIR, f"{vid}{suffix}.{ext}")
     part_path = f"{final_path}.tgpart"
@@ -282,10 +282,13 @@ async def _upload_worker(
             )
 
         try:
-            sent = await _send()
+            sent = await asyncio.wait_for(_send(), timeout=180.0)
         except FloodWait as e:
-            await asyncio.sleep(min(int(e.value), 30))
-            sent = await _send()
+            wait_s = int(getattr(e, "value", 0) or 0)
+            if wait_s > 30:
+                return
+            await asyncio.sleep(max(1, wait_s))
+            sent = await asyncio.wait_for(_send(), timeout=180.0)
 
         media = getattr(sent, "video", None) if is_video else (getattr(sent, "audio", None) or getattr(sent, "document", None))
         file_id = getattr(media, "file_id", None) if media else None

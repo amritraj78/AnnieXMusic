@@ -1,14 +1,17 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import html
 import os
 import aiohttp
 import aiofiles
 
-from config import DEEP_API
+from config import BANNED_USERS, DEEP_API
 from AnnieXMedia import app
 from AnnieXMedia.utils.downloader import get_http_session
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.security import fetch_url_limited, redact_secrets
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 
 _MAX_IMAGE_BYTES = 25 * 1024 * 1024
@@ -53,13 +56,14 @@ async def post_data(url: str, data: dict, headers: dict):
         return await resp.json(content_type=None)
 
 
-@app.on_message(filters.command("upscale"))
+@app.on_message(filters.command("upscale") & ~BANNED_USERS)
+@capture_err
 async def upscale_image(_, message: Message):
     if not DEEP_API:
         return await message.reply_text("🚫 Missing DeepAI API key.")
 
     reply = message.reply_to_message
-    if not reply or not reply.photo:
+    if not reply or getattr(reply, "forum_topic_created", None) or not reply.photo:
         return await message.reply_text("📎 Please reply to an image.")
 
     status = await message.reply_text("🔄 Upscaling image...")
@@ -68,6 +72,8 @@ async def upscale_image(_, message: Message):
         local_path = await reply.download()
         if not local_path or not os.path.exists(local_path):
             return await status.edit("❌ Failed to download image.")
+        if os.path.getsize(local_path) > _MAX_IMAGE_BYTES:
+            return await status.edit("❌ Image exceeds 25 MB limit.")
         resp = await post_file(
             "https://api.deepai.org/api/torch-srgan",
             local_path,
@@ -75,7 +81,7 @@ async def upscale_image(_, message: Message):
         )
 
         image_url = resp.get("output_url") if isinstance(resp, dict) else None
-        if not image_url:
+        if not isinstance(image_url, str) or not image_url.startswith(("http://", "https://")):
             return await status.edit("❌ Upscale request failed.")
 
         final_path = await download_from_url(local_path, image_url)
@@ -89,8 +95,8 @@ async def upscale_image(_, message: Message):
         await message.reply_document(final_path)
 
     except Exception as e:
-        safe_err = redact_secrets(str(e)).replace("`", "'")
-        await status.edit(f"⚠️ Error: `{safe_err}`")
+        safe_err = html.escape(redact_secrets(str(e)))
+        await status.edit(f"⚠️ Error: <code>{safe_err}</code>", parse_mode=ParseMode.HTML)
     finally:
         if local_path and os.path.exists(local_path):
             try:
@@ -99,12 +105,15 @@ async def upscale_image(_, message: Message):
                 pass
 
 
-@app.on_message(filters.command("getdraw"))
+@app.on_message(filters.command("getdraw") & ~BANNED_USERS)
+@capture_err
 async def draw_image(_, message: Message):
     if not DEEP_API:
         return await message.reply_text("🚫 DeepAI API key is missing.")
 
     reply = message.reply_to_message
+    if reply and getattr(reply, "forum_topic_created", None):
+        reply = None
     query = None
 
     if reply and (reply.text or reply.caption):
@@ -130,7 +139,7 @@ async def draw_image(_, message: Message):
         )
 
         image_url = resp.get("output_url") if isinstance(resp, dict) else None
-        if not image_url:
+        if not isinstance(image_url, str) or not image_url.startswith(("http://", "https://")):
             return await status.edit("❌ Failed to generate image.")
 
         final_path = await download_from_url(temp_path, image_url)
@@ -141,16 +150,15 @@ async def draw_image(_, message: Message):
             await status.delete()
         except Exception:
             pass
-        safe_q = query[:900].replace("`", "'")
-        safe_cap = f"`{safe_q}`"
+        safe_cap = f"<code>{html.escape(query[:900])}</code>"
         try:
-            await message.reply_photo(final_path, caption=safe_cap)
+            await message.reply_photo(final_path, caption=safe_cap, parse_mode=ParseMode.HTML)
         except Exception:
-            await message.reply_document(final_path, caption=safe_cap)
+            await message.reply_document(final_path, caption=safe_cap, parse_mode=ParseMode.HTML)
 
     except Exception as e:
-        safe_err = redact_secrets(str(e)).replace("`", "'")
-        await status.edit(f"⚠️ Error: `{safe_err}`")
+        safe_err = html.escape(redact_secrets(str(e)))
+        await status.edit(f"⚠️ Error: <code>{safe_err}</code>", parse_mode=ParseMode.HTML)
     finally:
         if os.path.exists(temp_path):
             try:

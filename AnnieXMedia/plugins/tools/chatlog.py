@@ -1,15 +1,18 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import html
 import random
 import urllib.parse
 from pyrogram import filters, errors, types
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
 from typing import Optional
 
-from config import LOGGER_ID
+from config import BOT_USERNAME, LOGGER_ID
 from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.utils.database import add_served_chat
+from AnnieXMedia.utils.errors import capture_err
 
 _LOGGER = LOGGER(__name__)
 
@@ -43,13 +46,14 @@ async def _ensure_bot_info() -> None:
             _LOGGER.warning("Failed to get bot info: %s", e)
 
 async def safe_send_photo(chat_id, photo, caption, reply_markup=None, max_retries=3):
-    safe_caption = (caption or "")[:1024]
+    safe_caption = caption or ""
     for attempt in range(max_retries):
         try:
             return await app.send_photo(
                 chat_id=chat_id,
                 photo=photo,
                 caption=safe_caption,
+                parse_mode=ParseMode.HTML,
                 reply_markup=reply_markup
             )
         except errors.FloodWait as e:
@@ -58,7 +62,8 @@ async def safe_send_photo(chat_id, photo, caption, reply_markup=None, max_retrie
             return await app.send_photo(
                 chat_id=chat_id,
                 photo=photo,
-                caption=safe_caption
+                caption=safe_caption,
+                parse_mode=ParseMode.HTML,
             )
         except Exception as e:
             if attempt == max_retries - 1:
@@ -67,6 +72,7 @@ async def safe_send_photo(chat_id, photo, caption, reply_markup=None, max_retrie
             await asyncio.sleep(1)
 
 @app.on_message(filters.new_chat_members)
+@capture_err
 async def join_watcher(_, message: Message):
     try:
         await _ensure_bot_info()
@@ -101,16 +107,22 @@ async def join_watcher(_, message: Message):
             except Exception:
                 pass
 
-            safe_title = (chat.title or "Unknown").replace("`", "'")
+            safe_title = html.escape((chat.title or "Unknown")[:150])
+            chat_user = f"@{html.escape(chat.username)}" if chat.username else "Private"
+            link_html = (
+                f'<a href="{html.escape(invite_link)}">ᴄʟɪᴄᴋ ʜᴇʀᴇ</a>'
+                if _is_valid_url(invite_link)
+                else "Unavailable"
+            )
             caption = (
-                "📝 **ᴍᴜsɪᴄ ʙᴏᴛ ᴀᴅᴅᴇᴅ ɪɴ ᴀ ɴᴇᴡ ɢʀᴏᴜᴘ**\n\n"
+                "📝 <b>ᴍᴜsɪᴄ ʙᴏᴛ ᴀᴅᴅᴇᴅ ɪɴ ᴀ ɴᴇᴡ ɢʀᴏᴜᴘ</b>\n\n"
                 "❅─────✧❅✦❅✧─────❅\n\n"
-                f"📌 **ᴄʜᴀᴛ ɴᴀᴍᴇ:** `{safe_title}`\n"
-                f"🍂 **ᴄʜᴀᴛ ɪᴅ:** `{chat.id}`\n"
-                f"🔐 **ᴄʜᴀᴛ ᴜsᴇʀɴᴀᴍᴇ:** @{chat.username if chat.username else 'Private'}\n"
-                f"🛰 **ᴄʜᴀᴛ ʟɪɴᴋ:** [ᴄʟɪᴄᴋ ʜᴇʀᴇ]({invite_link or 'https://t.me/'})\n"
-                f"📈 **ɢʀᴏᴜᴘ ᴍᴇᴍʙᴇʀs:** `{member_count}`\n"
-                f"🤔 **ᴀᴅᴅᴇᴅ ʙʏ:** {message.from_user.mention if message.from_user else 'Unknown'}"
+                f"📌 <b>ᴄʜᴀᴛ ɴᴀᴍᴇ:</b> <code>{safe_title}</code>\n"
+                f"🍂 <b>ᴄʜᴀᴛ ɪᴅ:</b> <code>{chat.id}</code>\n"
+                f"🔐 <b>ᴄʜᴀᴛ ᴜsᴇʀɴᴀᴍᴇ:</b> {chat_user}\n"
+                f"🛰 <b>ᴄʜᴀᴛ ʟɪɴᴋ:</b> {link_html}\n"
+                f"📈 <b>ɢʀᴏᴜᴘ ᴍᴇᴍʙᴇʀs:</b> <code>{member_count}</code>\n"
+                f"🤔 <b>ᴀᴅᴅᴇᴅ ʙʏ:</b> {message.from_user.mention if message.from_user else 'Unknown'}"
             )
 
             reply_markup = None
@@ -129,6 +141,7 @@ async def join_watcher(_, message: Message):
         _LOGGER.warning("Error in join_watcher: %s", e)
 
 @app.on_message(filters.left_chat_member)
+@capture_err
 async def on_left_chat_member(_, message: Message):
     try:
         await _ensure_bot_info()
@@ -138,22 +151,23 @@ async def on_left_chat_member(_, message: Message):
         if not message.left_chat_member or message.left_chat_member.id != BOT_ID:
             return
 
-        remover = message.from_user.mention if message.from_user else "**ᴜɴᴋɴᴏᴡɴ ᴜsᴇʀ**"
+        remover = message.from_user.mention if message.from_user else "<b>ᴜɴᴋɴᴏᴡɴ ᴜsᴇʀ</b>"
         chat = message.chat
-        safe_title = (chat.title or "Unknown").replace("`", "'")
+        safe_title = html.escape((chat.title or "Unknown")[:150])
+        bot_u = html.escape(BOT_INFO.username or app.username or BOT_USERNAME or "")
 
         text = (
-            "✫ **<u>#ʟᴇғᴛ_ɢʀᴏᴜᴘ</u>** ✫\n\n"
-            f"📌 **ᴄʜᴀᴛ ɴᴀᴍᴇ:** `{safe_title}`\n"
-            f"🆔 **ᴄʜᴀᴛ ɪᴅ:** `{chat.id}`\n"
-            f"👤 **ʀᴇᴍᴏᴠᴇᴅ ʙʏ:** {remover}\n"
-            f"🤖 **ʙᴏᴛ:** @{BOT_INFO.username}"
-        )[:4096]
+            "✫ <b><u>#ʟᴇғᴛ_ɢʀᴏᴜᴘ</u></b> ✫\n\n"
+            f"📌 <b>ᴄʜᴀᴛ ɴᴀᴍᴇ:</b> <code>{safe_title}</code>\n"
+            f"🆔 <b>ᴄʜᴀᴛ ɪᴅ:</b> <code>{chat.id}</code>\n"
+            f"👤 <b>ʀᴇᴍᴏᴠᴇᴅ ʙʏ:</b> {remover}\n"
+            f"🤖 <b>ʙᴏᴛ:</b> @{bot_u}"
+        )
 
         max_retries = 3
         for attempt in range(max_retries):
             try:
-                await app.send_message(LOGGER_ID, text)
+                await app.send_message(LOGGER_ID, text, parse_mode=ParseMode.HTML)
                 break
             except errors.FloodWait as e:
                 await asyncio.sleep(min(int(e.value), 60) + 1)

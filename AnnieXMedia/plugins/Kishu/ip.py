@@ -1,21 +1,25 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 import ipaddress
 import os
 import aiohttp
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, LinkPreviewOptions
 from AnnieXMedia import app
 from AnnieXMedia.utils.downloader import get_http_session
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
-IPINFO_TOKEN = os.getenv("IPINFO_TOKEN", "6274faab58da61")
-IPQUALITYSCORE_API_KEY = os.getenv("IPQUALITYSCORE_API_KEY", "952ztTq41AxoXam43pStVjVNcEjo1ntQ")
+IPINFO_TOKEN = os.getenv("IPINFO_TOKEN", "").strip()
+IPQUALITYSCORE_API_KEY = os.getenv("IPQUALITYSCORE_API_KEY", "").strip()
 
 # ---------- Helpers ----------
 
 def _flag_emoji(country_code: str | None) -> str:
-    if not country_code or len(country_code) != 2:
+    if not country_code or len(country_code) != 2 or not country_code.isascii() or not country_code.isalpha():
         return "🏳️"
     cc = country_code.upper()
     return "".join(chr(0x1F1E6 + ord(c) - 65) for c in cc)
@@ -111,35 +115,48 @@ def _build_card(ip: str, info: dict, score: int | None) -> tuple[str, InlineKeyb
 # ---------- API Calls (async) ----------
 
 async def fetch_ipinfo(session: aiohttp.ClientSession, ip: str) -> dict | None:
-    url = f"https://ipinfo.io/{ip}?token={IPINFO_TOKEN}"
+    token = os.getenv("IPINFO_TOKEN", IPINFO_TOKEN).strip()
+    url = f"https://ipinfo.io/{ip}/json"
+    params = {"token": token} if token else None
     try:
-        async with session.get(url, timeout=aiohttp.ClientTimeout(total=10)) as r:
+        async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=10)) as r:
             if r.status == 200:
-                return await r.json()
+                data = await r.json(content_type=None)
+                return data if isinstance(data, dict) else None
     except Exception:
         pass
     return None
 
 async def fetch_ipqs(session: aiohttp.ClientSession, ip: str) -> int | None:
-    url = f"https://ipqualityscore.com/api/json/ip/{IPQUALITYSCORE_API_KEY}/{ip}"
+    api_key = os.getenv("IPQUALITYSCORE_API_KEY", IPQUALITYSCORE_API_KEY).strip()
+    if not api_key:
+        return None
+    url = f"https://ipqualityscore.com/api/json/ip/{api_key}/{ip}"
     try:
         async with session.get(url, timeout=aiohttp.ClientTimeout(total=12)) as r:
             if r.status == 200:
-                data = await r.json()
-                fs = data.get("fraud_score")
-                return int(fs) if isinstance(fs, (int, float, str)) and str(fs).isdigit() else None
+                data = await r.json(content_type=None)
+                fs = data.get("fraud_score") if isinstance(data, dict) else None
+                if fs is None or isinstance(fs, bool):
+                    return None
+                try:
+                    return max(0, min(100, int(float(fs))))
+                except (TypeError, ValueError):
+                    return None
     except Exception:
         pass
     return None
 
 # ---------- Command ----------
 
-@app.on_message(filters.command(["ip"]))
+@app.on_message(filters.command(["ip"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
+@capture_err
 async def ip_info_and_score(_, message):
     if len(message.command) != 2:
         await message.reply_text(
             "Please provide an IP address.\n"
             "Example: <code>/ip 8.8.8.8</code>",
+            parse_mode=ParseMode.HTML,
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
         return
@@ -153,6 +170,7 @@ async def ip_info_and_score(_, message):
             await message.reply_text(
                 "That looks like a <b>non-routable</b> or <b>private</b> address. "
                 "Please provide a public IP.",
+                parse_mode=ParseMode.HTML,
                 link_preview_options=LinkPreviewOptions(is_disabled=True),
             )
             return
@@ -161,11 +179,12 @@ async def ip_info_and_score(_, message):
         await message.reply_text(
             "Invalid IP format. Please provide a valid IPv4 or IPv6 address.\n"
             "Example: <code>/ip 1.1.1.1</code>",
+            parse_mode=ParseMode.HTML,
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
         return
 
-    wait_msg = await message.reply_text("Analyzing IP… <i>fetching intelligence</i> 🔍")
+    wait_msg = await message.reply_text("Analyzing IP… <i>fetching intelligence</i> 🔍", parse_mode=ParseMode.HTML)
 
     session = await get_http_session()
     ipinfo, score = await asyncio.gather(
@@ -174,14 +193,17 @@ async def ip_info_and_score(_, message):
     )
 
     if not ipinfo and score is None:
-        await wait_msg.edit_text(
-            "Unable to fetch details for the provided IP at the moment. Please try again later."
-        )
+        with contextlib.suppress(Exception):
+            await wait_msg.edit_text(
+                "Unable to fetch details for the provided IP at the moment. Please try again later."
+            )
         return
 
     text, keyboard = _build_card(ip_norm, ipinfo or {}, score)
-    await wait_msg.edit_text(
-        text,
-        reply_markup=keyboard,
-        link_preview_options=LinkPreviewOptions(is_disabled=True),
-    )
+    with contextlib.suppress(Exception):
+        await wait_msg.edit_text(
+            text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=keyboard,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )

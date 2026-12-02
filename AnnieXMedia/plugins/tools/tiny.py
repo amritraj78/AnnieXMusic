@@ -1,13 +1,18 @@
 # Authored By Certified Coders © 2025
 import os
 import asyncio
+import html
 import subprocess
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 _LOGGER = LOGGER(__name__)
 _MAX_STICKER_BYTES = 20 * 1024 * 1024
+_MAX_IMAGE_PIXELS = 25_000_000
 
 
 def _cleanup_tiny(*paths: str | None) -> None:
@@ -44,7 +49,12 @@ def _process_tiny_image(ik: str, base_bg_path: str, out_file: str) -> bool:
                 im = frame_orig.convert("RGBA")
         else:
             with Image.open(ik) as img_orig:
+                if (img_orig.width * img_orig.height) > _MAX_IMAGE_PIXELS:
+                    return False
                 im = img_orig.convert("RGBA")
+
+        if (im.width * im.height) > _MAX_IMAGE_PIXELS:
+            return False
 
         z, d = im.size
         if z == d:
@@ -80,9 +90,12 @@ def _process_tiny_image(ik: str, base_bg_path: str, out_file: str) -> bool:
                 pass
 
 
-@app.on_message(filters.command("tiny"))
+@app.on_message(filters.command("tiny") & ~BANNED_USERS)
+@capture_err
 async def tiny_sticker(client, message):
     reply = message.reply_to_message
+    if reply and getattr(reply, "forum_topic_created", None):
+        reply = None
     if not (reply and reply.sticker):
         return await message.reply("Please reply to a sticker")
     if reply.sticker.is_animated:
@@ -99,6 +112,8 @@ async def tiny_sticker(client, message):
         ik = await app.download_media(reply)
         if not ik or not os.path.exists(ik):
             return await kontol.edit_text("❌ Failed to download sticker.")
+        if os.path.getsize(ik) > _MAX_STICKER_BYTES:
+            return await kontol.edit_text("❌ Sticker exceeds 20MB limit.")
 
         base_png = "AnnieXMedia/assets/tiny.png"
         if not os.path.exists(base_png):
@@ -112,7 +127,10 @@ async def tiny_sticker(client, message):
             await kontol.edit_text("❌ Failed to process sticker.")
 
     except Exception as e:
-        await kontol.edit_text(f"❌ Error: {e}")
+        await kontol.edit_text(
+            f"❌ Error: <code>{html.escape(str(e))}</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
     finally:
         await asyncio.to_thread(_cleanup_tiny, ik, out_file)

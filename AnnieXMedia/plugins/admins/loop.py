@@ -1,15 +1,18 @@
 # Authored By Certified Coders © 2025
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 
 from AnnieXMedia import app
 from AnnieXMedia.utils.database import get_loop, set_loop
 from AnnieXMedia.utils.decorators import AdminRightsCheck
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.inline import close_markup
 from config import BANNED_USERS
 
 
 @app.on_message(filters.command(["loop", "cloop"]) & filters.group & ~BANNED_USERS)
+@capture_err
 @AdminRightsCheck
 async def admins(cli, message: Message, _, chat_id):
     usage = _["admin_17"]
@@ -17,7 +20,7 @@ async def admins(cli, message: Message, _, chat_id):
         return await message.reply_text(usage)
     state = message.command[1].strip()
     user_mention = message.from_user.mention if message.from_user else "Admin"
-    if state.isnumeric():
+    if state.isascii() and state.isdigit():
         state = int(state)
         if 1 <= state <= 10:
             got = await get_loop(chat_id)
@@ -28,6 +31,7 @@ async def admins(cli, message: Message, _, chat_id):
             await set_loop(chat_id, state)
             return await message.reply_text(
                 text=_["admin_18"].format(state, user_mention),
+                parse_mode=ParseMode.HTML,
                 reply_markup=close_markup(_),
             )
         else:
@@ -36,12 +40,14 @@ async def admins(cli, message: Message, _, chat_id):
         await set_loop(chat_id, 10)
         return await message.reply_text(
             text=_["admin_18"].format(10, user_mention),
+            parse_mode=ParseMode.HTML,
             reply_markup=close_markup(_),
         )
     elif state.lower() == "disable":
         await set_loop(chat_id, 0)
         return await message.reply_text(
             _["admin_19"].format(user_mention),
+            parse_mode=ParseMode.HTML,
             reply_markup=close_markup(_),
         )
     else:

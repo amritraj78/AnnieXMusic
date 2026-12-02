@@ -1,9 +1,10 @@
 # Authored By Certified Coders © 2025
 from functools import wraps
+import html
 from typing import Callable, Awaitable, Any
 
 from pyrogram import Client
-from pyrogram.enums import ChatMemberStatus, ChatType
+from pyrogram.enums import ChatMemberStatus, ChatType, ParseMode
 from pyrogram.types import Message
 
 from AnnieXMedia.misc import COMMANDERS
@@ -47,8 +48,11 @@ def admin_required(*privileges: str):
                     )
 
             if not allowed:
-                missing = ", ".join(privileges) or "admin"
-                return await message.reply_text(f"You lack `{missing}` permission.")
+                missing = html.escape(", ".join(privileges) or "admin")
+                return await message.reply_text(
+                    f"You lack <code>{missing}</code> permission.",
+                    parse_mode=ParseMode.HTML,
+                )
             return await func(client, message, *a, **kw)
 
         return wrapper
@@ -76,7 +80,9 @@ def _require_bot_priv(flag: str, friendly: str):
             )
             if not (is_owner or has_priv):
                 return await message.reply_text(
-                    f"I don’t have the right **{friendly}** in **{message.chat.title or 'this chat'}**."
+                    f"I don’t have the right <b>{html.escape(friendly)}</b> in "
+                    f"<b>{html.escape(message.chat.title or 'this chat')}</b>.",
+                    parse_mode=ParseMode.HTML,
                 )
             return await func(client, message, *a, **kw)
 

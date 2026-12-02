@@ -1,8 +1,10 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.errors import FloodWait
 from pyrogram.types import Message
 
@@ -10,19 +12,20 @@ from AnnieXMedia import app
 from AnnieXMedia.misc import SUDOERS
 from AnnieXMedia.utils import get_readable_time
 from AnnieXMedia.utils.database import (
-    add_banned_user,
-    get_banned_count,
-    get_banned_users,
+    add_gban_user,
+    get_gbanned,
     get_served_chats,
-    is_banned_user,
-    remove_banned_user,
+    is_gbanned_user,
+    remove_gban_user,
 )
 from AnnieXMedia.utils.decorators.language import language
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.extraction import extract_user
 from config import BANNED_USERS
 
 
-@app.on_message(filters.command(["gban", "globalban"]) & SUDOERS)
+@app.on_message(filters.command(["gban", "globalban"]) & SUDOERS & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @language
 async def global_ban(client, message: Message, _):
     if not message.reply_to_message:
@@ -39,17 +42,16 @@ async def global_ban(client, message: Message, _):
         return await message.reply_text(_["gban_2"])
     elif user.id in SUDOERS:
         return await message.reply_text(_["gban_3"])
-    is_gbanned = await is_banned_user(user.id)
+    is_gbanned = await is_gbanned_user(user.id)
     if is_gbanned:
-        return await message.reply_text(_["gban_4"].format(user.mention))
-    if user.id not in BANNED_USERS:
-        BANNED_USERS.add(user.id)
-    served_chats = []
-    chats = await get_served_chats()
-    for chat in chats:
-        served_chats.append(int(chat["chat_id"]))
+        return await message.reply_text(_["gban_4"].format(user.mention), parse_mode=ParseMode.HTML)
+    await add_gban_user(user.id)
+    BANNED_USERS.add(user.id)
+    served_chats = [int(chat["chat_id"]) for chat in await get_served_chats() if chat.get("chat_id")]
     time_expected = get_readable_time(len(served_chats))
-    mystic = await message.reply_text(_["gban_5"].format(user.mention, time_expected))
+    mystic = await message.reply_text(
+        _["gban_5"].format(user.mention, time_expected), parse_mode=ParseMode.HTML
+    )
     number_of_chats = 0
     for chat_id in served_chats:
         try:
@@ -59,7 +61,6 @@ async def global_ban(client, message: Message, _):
             await asyncio.sleep(min(int(fw.value), 60))
         except Exception:
             continue
-    await add_banned_user(user.id)
     chat_title = html.escape(message.chat.title if message.chat.title else "Private")
     await message.reply_text(
         _["gban_6"].format(
@@ -70,15 +71,15 @@ async def global_ban(client, message: Message, _):
             user.id,
             admin_mention,
             number_of_chats,
-        )
+        ),
+        parse_mode=ParseMode.HTML,
     )
-    try:
+    with contextlib.suppress(Exception):
         await mystic.delete()
-    except Exception:
-        pass
 
 
-@app.on_message(filters.command(["ungban"]) & SUDOERS)
+@app.on_message(filters.command(["ungban"]) & SUDOERS & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @language
 async def global_un(client, message: Message, _):
     if not message.reply_to_message:
@@ -87,16 +88,16 @@ async def global_un(client, message: Message, _):
     user = await extract_user(message)
     if not user:
         return await message.reply_text(_["general_1"])
-    is_gbanned = await is_banned_user(user.id)
+    is_gbanned = await is_gbanned_user(user.id)
     if not is_gbanned:
-        return await message.reply_text(_["gban_7"].format(user.mention))
+        return await message.reply_text(_["gban_7"].format(user.mention), parse_mode=ParseMode.HTML)
+    await remove_gban_user(user.id)
     BANNED_USERS.discard(user.id)
-    served_chats = []
-    chats = await get_served_chats()
-    for chat in chats:
-        served_chats.append(int(chat["chat_id"]))
+    served_chats = [int(chat["chat_id"]) for chat in await get_served_chats() if chat.get("chat_id")]
     time_expected = get_readable_time(len(served_chats))
-    mystic = await message.reply_text(_["gban_8"].format(user.mention, time_expected))
+    mystic = await message.reply_text(
+        _["gban_8"].format(user.mention, time_expected), parse_mode=ParseMode.HTML
+    )
     number_of_chats = 0
     for chat_id in served_chats:
         try:
@@ -106,38 +107,38 @@ async def global_un(client, message: Message, _):
             await asyncio.sleep(min(int(fw.value), 60))
         except Exception:
             continue
-    await remove_banned_user(user.id)
-    await message.reply_text(_["gban_9"].format(user.mention, number_of_chats))
-    try:
+    await message.reply_text(
+        _["gban_9"].format(user.mention, number_of_chats), parse_mode=ParseMode.HTML
+    )
+    with contextlib.suppress(Exception):
         await mystic.delete()
-    except Exception:
-        pass
 
 
-@app.on_message(filters.command(["gbannedusers", "gbanlist"]) & SUDOERS)
+@app.on_message(filters.command(["gbannedusers", "gbanlist"]) & SUDOERS & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @language
 async def gbanned_list(client, message: Message, _):
-    counts = await get_banned_count()
-    if counts == 0:
+    users = await get_gbanned()
+    if not users:
         return await message.reply_text(_["gban_10"])
     mystic = await message.reply_text(_["gban_11"])
+    users_map = {}
+    for i in range(0, len(users), 100):
+        with contextlib.suppress(Exception):
+            fetched = await app.get_users(users[i : i + 100])
+            if not isinstance(fetched, list):
+                fetched = [fetched]
+            for u in fetched:
+                if u:
+                    users_map[u.id] = u
     msg = _["gban_12"]
     count = 0
-    users = await get_banned_users()
     for user_id in users:
         count += 1
-        try:
-            user = await app.get_users(user_id)
-            user_str = user.mention or html.escape(user.first_name or str(user_id))
-            if len(msg) < 3900:
-                msg += f"{count}➤ {user_str}\n"
-        except Exception:
-            if len(msg) < 3900:
-                msg += f"{count}➤ {user_id}\n"
-            continue
-    if count == 0:
-        return await mystic.edit_text(_["gban_10"])
-    else:
-        if len(msg) >= 3900:
-            msg += f"\n... and {count - msg.count('➤')} more users."
-        return await mystic.edit_text(msg)
+        u = users_map.get(user_id)
+        user_str = (u.mention or html.escape(u.first_name or str(user_id))) if u else f"<code>{user_id}</code>"
+        if len(msg) < 3900:
+            msg += f"{count}➤ {user_str}\n"
+    if len(msg) >= 3900:
+        msg += f"\n... and {count - msg.count('➤')} more users."
+    return await mystic.edit_text(msg, parse_mode=ParseMode.HTML)

@@ -15,31 +15,45 @@ async def is_on(chat_id: int) -> bool:
 async def set_state(chat_id: int, flag: str) -> None:
     if flag not in ("on", "off"):
         raise ValueError("flag must be 'on' or 'off'")
-    await _col.update_one({"_id": chat_id}, {"$set": {"state": flag}}, upsert=True)
+    update: dict = {"$set": {"state": flag}}
+    if flag == "off":
+        update["$unset"] = {"cool_until": ""}
+    await _col.update_one({"_id": chat_id}, update, upsert=True)
 
 
 async def bump(chat_id: int, time_window: int = 8) -> int:
     """Atomically increment burst join counter inside window, avoiding raid-count race conditions."""
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(seconds=time_window)
-
-    # First try atomic increment if last_ts is within active window
-    updated = await _col.find_one_and_update(
-        {"_id": chat_id, "last_ts": {"$gte": cutoff}},
-        {"$inc": {"join_cnt": 1}, "$set": {"last_ts": now}},
-        return_document=ReturnDocument.AFTER,
-    )
-    if updated and "join_cnt" in updated:
-        return int(updated["join_cnt"])
-
-    # Window expired or first doc: atomically reset counter to 1
-    doc = await _col.find_one_and_update(
-        {"_id": chat_id},
-        {"$set": {"last_ts": now, "join_cnt": 1}},
-        upsert=True,
-        return_document=ReturnDocument.AFTER,
-    )
-    return int((doc or {}).get("join_cnt") or 1)
+    try:
+        doc = await _col.find_one_and_update(
+            {"_id": chat_id},
+            [
+                {
+                    "$set": {
+                        "join_cnt": {
+                            "$cond": {
+                                "if": {"$gte": [{"$ifNull": ["$last_ts", datetime.min.replace(tzinfo=timezone.utc)]}, cutoff]},
+                                "then": {"$add": [{"$ifNull": ["$join_cnt", 0]}, 1]},
+                                "else": 1,
+                            }
+                        },
+                        "last_ts": now,
+                    }
+                }
+            ],
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return int((doc or {}).get("join_cnt") or 1)
+    except Exception:
+        doc = await _col.find_one_and_update(
+            {"_id": chat_id},
+            {"$set": {"last_ts": now}, "$inc": {"join_cnt": 1}},
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return int((doc or {}).get("join_cnt") or 1)
 
 
 async def cool(chat_id: int, cool_minutes: int = 10) -> None:

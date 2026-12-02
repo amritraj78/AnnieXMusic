@@ -16,6 +16,8 @@ from AnnieXMedia.utils.formatters import (
 )
 from AnnieXMedia.core.security import safe_path_under, sanitize_ext, sanitize_id_token
 
+tg_download_tasks: dict[int, asyncio.Task] = {}
+
 
 class TeleAPI:
     def __init__(self):
@@ -43,15 +45,17 @@ class TeleAPI:
 
     async def get_duration(self, file_obj, file_path: Optional[str] = None) -> str:
         try:
-            if hasattr(file_obj, "duration") and file_obj.duration:
-                return seconds_to_min(file_obj.duration)
+            dur_val = getattr(file_obj, "duration", None)
+            if isinstance(dur_val, (int, float)) and dur_val > 0:
+                return seconds_to_min(int(dur_val))
         except Exception:
             pass
 
         if file_path:
             try:
                 dur = await asyncio.to_thread(check_duration, file_path)
-                return seconds_to_min(dur)
+                if isinstance(dur, (int, float)) and dur > 0:
+                    return seconds_to_min(int(dur))
             except Exception:
                 pass
 
@@ -103,7 +107,7 @@ class TeleAPI:
         checker = [5, 10, 20, 40, 66, 80, 99]
         speed_counter = {}
 
-        if os.path.isfile(fname) and os.path.getsize(fname) > 1024:
+        if await asyncio.to_thread(lambda: os.path.isfile(fname) and os.path.getsize(fname) > 1024):
             return True
 
         part_path = f"{fname}.part.{int(time.time())}"
@@ -139,6 +143,7 @@ class TeleAPI:
                 for counter in range(7):
                     low, high, check = int(lower[counter]), int(higher[counter]), int(checker[counter])
                     if low < percentage_i <= high and high == check:
+                        checker[counter] = 100
                         try:
                             await mystic.edit_text(
                                 text=_["tg_1"].format(
@@ -146,7 +151,6 @@ class TeleAPI:
                                 ),
                                 reply_markup=upl,
                             )
-                            checker[counter] = 100
                         except Exception:
                             pass
 
@@ -157,7 +161,11 @@ class TeleAPI:
                     file_name=part_path,
                     progress=progress,
                 )
-                if not saved or not os.path.isfile(saved) or os.path.getsize(saved) < 512:
+                saved_ok = bool(
+                    saved
+                    and await asyncio.to_thread(lambda: os.path.isfile(saved) and os.path.getsize(saved) >= 512)
+                )
+                if not saved_ok:
                     if saved and os.path.exists(saved):
                         try:
                             await asyncio.to_thread(os.remove, saved)
@@ -185,15 +193,20 @@ class TeleAPI:
                     pass
 
         task = asyncio.create_task(down_load())
-        if len(config.lyrical) > 1000:
-            config.lyrical.clear()
-        config.lyrical[mystic.id] = task
+        if len(tg_download_tasks) > 512:
+            for old_id in list(tg_download_tasks.keys())[:128]:
+                t_old = tg_download_tasks.get(old_id)
+                if t_old is None or t_old.done():
+                    tg_download_tasks.pop(old_id, None)
+        tg_download_tasks[mystic.id] = task
         try:
-            await task
-        except asyncio.CancelledError:
+            await asyncio.wait_for(task, timeout=600.0)
+        except (asyncio.CancelledError, asyncio.TimeoutError):
+            if not task.done():
+                task.cancel()
             return False
         finally:
-            config.lyrical.pop(mystic.id, None)
+            tg_download_tasks.pop(mystic.id, None)
             if not dl_succeeded and os.path.exists(part_path):
                 def _rm_part():
                     try:

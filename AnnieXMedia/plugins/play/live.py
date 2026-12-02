@@ -3,13 +3,14 @@ import contextlib
 import html
 import random
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 
 from AnnieXMedia import YouTube, app
 from AnnieXMedia.utils.channelplay import get_channeplayCB
 from AnnieXMedia.utils.decorators.language import languageCB
 from AnnieXMedia.utils.errors import capture_callback_err
 from AnnieXMedia.utils.stream.stream import stream
-from config import AYU, BANNED_USERS
+from config import AYU, BANNED_USERS, lyrical
 
 
 @app.on_callback_query(filters.regex("LiveStream") & ~BANNED_USERS)
@@ -52,16 +53,22 @@ async def play_live_stream(client, CallbackQuery, _):
     except Exception:
         pass
 
+    safe_chan = html.escape(str(channel)) if channel else ""
     mystic = await app.send_message(
         orig_chat_id,
-        _["play_2"].format(channel) if channel else random.choice(AYU),
+        _["play_2"].format(safe_chan) if safe_chan else random.choice(AYU),
+        parse_mode=ParseMode.HTML,
     )
 
+    vidid = lyrical.get(vidid, vidid)
     try:
         details, _track_id = await YouTube.track("", videoid=vidid)
     except Exception as e:
         with contextlib.suppress(Exception):
-            await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
+            await mystic.edit_text(
+                f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}",
+                parse_mode=ParseMode.HTML,
+            )
         return
 
     if not details.get("duration_min"):

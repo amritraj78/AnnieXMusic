@@ -5,6 +5,7 @@ from sys import version as pyver
 
 from pyrogram import __version__ as pyrover
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import InputMediaVideo, Message
 from pytgcalls.__version__ import __version__ as pytgver
 
@@ -19,6 +20,7 @@ from AnnieXMedia.utils.database import (
     get_sudoers,
 )
 from AnnieXMedia.utils.decorators.language import language, languageCB
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.inline.stats import (
     build_stats_keyboard,
     build_back_keyboard,
@@ -28,29 +30,37 @@ from config import BANNED_USERS
 
 
 async def _edit_media_or_reply_with_video(cbq, caption: str, reply_markup):
-    media = InputMediaVideo(media=config.STATS_VID_URL, caption=caption)
+    media = InputMediaVideo(media=config.STATS_VID_URL, caption=caption, parse_mode=ParseMode.HTML)
     try:
         await cbq.edit_message_media(media=media, reply_markup=reply_markup)
     except Exception:
         try:
             await cbq.message.reply_video(
-                video=config.STATS_VID_URL, caption=caption, reply_markup=reply_markup
+                video=config.STATS_VID_URL,
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+                reply_markup=reply_markup,
             )
         except Exception:
-            await cbq.message.reply_text(text=caption, reply_markup=reply_markup)
+            await cbq.message.reply_text(
+                text=caption,
+                parse_mode=ParseMode.HTML,
+                reply_markup=reply_markup,
+            )
 
 
 async def _safe_edit_caption_or_text(cbq, text: str, reply_markup=None):
     try:
-        await cbq.edit_message_caption(caption=text, reply_markup=reply_markup)
+        await cbq.edit_message_caption(caption=text, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
     except Exception:
         try:
-            await cbq.edit_message_text(text=text, reply_markup=reply_markup)
+            await cbq.edit_message_text(text=text, parse_mode=ParseMode.HTML, reply_markup=reply_markup)
         except Exception:
             pass
 
 
 @app.on_message(filters.command(["stats", "gstats"]) & ~BANNED_USERS)
+@capture_err
 @language
 async def open_stats(client, message: Message, _):
     is_sudo = message.from_user and (message.from_user.id in SUDOERS)
@@ -59,16 +69,19 @@ async def open_stats(client, message: Message, _):
         await message.reply_video(
             video=config.STATS_VID_URL,
             caption=_["gstats_2"].format(app.mention),
+            parse_mode=ParseMode.HTML,
             reply_markup=keyboard,
         )
     except Exception:
         await message.reply_text(
             text=_["gstats_2"].format(app.mention),
+            parse_mode=ParseMode.HTML,
             reply_markup=keyboard,
         )
 
 
 @app.on_callback_query(filters.regex(f"^{StatsCallbacks.BACK}$") & ~BANNED_USERS)
+@capture_err
 @languageCB
 async def handle_back_to_stats(client, callback_query, _):
     try:
@@ -83,6 +96,7 @@ async def handle_back_to_stats(client, callback_query, _):
 
 
 @app.on_callback_query(filters.regex(f"^{StatsCallbacks.SHOW_OVERVIEW}$") & ~BANNED_USERS)
+@capture_err
 @languageCB
 async def handle_show_overview(client, callback_query, _):
     try:
@@ -138,6 +152,7 @@ def _collect_system_metrics():
 
 
 @app.on_callback_query(filters.regex(f"^{StatsCallbacks.SHOW_BOT_STATS}$") & ~BANNED_USERS)
+@capture_err
 @languageCB
 async def handle_show_bot_stats(client, callback_query, _):
     if not callback_query.from_user or callback_query.from_user.id not in SUDOERS:

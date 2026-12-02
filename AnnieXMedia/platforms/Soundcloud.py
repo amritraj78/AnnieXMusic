@@ -7,7 +7,9 @@ from AnnieXMedia.utils.downloader import yt_dlp_download
 from AnnieXMedia.utils.formatters import seconds_to_min
 from AnnieXMedia.core.security import is_safe_http_url
 
-_SC_RE = re.compile(r"^https?://(soundcloud\.com|on\.soundcloud\.com)/.+", re.I)
+_SC_RE = re.compile(
+    r"^https?://(?:(?:www|m)\.)?(soundcloud\.com|on\.soundcloud\.com)/.+", re.I
+)
 
 
 class SoundAPI:
@@ -23,6 +25,7 @@ class SoundAPI:
                 "quiet": True,
                 "no_warnings": True,
                 "noplaylist": True,
+                "extract_flat": "in_playlist",
                 "skip_download": True,
                 "socket_timeout": 12,
             }
@@ -61,11 +64,9 @@ class SoundAPI:
             duration_sec = 0
 
         uploader = info.get("uploader") or ""
-        thumb = (
-            info.get("thumbnail")
-            or (info.get("thumbnails") or [{}])[0].get("url")
-            or ""
-        )
+        thumbs = info.get("thumbnails") or []
+        first_thumb = thumbs[0].get("url") if thumbs and isinstance(thumbs[0], dict) else ""
+        thumb = info.get("thumbnail") or first_thumb or ""
 
         out_path: Optional[str] = await yt_dlp_download(url, type="audio", title=title)
         if not out_path:

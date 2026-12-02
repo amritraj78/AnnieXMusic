@@ -1,55 +1,65 @@
 # Authored By Certified Coders © 2025
+import asyncio
+import contextlib
+import html
+import threading
 from pyrogram import Client, filters
 from pyrogram.types import InlineKeyboardButton as ikb, InlineKeyboardMarkup as ikm, Message
 from pyrogram.enums import ChatAction, ParseMode
 from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.security import fetch_url_limited, is_safe_http_url
-import asyncio
+from config import BANNED_USERS
 
 _shortener = None
+_shortener_lock = threading.Lock()
 
 
 def _get_shortener():
     global _shortener
-    if _shortener is None:
-        import pyshorteners
+    with _shortener_lock:
+        if _shortener is None:
+            import pyshorteners
 
-        _shortener = pyshorteners.Shortener(timeout=8)
-    return _shortener
+            _shortener = pyshorteners.Shortener(timeout=8)
+        return _shortener
 
 
 def _shorten_sync(link: str) -> list[tuple[str, str]]:
-    shortener = _get_shortener()
-    providers = (
-        ("TinyURL", "tinyurl"),
-        ("Clck.ru", "clckru"),
-        ("Dagd", "dagd"),
-    )
-    results: list[tuple[str, str]] = []
-    for label, attr in providers:
-        try:
-            short_url = str(getattr(shortener, attr).short(link) or "").strip()
-            if short_url.startswith(("http://", "https://")):
-                results.append((label, short_url))
-        except Exception:
-            continue
-    return results
+    with _shortener_lock:
+        shortener = _get_shortener()
+        providers = (
+            ("TinyURL", "tinyurl"),
+            ("Clck.ru", "clckru"),
+            ("Dagd", "dagd"),
+        )
+        results: list[tuple[str, str]] = []
+        for label, attr in providers:
+            try:
+                short_url = str(getattr(shortener, attr).short(link) or "").strip()
+                if short_url.startswith(("http://", "https://")):
+                    results.append((label, short_url))
+            except Exception:
+                continue
+        return results
 
 
-@app.on_message(filters.command("short"))
+@app.on_message(filters.command("short") & ~BANNED_USERS)
+@capture_err
 async def short_urls(bot: Client, message: Message):
-    await bot.send_chat_action(message.chat.id, ChatAction.TYPING)
+    with contextlib.suppress(Exception):
+        await bot.send_chat_action(message.chat.id, ChatAction.TYPING)
 
     if len(message.command) < 2:
         return await message.reply_text(
-            "❌ Please provide a link to shorten.\n\n**Example:** `/short https://example.com`",
-            parse_mode=ParseMode.MARKDOWN
+            "❌ Please provide a link to shorten.\n\n<b>Example:</b> <code>/short https://example.com</code>",
+            parse_mode=ParseMode.HTML,
         )
 
     link = message.command[1].strip()
     if not await is_safe_http_url(link):
-        return await message.reply_text("❌ Invalid or restricted URL.", parse_mode=ParseMode.MARKDOWN)
+        return await message.reply_text("❌ Invalid or restricted URL.")
 
     try:
         shortened = await asyncio.to_thread(_shorten_sync, link)
@@ -67,14 +77,16 @@ async def short_urls(bot: Client, message: Message):
         await message.reply_text("❌ Failed to shorten the link. It might already be shortened or invalid.")
 
 
-@app.on_message(filters.command("unshort"))
+@app.on_message(filters.command("unshort") & ~BANNED_USERS)
+@capture_err
 async def unshort_url(bot: Client, message: Message):
-    await bot.send_chat_action(message.chat.id, ChatAction.TYPING)
+    with contextlib.suppress(Exception):
+        await bot.send_chat_action(message.chat.id, ChatAction.TYPING)
 
     if len(message.command) < 2:
         return await message.reply_text(
-            "❌ Please provide a shortened link.\n\n**Example:** `/unshort https://bit.ly/example`",
-            parse_mode=ParseMode.MARKDOWN
+            "❌ Please provide a shortened link.\n\n<b>Example:</b> <code>/unshort https://bit.ly/example</code>",
+            parse_mode=ParseMode.HTML,
         )
 
     raw_url = message.command[1].strip()
@@ -96,19 +108,17 @@ async def unshort_url(bot: Client, message: Message):
                 head_only_redirects=False,
             )
         if not ok or not final_or_err.startswith(("http://", "https://")):
-            safe_err = final_or_err.replace("`", "'")
             return await message.reply_text(
-                f"❌ {safe_err}",
-                parse_mode=ParseMode.MARKDOWN,
+                f"❌ {html.escape(str(final_or_err))}",
+                parse_mode=ParseMode.HTML,
             )
 
         final_url = final_or_err
-        safe_final = final_url.replace("`", "'")
         markup = ikm([[ikb("🔗 View Final URL", url=final_url)]])
         await message.reply_text(
-            f"✅ **Unshortened URL:**\n`{safe_final}`",
+            f"✅ <b>Unshortened URL:</b>\n<code>{html.escape(final_url)}</code>",
             reply_markup=markup,
-            parse_mode=ParseMode.MARKDOWN,
+            parse_mode=ParseMode.HTML,
         )
 
     except Exception as e:

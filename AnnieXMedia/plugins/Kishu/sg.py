@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import html
 import random
 
 from pyrogram import Client, filters, enums
@@ -8,29 +9,34 @@ from pyrogram.raw.functions.messages import DeleteHistory
 
 from AnnieXMedia import userbot as us, app
 from AnnieXMedia.core.userbot import assistants
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 
 _sg_lock = asyncio.Lock()
 
 
-@app.on_message(filters.command("sg"))
+@app.on_message(filters.command("sg") & ~BANNED_USERS)
+@capture_err
 async def sg(client: Client, message: Message):
     if not assistants or 1 not in assistants or not getattr(us, "one", None):
         return await message.reply("❌ No active userbot assistant found!")
 
     ubot = us.one
+    if not getattr(ubot, "is_connected", False):
+        return await message.reply("❌ Assistant userbot is currently offline.")
+
     status_msg = await message.reply("👀")
 
     try:
-        if message.reply_to_message:
-            if not message.reply_to_message.from_user:
-                return await status_msg.edit("❌ Cannot get history for channel or anonymous message.")
-            target_user_id = message.reply_to_message.from_user.id
-        else:
-            parts = (message.text or message.caption or "").split()
-            if len(parts) < 2:
-                return await status_msg.edit("❌ Usage: `/sg` username / id / reply", parse_mode=enums.ParseMode.MARKDOWN)
-
+        parts = (message.text or message.caption or "").split()
+        replied = (
+            message.reply_to_message
+            if message.reply_to_message
+            and not getattr(message.reply_to_message, "forum_topic_created", None)
+            else None
+        )
+        if len(parts) >= 2:
             target_input = parts[1].strip()
             if target_input.lstrip("-").isdigit():
                 target_user_id = int(target_input)
@@ -41,6 +47,15 @@ async def sg(client: Client, message: Message):
                 if not user:
                     raise ValueError("User not found")
                 target_user_id = user.id
+        elif replied:
+            if not replied.from_user:
+                return await status_msg.edit("❌ Cannot get history for channel or anonymous message.")
+            target_user_id = replied.from_user.id
+        else:
+            return await status_msg.edit(
+                "❌ Usage: <code>/sg</code> username / id / reply",
+                parse_mode=enums.ParseMode.HTML,
+            )
     except Exception:
         return await status_msg.edit("❌ Invalid user. Please reply to a user or provide a valid username/id.")
 
@@ -51,8 +66,10 @@ async def sg(client: Client, message: Message):
         try:
             sent_msg = await ubot.send_message(sg_bot, str(target_user_id))
         except Exception as e:
-            safe_err = str(e).replace("`", "'")
-            return await status_msg.edit(f"❌ Failed to contact @`{sg_bot}`\n`{safe_err}`", parse_mode=enums.ParseMode.MARKDOWN)
+            return await status_msg.edit(
+                f"❌ Failed to contact @{sg_bot}\n<code>{html.escape(str(e))}</code>",
+                parse_mode=enums.ParseMode.HTML,
+            )
 
         try:
             await asyncio.sleep(2.0)

@@ -1,10 +1,13 @@
 # Authored By Certified Coders © 2025
+import html
 import random
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from AnnieXMedia import app
-from config import SUPPORT_CHAT
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS, SUPPORT_CHAT
 
 BUTTON = InlineKeyboardMarkup([[InlineKeyboardButton("ꜱᴜᴘᴘᴏʀᴛ", url=SUPPORT_CHAT)]])
 
@@ -31,25 +34,30 @@ TEMPLATES = {
 }
 
 
-def _safe_md_label(label: str | None, fallback: str = "User") -> str:
-    raw = (label or fallback).strip() or fallback
-    return raw.translate(str.maketrans({"[": "(", "]": ")", "`": "'", "*": "", "_": ""}))
+def _replied_msg(message: Message) -> Message | None:
+    rep = message.reply_to_message
+    if rep and not getattr(rep, "forum_topic_created", None):
+        return rep
+    return None
 
 
 def get_user_mention(message: Message) -> str:
-    user = (message.reply_to_message.from_user if message.reply_to_message else None) or message.from_user
+    rep = _replied_msg(message)
+    user = (rep.from_user if rep else None) or message.from_user
     if user:
-        return f"[{_safe_md_label(user.first_name)}](tg://user?id={user.id})"
-    sender_chat = (message.reply_to_message.sender_chat if message.reply_to_message else None) or message.sender_chat
+        return f'<a href="tg://user?id={user.id}">{html.escape(user.first_name or "User")}</a>'
+    sender_chat = (rep.sender_chat if rep else None) or message.sender_chat
     if sender_chat:
-        return f"[{_safe_md_label(sender_chat.title, 'Channel')}](tg://user?id={sender_chat.id})"
+        return f'<a href="tg://user?id={sender_chat.id}">{html.escape(sender_chat.title or "Channel")}</a>'
     return "User"
 
 
 def get_reply_id(message: Message) -> int | None:
-    return message.reply_to_message.id if message.reply_to_message else None
+    rep = _replied_msg(message)
+    return rep.id if rep else None
 
 
+@capture_err
 async def handle_percentage_command(_, message: Message):
     command = message.command[0].lower()
     if command not in MEDIA or command not in TEMPLATES:
@@ -64,7 +72,8 @@ async def handle_percentage_command(_, message: Message):
         await app.send_document(
             message.chat.id,
             media_url,
-            caption=text[:1024],
+            caption=text,
+            parse_mode=ParseMode.HTML,
             reply_markup=BUTTON,
             reply_to_message_id=get_reply_id(message),
         )
@@ -72,7 +81,8 @@ async def handle_percentage_command(_, message: Message):
         try:
             await app.send_message(
                 message.chat.id,
-                text[:4096],
+                text,
+                parse_mode=ParseMode.HTML,
                 reply_markup=BUTTON,
                 reply_to_message_id=get_reply_id(message),
             )
@@ -81,4 +91,4 @@ async def handle_percentage_command(_, message: Message):
 
 
 for cmd in ["cutie", "horny", "hot", "sexy", "gay", "lesbian", "boob", "cock"]:
-    app.on_message(filters.command(cmd))(handle_percentage_command)
+    app.on_message(filters.command(cmd) & ~BANNED_USERS)(handle_percentage_command)

@@ -20,16 +20,19 @@ Usage hints, duplicate-state checks, and safe RPC handling throughout.
 """
 
 import asyncio
+import contextlib
 import datetime as dt
 import html
 from typing import Optional
 
 from pyrogram import filters, enums
+from pyrogram.enums import ParseMode
 from pyrogram.errors import ChatAdminRequired, UserAdminInvalid, UserNotParticipant, RPCError
 from pyrogram.types import Message, ChatPermissions
 
 from AnnieXMedia import app
 from AnnieXMedia.utils.decorator import admin_required
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.permissions import extract_user_and_reason, mention, parse_time
 
 # ────────────────────────────────────────────────────────────
@@ -87,7 +90,8 @@ def _is_admin_status(status: enums.ChatMemberStatus) -> bool:
 # ────────────────────────────────────────────────────────────
 # /ban
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("ban"))
+@app.on_message(filters.command("ban") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_restrict_members")
 async def ban_cmd(client, message: Message):
     if len(message.command) == 1 and not message.reply_to_message:
@@ -106,16 +110,19 @@ async def ban_cmd(client, message: Message):
 
     try:
         await client.ban_chat_member(message.chat.id, uid)
-        await message.reply_text(_format_success("Ban", message, uid, name, reason))
+        await message.reply_text(_format_success("Ban", message, uid, name, reason), parse_mode=ParseMode.HTML)
     except ChatAdminRequired:
         await message.reply_text("I need ban permissions.")
     except UserAdminInvalid:
         await message.reply_text("I cannot ban an admin.")
+    except RPCError as e:
+        await message.reply_text(f"Failed to ban: {html.escape(str(e))}")
 
 # ────────────────────────────────────────────────────────────
 # /unban
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("unban"))
+@app.on_message(filters.command("unban") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_restrict_members")
 async def unban_cmd(client, message: Message):
     if len(message.command) == 1 and not message.reply_to_message:
@@ -130,14 +137,17 @@ async def unban_cmd(client, message: Message):
 
     try:
         await client.unban_chat_member(message.chat.id, uid)
-        await message.reply_text(_format_success("Unban", message, uid, name, reason))
+        await message.reply_text(_format_success("Unban", message, uid, name, reason), parse_mode=ParseMode.HTML)
     except ChatAdminRequired:
         await message.reply_text("I need unban permissions.")
+    except RPCError as e:
+        await message.reply_text(f"Failed to unban: {html.escape(str(e))}")
 
 # ────────────────────────────────────────────────────────────
 # /mute
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("mute"))
+@app.on_message(filters.command("mute") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_restrict_members")
 async def mute_cmd(client, message: Message):
     if len(message.command) == 1 and not message.reply_to_message:
@@ -151,21 +161,28 @@ async def mute_cmd(client, message: Message):
     if target and _is_admin_status(target.status):
         return await message.reply_text("I cannot mute an admin or the group owner.")
 
-    if target and target.status == enums.ChatMemberStatus.RESTRICTED and target.permissions == _DEF_MUTE_PERMS:
+    if (
+        target
+        and target.status == enums.ChatMemberStatus.RESTRICTED
+        and getattr(target.permissions, "can_send_messages", None) is False
+    ):
         return await message.reply_text("User is already muted.")
 
     try:
         await client.restrict_chat_member(message.chat.id, uid, _DEF_MUTE_PERMS)
-        await message.reply_text(_format_success("Mute", message, uid, name, reason))
+        await message.reply_text(_format_success("Mute", message, uid, name, reason), parse_mode=ParseMode.HTML)
     except ChatAdminRequired:
         await message.reply_text("I need mute permissions.")
     except UserAdminInvalid:
         await message.reply_text("I cannot mute an admin.")
+    except RPCError as e:
+        await message.reply_text(f"Failed to mute: {html.escape(str(e))}")
 
 # ────────────────────────────────────────────────────────────
 # /unmute
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("unmute"))
+@app.on_message(filters.command("unmute") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_restrict_members")
 async def unmute_cmd(client, message: Message):
     if len(message.command) == 1 and not message.reply_to_message:
@@ -188,26 +205,31 @@ async def unmute_cmd(client, message: Message):
     )
     try:
         await client.restrict_chat_member(message.chat.id, uid, perms)
-        await message.reply_text(_format_success("Unmute", message, uid, name, reason))
+        await message.reply_text(_format_success("Unmute", message, uid, name, reason), parse_mode=ParseMode.HTML)
     except ChatAdminRequired:
         await message.reply_text("I need unmute permissions.")
+    except RPCError as e:
+        await message.reply_text(f"Failed to unmute: {html.escape(str(e))}")
 
 # ────────────────────────────────────────────────────────────
 # /tmute
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("tmute"))
+@app.on_message(filters.command("tmute") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_restrict_members")
 async def tmute_cmd(client, message: Message):
     if ((not message.reply_to_message and len(message.command) < 3) or
         (message.reply_to_message and len(message.command) < 2)):
         return await message.reply_text(_usage("tmute"))
 
+    raw_text = (message.text or message.caption or "").strip()
     if message.reply_to_message:
         user = message.reply_to_message.from_user
         if not user:
             return await message.reply_text("I cannot mute a channel or anonymous admin.")
-        time_arg= message.command[1]
-        reason  = (message.text or message.caption or "").partition(time_arg)[2].strip()
+        time_arg = message.command[1]
+        parts = raw_text.split(None, 2)
+        reason = parts[2].strip() if len(parts) > 2 else None
     else:
         try:
             user = await client.get_users(message.command[1])
@@ -215,8 +237,9 @@ async def tmute_cmd(client, message: Message):
             user = None
         if not user:
             return await message.reply_text("I can’t find that user.")
-        time_arg= message.command[2]
-        reason  = (message.text or message.caption or "").partition(time_arg)[2].strip()
+        time_arg = message.command[2]
+        parts = raw_text.split(None, 3)
+        reason = parts[3].strip() if len(parts) > 3 else None
 
     target = await _get_member_safe(client, message.chat.id, user.id)
     if target and _is_admin_status(target.status):
@@ -229,16 +252,22 @@ async def tmute_cmd(client, message: Message):
     until = dt.datetime.now(dt.timezone.utc) + delta
     try:
         await client.restrict_chat_member(message.chat.id, user.id, _DEF_MUTE_PERMS, until_date=until)
-        await message.reply_text(_format_success(f"Mute for {time_arg}", message, user.id, user.first_name, reason))
+        await message.reply_text(
+            _format_success(f"Mute for {time_arg}", message, user.id, user.first_name, reason),
+            parse_mode=ParseMode.HTML,
+        )
     except ChatAdminRequired:
         await message.reply_text("I need mute permissions.")
     except UserAdminInvalid:
         await message.reply_text("I cannot mute an admin.")
+    except RPCError as e:
+        await message.reply_text(f"Failed to mute: {html.escape(str(e))}")
 
 # ────────────────────────────────────────────────────────────
 # /kick
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("kick"))
+@app.on_message(filters.command("kick") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_restrict_members")
 async def kick_cmd(client, message: Message):
     if len(message.command) == 1 and not message.reply_to_message:
@@ -256,16 +285,19 @@ async def kick_cmd(client, message: Message):
         await client.ban_chat_member(message.chat.id, uid)
         await asyncio.sleep(2)
         await client.unban_chat_member(message.chat.id, uid)
-        await message.reply_text(_format_success("Kick", message, uid, name, reason))
+        await message.reply_text(_format_success("Kick", message, uid, name, reason), parse_mode=ParseMode.HTML)
     except ChatAdminRequired:
         await message.reply_text("I need ban permissions.")
     except UserAdminInvalid:
         await message.reply_text("I cannot kick an admin.")
+    except RPCError as e:
+        await message.reply_text(f"Failed to kick: {html.escape(str(e))}")
 
 # ────────────────────────────────────────────────────────────
 # /dban
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("dban"))
+@app.on_message(filters.command("dban") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_restrict_members", "can_delete_messages")
 async def dban_cmd(client, message: Message):
     if not message.reply_to_message:
@@ -283,17 +315,24 @@ async def dban_cmd(client, message: Message):
 
     try:
         await client.ban_chat_member(message.chat.id, user.id)
-        await message.reply_to_message.delete()
-        await message.reply_text(_format_success("Ban", message, user.id, user.first_name, reason))
+        with contextlib.suppress(Exception):
+            await message.reply_to_message.delete()
+        await message.reply_text(
+            _format_success("Ban", message, user.id, user.first_name, reason),
+            parse_mode=ParseMode.HTML,
+        )
     except ChatAdminRequired:
         await message.reply_text("I need ban & delete permissions.")
     except UserAdminInvalid:
         await message.reply_text("I cannot ban an admin.")
+    except RPCError as e:
+        await message.reply_text(f"Failed to ban: {html.escape(str(e))}")
 
 # ────────────────────────────────────────────────────────────
 # /sban
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("sban"))
+@app.on_message(filters.command("sban") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_restrict_members")
 async def sban_cmd(client, message: Message):
     if len(message.command) == 1 and not message.reply_to_message:
@@ -309,16 +348,20 @@ async def sban_cmd(client, message: Message):
 
     try:
         await client.ban_chat_member(message.chat.id, uid)
-        await message.delete()  # silent
+        with contextlib.suppress(Exception):
+            await message.delete()  # silent
     except ChatAdminRequired:
         await message.reply_text("I need ban permissions.")
     except UserAdminInvalid:
         await message.reply_text("I cannot ban an admin.")
+    except RPCError as e:
+        await message.reply_text(f"Failed to ban: {html.escape(str(e))}")
 
 # ────────────────────────────────────────────────────────────
 # /kickme
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("kickme"))
+@app.on_message(filters.command("kickme") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 async def kickme_cmd(client, message: Message):
     if message.chat.type == enums.ChatType.PRIVATE:
         return
@@ -344,23 +387,28 @@ async def kickme_cmd(client, message: Message):
         await message.reply_text("I need ban permissions.")
     except UserAdminInvalid:
         await message.reply_text("I can’t kick admins or the owner.")
+    except RPCError as e:
+        await message.reply_text(f"Failed to kick: {html.escape(str(e))}")
 
 # ────────────────────────────────────────────────────────────
 # /tban
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("tban"))
+@app.on_message(filters.command("tban") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_restrict_members")
 async def tban_cmd(client, message: Message):
     if ((not message.reply_to_message and len(message.command) < 3) or
         (message.reply_to_message and len(message.command) < 2)):
         return await message.reply_text(_usage("tban"))
 
+    raw_text = (message.text or message.caption or "").strip()
     if message.reply_to_message:
         user = message.reply_to_message.from_user
         if not user:
             return await message.reply_text("I cannot ban a channel or anonymous admin.")
-        time_arg= message.command[1]
-        reason  = (message.text or message.caption or "").partition(time_arg)[2].strip()
+        time_arg = message.command[1]
+        parts = raw_text.split(None, 2)
+        reason = parts[2].strip() if len(parts) > 2 else None
     else:
         try:
             user = await client.get_users(message.command[1])
@@ -368,8 +416,9 @@ async def tban_cmd(client, message: Message):
             user = None
         if not user:
             return await message.reply_text("I can’t find that user.")
-        time_arg= message.command[2]
-        reason  = (message.text or message.caption or "").partition(time_arg)[2].strip()
+        time_arg = message.command[2]
+        parts = raw_text.split(None, 3)
+        reason = parts[3].strip() if len(parts) > 3 else None
 
     target = await _get_member_safe(client, message.chat.id, user.id)
     if target and _is_admin_status(target.status):
@@ -382,8 +431,13 @@ async def tban_cmd(client, message: Message):
     until = dt.datetime.now(dt.timezone.utc) + delta
     try:
         await client.ban_chat_member(message.chat.id, user.id, until_date=until)
-        await message.reply_text(_format_success(f"Ban for {time_arg}", message, user.id, user.first_name, reason))
+        await message.reply_text(
+            _format_success(f"Ban for {time_arg}", message, user.id, user.first_name, reason),
+            parse_mode=ParseMode.HTML,
+        )
     except ChatAdminRequired:
         await message.reply_text("I need ban permissions.")
     except UserAdminInvalid:
         await message.reply_text("I cannot ban an admin.")
+    except RPCError as e:
+        await message.reply_text(f"Failed to ban: {html.escape(str(e))}")

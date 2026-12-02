@@ -1,13 +1,18 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import html
 import os
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 from AnnieXMedia import app
 from AnnieXMedia.core.security import redact_secrets
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 MAX_SIZE_MB = 50
 MAX_SIZE_BYTES = MAX_SIZE_MB * 1024 * 1024
+_FFMPEG_SEM = asyncio.Semaphore(2)
 
 
 async def _run_ffmpeg(*args: str, timeout: float = 60.0) -> tuple[bool, bool]:
@@ -28,14 +33,18 @@ async def _run_ffmpeg(*args: str, timeout: float = 60.0) -> tuple[bool, bool]:
     return proc.returncode == 0, False
 
 
-@app.on_message(filters.command("extract") & filters.reply)
+@app.on_message(filters.command("extract") & filters.reply & ~BANNED_USERS)
+@capture_err
 async def extract_media(_, message: Message):
     replied = message.reply_to_message
 
     if not (replied and replied.video):
-        return await message.reply_text("❌ Please reply to a *video* message.")
+        return await message.reply_text("❌ Please reply to a <b>video</b> message.", parse_mode=ParseMode.HTML)
     if len(message.command) < 2:
-        return await message.reply_text("ℹ️ Use `/extract audio` or `/extract video`.")
+        return await message.reply_text(
+            "ℹ️ Use <code>/extract audio</code> or <code>/extract video</code>.",
+            parse_mode=ParseMode.HTML,
+        )
 
     if replied.video.file_size and replied.video.file_size > MAX_SIZE_BYTES:
         return await message.reply_text(
@@ -45,7 +54,10 @@ async def extract_media(_, message: Message):
 
     command = message.command[1].lower()
     if command not in ("audio", "video"):
-        return await message.reply_text("❌ Invalid command. Use `/extract audio` or `/extract video`.")
+        return await message.reply_text(
+            "❌ Invalid command. Use <code>/extract audio</code> or <code>/extract video</code>.",
+            parse_mode=ParseMode.HTML,
+        )
 
     processing_msg = await message.reply_text("🔧 Processing video…")
 
@@ -56,36 +68,44 @@ async def extract_media(_, message: Message):
     downloaded = None
 
     try:
-        downloaded = await replied.download(file_name=file_path)
-        actual_input = downloaded if downloaded and os.path.exists(downloaded) else file_path
-        if not actual_input or not os.path.exists(actual_input):
-            return await processing_msg.edit_text("❌ Failed to download video file.")
+        async with _FFMPEG_SEM:
+            downloaded = await replied.download(file_name=file_path)
+            actual_input = downloaded if downloaded and os.path.exists(downloaded) else file_path
+            if not actual_input or not os.path.exists(actual_input):
+                return await processing_msg.edit_text("❌ Failed to download video file.")
+            if os.path.getsize(actual_input) > MAX_SIZE_BYTES:
+                return await processing_msg.edit_text(
+                    f"🚫 Downloaded video exceeds the {MAX_SIZE_MB} MB limit."
+                )
 
-        if command == "audio":
-            ok, timed_out = await _run_ffmpeg(
-                "-i", actual_input, "-vn", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "192k", output_audio
-            )
-            if timed_out:
-                return await processing_msg.edit_text("❌ FFmpeg processing timed out.")
-            if ok and os.path.exists(output_audio):
-                await app.send_audio(message.chat.id, output_audio, caption="🎧 Audio extracted.")
-            else:
-                return await processing_msg.edit_text("❌ Failed to extract audio from this video.")
+            if command == "audio":
+                ok, timed_out = await _run_ffmpeg(
+                    "-i", actual_input, "-vn", "-ac", "1", "-c:a", "libmp3lame", "-b:a", "192k", output_audio
+                )
+                if timed_out:
+                    return await processing_msg.edit_text("❌ FFmpeg processing timed out.")
+                if ok and os.path.exists(output_audio):
+                    await app.send_audio(message.chat.id, output_audio, caption="🎧 Audio extracted.")
+                else:
+                    return await processing_msg.edit_text("❌ Failed to extract audio from this video.")
 
-        elif command == "video":
-            ok, timed_out = await _run_ffmpeg(
-                "-i", actual_input, "-c", "copy", "-an", output_video
-            )
-            if timed_out:
-                return await processing_msg.edit_text("❌ FFmpeg processing timed out.")
-            if ok and os.path.exists(output_video):
-                await app.send_video(message.chat.id, output_video, caption="🎞️ Video with no audio.")
-            else:
-                return await processing_msg.edit_text("❌ FFmpeg processing failed.")
+            elif command == "video":
+                ok, timed_out = await _run_ffmpeg(
+                    "-i", actual_input, "-c", "copy", "-an", output_video
+                )
+                if timed_out:
+                    return await processing_msg.edit_text("❌ FFmpeg processing timed out.")
+                if ok and os.path.exists(output_video):
+                    await app.send_video(message.chat.id, output_video, caption="🎞️ Video with no audio.")
+                else:
+                    return await processing_msg.edit_text("❌ FFmpeg processing failed.")
 
     except Exception as e:
-        safe_err = redact_secrets(str(e)).replace("`", "'")
-        await message.reply_text(f"❌ Error: `{safe_err}`")
+        safe_err = html.escape(redact_secrets(str(e)))
+        await message.reply_text(
+            f"❌ Error: <code>{safe_err}</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
     finally:
         try:

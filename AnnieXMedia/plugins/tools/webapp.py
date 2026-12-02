@@ -4,7 +4,7 @@ import contextlib
 import html
 
 from pyrogram import filters
-from pyrogram.enums import ChatType
+from pyrogram.enums import ChatType, ParseMode
 from pyrogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
@@ -19,6 +19,7 @@ from AnnieXMedia.core.webapp_api import GAME_LABELS
 from AnnieXMedia.core.webapp_auth import set_webapp_menu_button, sign_game_launch
 from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.misc import SUDOERS
+from AnnieXMedia.utils.errors import capture_err
 from config import BANNED_USERS
 
 log = LOGGER(__name__)
@@ -103,22 +104,34 @@ def build_private_arcade_markup() -> InlineKeyboardMarkup:
     )
 
 
+def _bot_username() -> str:
+    return str(getattr(app, "username", None) or config.BOT_USERNAME or "").lstrip("@")
+
+
 @app.on_message(filters.command(["app", "webapp", "miniapp"]) & ~BANNED_USERS)
+@capture_err
 async def cmd_app(_, message: Message):
     """Open the AnnieXMusic Mini App cleanly in both private and group chats."""
     if message.chat.type == ChatType.PRIVATE:
+        if not _WEBAPP_URL.startswith("https://"):
+            return await message.reply_text(
+                "⚠️ Music Mini App URL is not configured with HTTPS yet.",
+                parse_mode=ParseMode.HTML,
+            )
         return await message.reply_text(
-            "🎵 **AnnieXMusic Mini App**\n\n"
-            "• Live Voice Chat Player & Queue Controls\n"
-            "• Instant Song Search & Queue into Group VC\n"
-            "• Built-in 13-in-1 Velvet Aurora Arcade & Leaderboards",
+            "🎵 <b>AnnieXMusic Mini App</b>\n\n"
+            "• Live Voice Chat Player &amp; Queue Controls\n"
+            "• Instant Song Search &amp; Queue into Group VC\n"
+            "• Built-in 13-in-1 Velvet Aurora Arcade &amp; Leaderboards",
+            parse_mode=ParseMode.HTML,
             reply_markup=build_private_webapp_markup(),
         )
 
-    bot_user = getattr(app, "username", None) or config.BOT_USERNAME
+    bot_user = _bot_username()
     return await message.reply_text(
-        "🎵 **AnnieXMusic Mini App**\n\n"
+        "🎵 <b>AnnieXMusic Mini App</b>\n\n"
         "Tap below to launch the Web App directly with this chat connected!",
+        parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("🎵 Open Music Mini App", url=f"https://t.me/{bot_user}?start=webapp")]]
         ),
@@ -129,6 +142,7 @@ async def cmd_app(_, message: Message):
     filters.command(["game", "arcade", "chess", "ludo", "ttt", "tictactoe", "shooter", "tetris", "stack", "wordle"])
     & ~BANNED_USERS
 )
+@capture_err
 async def cmd_game(_, message: Message):
     """Launch BotFather native game (if configured) or Neon Arcade Web App."""
     cmd = message.command[0].lower() if message.command else "game"
@@ -142,38 +156,44 @@ async def cmd_game(_, message: Message):
             return
 
     if message.chat.type == ChatType.PRIVATE:
+        if not _WEBAPP_URL.startswith("https://"):
+            return await message.reply_text("⚠️ Neon Arcade URL is not configured with HTTPS yet.")
         if target_game:
-            game_label = GAME_LABELS.get(target_game, target_game.title())
+            game_label = html.escape(GAME_LABELS.get(target_game, target_game.title()))
             return await message.reply_text(
-                f"🕹️ **Launching {game_label}**",
+                f"🕹️ <b>Launching {game_label}</b>",
+                parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(
                     [[InlineKeyboardButton("▶ Play Now", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game={target_game}"))]]
                 ),
             )
         return await message.reply_text(
-            "🕹️ **Neon Arcade (13 Games)**\n\n"
+            "🕹️ <b>Neon Arcade (13 Games)</b>\n\n"
             "Beat Tiles · Neon Snake · Flappy Beat · Brick Breaker\n"
             "2048 Neon · Memory Beat · Tic-Tac-Toe · Ludo Neon\n"
             "Chess Neon · Space Shooter · Neon Tetris · Stack Tower · Wordle Neon\n"
             "Compete for #1 on the live leaderboard!",
+            parse_mode=ParseMode.HTML,
             reply_markup=build_private_arcade_markup(),
         )
 
-    bot_user = getattr(app, "username", None) or config.BOT_USERNAME
+    bot_user = _bot_username()
     if target_game:
-        game_label = GAME_LABELS.get(target_game, target_game.title())
+        game_label = html.escape(GAME_LABELS.get(target_game, target_game.title()))
         return await message.reply_text(
-            f"🕹️ **{game_label}**\n\nTap below to play {game_label} and set high scores on the leaderboard!",
+            f"🕹️ <b>{game_label}</b>\n\nTap below to play {game_label} and set high scores on the leaderboard!",
+            parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(
-                [[InlineKeyboardButton(f"🎮 Play {game_label}", url=f"https://t.me/{bot_user}?start=game_{target_game}")]]
+                [[InlineKeyboardButton(f"🎮 Play {GAME_LABELS.get(target_game, target_game.title())}", url=f"https://t.me/{bot_user}?start=game_{target_game}")]]
             ),
         )
     return await message.reply_text(
-        "🕹️ **Neon Arcade (13 Games)**\n\n"
+        "🕹️ <b>Neon Arcade (13 Games)</b>\n\n"
         "Beat Tiles · Neon Snake · Flappy Beat · Brick Breaker\n"
         "2048 Neon · Memory Beat · Tic-Tac-Toe · Ludo Neon\n"
         "Chess Neon · Space Shooter · Neon Tetris · Stack Tower · Wordle Neon\n"
         "Tap below to play!",
+        parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(
             [[InlineKeyboardButton("🎮 Open Neon Arcade", url=f"https://t.me/{bot_user}?start=game")]]
         ),
@@ -185,6 +205,7 @@ def _is_game_callback(_, __, query: CallbackQuery) -> bool:
 
 
 @app.on_callback_query(filters.create(_is_game_callback) & ~BANNED_USERS)
+@capture_err
 async def game_callback(_, query: CallbackQuery):
     """Answer BotFather callback_game query with a signed score-sync URL."""
     if not query.from_user or not _WEBAPP_URL.startswith("https://"):
@@ -208,13 +229,28 @@ async def game_callback(_, query: CallbackQuery):
     await query.answer(url=game_url)
 
 
-@app.on_message(filters.command("setmenubutton") & SUDOERS)
+@app.on_message(
+    filters.command("setmenubutton")
+    & SUDOERS
+    & ~filters.forwarded
+    & ~filters.via_bot
+)
+@capture_err
 async def cmd_setmenubutton(_, message: Message):
     """Set the bot's menu button to open the Mini App."""
     if not _WEBAPP_URL.startswith("https://"):
-        return await message.reply_text("⚠️ WEBAPP_URL must start with `https://`.")
+        return await message.reply_text(
+            "⚠️ WEBAPP_URL must start with <code>https://</code>.",
+            parse_mode=ParseMode.HTML,
+        )
     try:
         await set_webapp_menu_button(app, f"{_WEBAPP_URL}/app")
-        await message.reply_text("✅ Menu button updated! Tap **🎵 Open App** in private chat.")
+        await message.reply_text(
+            "✅ Menu button updated! Tap <b>🎵 Open App</b> in private chat.",
+            parse_mode=ParseMode.HTML,
+        )
     except Exception as e:
-        await message.reply_text(f"❌ Failed to set menu button:\n<code>{html.escape(str(e))}</code>")
+        await message.reply_text(
+            f"❌ Failed to set menu button:\n<code>{html.escape(str(e))}</code>",
+            parse_mode=ParseMode.HTML,
+        )

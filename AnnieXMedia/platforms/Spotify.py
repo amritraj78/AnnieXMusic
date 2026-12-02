@@ -65,12 +65,12 @@ class SpotifyAPI:
             data = await asyncio.wait_for(VideosSearch(info, limit=1).next(), timeout=10.0)
         except Exception:
             return None, None
-        results = data.get("result") or []
+        results = (data or {}).get("result") or [] if isinstance(data, dict) else []
         if not results:
             return None, None
         r = results[0]
         thumbs = r.get("thumbnails") or []
-        thumb_url = thumbs[0].get("url", "").split("?")[0] if thumbs else ""
+        thumb_url = (thumbs[0].get("url", "") if thumbs and isinstance(thumbs[0], dict) else "").split("?")[0]
         track_details = {
             "title": r.get("title", ""),
             "link": r.get("link", ""),

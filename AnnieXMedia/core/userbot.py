@@ -3,6 +3,7 @@ from typing import Optional
 from pyrogram import Client
 
 import config
+from AnnieXMedia.core.security import redact_secrets
 
 from ..logging import LOGGER
 
@@ -56,9 +57,6 @@ class Userbot:
                 except Exception:
                     pass
 
-            if index not in assistants:
-                assistants.append(index)
-
             try:
                 await client.send_message(
                     config.LOGGER_ID, f"Annie's Assistant {index} Started"
@@ -70,13 +68,29 @@ class Userbot:
 
             me = await client.get_me()
             client.id, client.name, client.username = me.id, me.first_name, me.username
+            if index not in assistants:
+                assistants.append(index)
             if me.id not in assistantids:
                 assistantids.append(me.id)
 
             LOGGER(__name__).info(f"Assistant {index} Started as {client.name}")
 
         except Exception as e:
-            LOGGER(__name__).error(f"Failed to start Assistant {index}: {e}")
+            clean_err = redact_secrets(str(e))[:200]
+            LOGGER(__name__).error(f"Failed to start Assistant {index}: {clean_err}")
+            try:
+                from AnnieXMedia.core.self_heal import (
+                    is_permanent_auth_error,
+                    mark_assistant_revoked,
+                    report_and_heal_error,
+                )
+
+                if is_permanent_auth_error(e):
+                    await mark_assistant_revoked(index, e, source="userbot_start")
+                else:
+                    report_and_heal_error(e, source=f"userbot_start_{index}")
+            except Exception:
+                pass
 
     async def start(self):
         LOGGER(__name__).info("Starting Annie's Assistants...")
@@ -86,8 +100,10 @@ class Userbot:
     async def stop(self):
         LOGGER(__name__).info("Stopping Assistants...")
         for client in (self.one, self.two, self.three, self.four, self.five):
-            if client is not None and getattr(client, "is_connected", False):
+            if client is not None and (
+                getattr(client, "is_connected", False) or getattr(client, "is_initialized", False)
+            ):
                 try:
                     await client.stop()
                 except Exception as e:
-                    LOGGER(__name__).warning(f"Error while stopping assistant: {e}")
+                    LOGGER(__name__).warning(f"Error while stopping assistant: {redact_secrets(str(e))}")

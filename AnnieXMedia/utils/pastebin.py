@@ -55,7 +55,7 @@ async def ANNIEBIN(text):
         return BASE + resp["message"]
     try:
         fallback = await paste(text_str)
-        if fallback:
+        if fallback and fallback.startswith(("http://", "https://")):
             return fallback
     except Exception:
         pass

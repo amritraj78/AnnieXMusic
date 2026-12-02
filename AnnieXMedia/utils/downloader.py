@@ -2,12 +2,14 @@
 import asyncio
 import contextlib
 import glob
+import hashlib
 import html
 import os
 import re
 import shutil
 import tempfile
 import time
+import uuid
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import quote, urljoin
 
@@ -19,7 +21,7 @@ from AnnieXMedia.core import http_pool as _http_pool
 from AnnieXMedia.core.http_pool import get_http_session
 
 close_http_session = _http_pool.close_http_session
-from AnnieXMedia.core.security import is_safe_http_url, sanitize_ext, sanitize_id_token
+from AnnieXMedia.core.security import is_safe_http_url, safe_path_under, sanitize_ext, sanitize_id_token
 from AnnieXMedia.utils.cookie_handler import get_valid_cookie_file
 from AnnieXMedia.utils.tuning import CHUNK_SIZE, SEM
 from config import API_KEY, API_URL, VIDEO_API_URL
@@ -137,7 +139,7 @@ async def _stream_http_to_file(
     if not url or not await is_safe_http_url(url):
         return None
     await asyncio.to_thread(os.makedirs, os.path.dirname(out_path) or DOWNLOAD_DIR, exist_ok=True)
-    part_path = f"{out_path}.part"
+    part_path = f"{out_path}.part.{uuid.uuid4().hex[:8]}"
     succeeded = False
     try:
         session = await get_http_session()
@@ -300,22 +302,28 @@ def get_final_path_from_info(
     if isinstance(req_dls, list):
         for item in req_dls:
             fp = item.get("filepath") if isinstance(item, dict) else None
-            if isinstance(fp, str) and _is_valid_completed_media(fp):
+            if (
+                isinstance(fp, str)
+                and safe_path_under(search_dir, fp) is not None
+                and _is_valid_completed_media(fp)
+            ):
                 return fp
 
-    vid = vid_override or info.get("id")
+    raw_vid = vid_override or info.get("id")
+    vid = sanitize_id_token(str(raw_vid or ""), max_len=64)
     if not vid:
         return None
-    ext = info.get("ext")
+    raw_ext = info.get("ext")
+    ext = sanitize_ext(f"x.{raw_ext}") if raw_ext else ""
     if ext:
-        p = os.path.join(search_dir, f"{vid}.{ext}")
-        if _is_valid_completed_media(p):
+        p = safe_path_under(search_dir, f"{vid}.{ext}")
+        if p and _is_valid_completed_media(p):
             return p
 
-    raw_matches = glob.glob(os.path.join(search_dir, f"{glob.escape(str(vid))}.*"))
+    raw_matches = glob.glob(os.path.join(search_dir, f"{glob.escape(vid)}.*"))
     candidates = []
     for mp in raw_matches:
-        if not _is_valid_completed_media(mp):
+        if safe_path_under(search_dir, mp) is None or not _is_valid_completed_media(mp):
             continue
         try:
             candidates.append((os.path.getmtime(mp), mp))
@@ -838,46 +846,74 @@ async def _fallback_download_audio(vid: str, title: str) -> Optional[Tuple[str, 
 
 def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio") -> Optional[str]:
     base_opts = get_ytdlp_base_opts()
+    is_yt = bool(re.match(r"^https?://(?:[\w-]+\.)?(?:youtube\.com|youtu\.be)/", link.lower()))
+    if not is_yt:
+        base_opts.pop("cookiefile", None)
     has_cookies = "cookiefile" in base_opts
-    client_profiles = [None, ["web", "tv"]] if has_cookies else [None, ["android_vr"]]
+    client_profiles = ([None, ["web", "tv"]] if has_cookies else [None, ["android_vr"]]) if is_yt else [None]
     os.makedirs(CACHE_DIR, exist_ok=True)
     os.makedirs(DOWNLOAD_DIR, exist_ok=True)
     work_dir = tempfile.mkdtemp(dir=CACHE_DIR, prefix="ytdl_")
     from yt_dlp import YoutubeDL
 
     last_err: Optional[Exception] = None
+    saw_yt_bot_block = False
     try:
         for players in client_profiles:
             opts = dict(base_opts)
             opts["format"] = fmt
             opts["outtmpl"] = f"{work_dir}/%(id)s.%(ext)s"
-            if players:
+            if players and is_yt:
                 opts["extractor_args"] = {"youtube": {"player_client": players}}
             try:
                 with YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(link, download=True)
                     src_path = get_final_path_from_info(info, search_dir=work_dir)
                     if src_path:
-                        vid_id = extract_video_id(link) or (info.get("id") if isinstance(info, dict) else "") or "media"
-                        ext = sanitize_ext(os.path.splitext(src_path)[1].lstrip(".") or ("mp4" if media_type == "video" else "webm"))
+                        raw_info_id = sanitize_id_token(
+                            str((info.get("id") if isinstance(info, dict) else "") or ""),
+                            max_len=48,
+                        )
+                        vid_id = (
+                            extract_video_id(link)
+                            or raw_info_id
+                            or hashlib.sha256(link.encode("utf-8", "ignore")).hexdigest()[:16]
+                        )
+                        ext = sanitize_ext(
+                            os.path.splitext(src_path)[1].lstrip(".")
+                            or ("mp4" if media_type == "video" else "webm")
+                        )
                         suffix = ".v" if media_type == "video" else ""
                         dest_path = os.path.join(DOWNLOAD_DIR, f"{vid_id}{suffix}.{ext}")
                         if os.path.exists(dest_path) and os.path.getsize(dest_path) >= 2048:
                             return dest_path
-                        shutil.move(src_path, dest_path)
+                        tmp_dest = os.path.join(
+                            DOWNLOAD_DIR, f".tmp.{vid_id}.{uuid.uuid4().hex[:6]}.{ext}"
+                        )
+                        shutil.move(src_path, tmp_dest)
+                        if os.path.exists(dest_path) and os.path.getsize(dest_path) >= 2048:
+                            with contextlib.suppress(OSError):
+                                os.remove(tmp_dest)
+                            return dest_path
+                        os.replace(tmp_dest, dest_path)
                         return dest_path
             except Exception as e:
                 last_err = e
                 err_low = str(e).lower()
-                if not has_cookies and (
+                if is_yt and (
                     "sign in" in err_low
                     or "not a bot" in err_low
                     or "confirm you" in err_low
                     or "cookies" in err_low
                 ):
-                    note_yt_bot_block()
-                    if players is None:
-                        break
+                    saw_yt_bot_block = True
+                    if not has_cookies:
+                        note_yt_bot_block()
+                        if players is None:
+                            break
+
+        if saw_yt_bot_block and has_cookies:
+            note_yt_bot_block()
 
         LOGGER.warning(
             f"yt-dlp download error for {link}: {last_err or 'no downloadable format found'}"
@@ -962,8 +998,8 @@ async def race_ytdlp_and_api(yt_task, api_task, title: str):
         for p in pending:
             if not p.done():
                 p.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await p
+                with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                    await asyncio.wait_for(p, timeout=0.5)
 
 
 async def _download_with_fallback(
@@ -975,10 +1011,11 @@ async def _download_with_fallback(
     api_coro,
 ) -> Optional[str]:
     has_cookies = bool(get_cookie_file())
+    is_yt = bool(vid)
     skip_yt = (
-        media_type == "audio"
-        and bool(vid and title)
-        and not has_cookies
+        is_yt
+        and media_type == "audio"
+        and bool(title)
         and get_yt_bot_cooldown_sec() > 0
     )
 
@@ -1061,7 +1098,7 @@ async def yt_dlp_download(link: str, type: str, title: str = "") -> Optional[str
             LOGGER.info(f"Track '{title}' - Served from cache")
         return cached
 
-    dedup_id = vid or link
+    dedup_id = vid or hashlib.sha256(link.encode("utf-8", "ignore")).hexdigest()[:16]
     if type == "audio":
         return await deduplicate_download(
             f"audio:{dedup_id}",

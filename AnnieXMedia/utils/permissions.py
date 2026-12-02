@@ -105,11 +105,14 @@ async def extract_user_and_title(
 # Group owner / sudo helpers (used by mass_actions.py)
 # ────────────────────────────────────────────────────────────
 async def get_group_owner(client: Client, chat_id: int):
-    async for member in client.get_chat_members(
-        chat_id, filter=ChatMembersFilter.ADMINISTRATORS
-    ):
-        if member.status == ChatMemberStatus.OWNER:
-            return member.user
+    try:
+        async for member in client.get_chat_members(
+            chat_id, filter=ChatMembersFilter.ADMINISTRATORS
+        ):
+            if member.status == ChatMemberStatus.OWNER:
+                return member.user
+    except Exception:
+        return None
     return None
 
 
@@ -137,7 +140,7 @@ async def user_has_permission(
     """
     Check a specific privilege on a user (or bot). Returns (has_perm, error_txt)
     """
-    if user_id in SUDOERS:
+    if not is_bot and user_id in SUDOERS:
         return True, None
 
     try:
@@ -153,6 +156,6 @@ async def user_has_permission(
 
     if not has_perm:
         who = "I" if is_bot else "You"
-        txt = f"{who} don’t have the right **{permission}** in **{chat_title}**."
+        txt = f"{who} don’t have the right <b>{html.escape(permission)}</b> in <b>{html.escape(str(chat_title or 'this chat'))}</b>."
         return False, txt
     return True, None

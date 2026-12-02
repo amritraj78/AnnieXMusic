@@ -3,12 +3,16 @@ import html
 import re
 import aiohttp
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from AnnieXMedia import app
 from AnnieXMedia.core.http_pool import get_http_session
 from AnnieXMedia.logging import LOGGER
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS, BOT_USERNAME
 
 
-@app.on_message(filters.command("meme"))
+@app.on_message(filters.command("meme") & ~BANNED_USERS)
+@capture_err
 async def meme_command(client, message):
     args = (message.text or message.caption or "").split()
     category = args[1].strip() if len(args) > 1 else ""
@@ -30,23 +34,32 @@ async def meme_command(client, message):
             return await message.reply_text("❌ Memes from this category are not found. Please try a different one.")
 
         meme_url = data.get("url")
-        title = html.escape(str(data.get("title") or "Meme"))
+        raw_title = str(data.get("title") or "Meme")[:700]
+        title = html.escape(raw_title)
 
-        if not meme_url:
+        if not isinstance(meme_url, str) or not meme_url.startswith(("http://", "https://")):
             return await message.reply_text("❌ Couldn't find a meme image. Please try again.")
 
         user_mention = message.from_user.mention if message.from_user else "User"
+        bot_user = html.escape(app.username or BOT_USERNAME or "")
 
         caption = (
-            f"{title}\n\n"
+            f"<b>{title}</b>\n\n"
             f"Request by {user_mention}\n"
-            f"Bot username: @{app.username}"
+            f"Bot username: @{bot_user}"
         )
 
         try:
-            await message.reply_photo(photo=meme_url, caption=caption[:1024])
+            await message.reply_photo(
+                photo=meme_url,
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+            )
         except Exception:
-            await message.reply_text(f"{caption}\n\n{meme_url}"[:4096])
+            await message.reply_text(
+                f"{caption}\n\n{html.escape(meme_url)}"[:4096],
+                parse_mode=ParseMode.HTML,
+            )
 
     except Exception as e:
         LOGGER(__name__).debug(f"Error fetching meme: {e}")

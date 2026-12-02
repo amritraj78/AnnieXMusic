@@ -526,6 +526,8 @@ let state = {
   localPlaying: false,
   seeking: false,
   volEditing: false,
+  refreshing: false,
+  lastLyricIdx: -1,
   isSudo: false
 };
 let links = { channel: "https://t.me/privatethink", chat: "https://t.me/amrit_feel", owner: "https://t.me/ex_amrit" };
@@ -539,7 +541,8 @@ function fmtSec(sec) {
 
 function esc(s) {
   return String(s == null ? "" : s)
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function showToast(msg) {
@@ -555,9 +558,10 @@ function haptic(kind = "light") {
 }
 
 function openTgLink(url) {
-  if (!url) return;
+  if (typeof url !== "string" || !url) return;
+  if (!/^https:\/\/(?:t\.me\/|[a-zA-Z0-9.-]+)/i.test(url)) return;
   if (tg && tg.openTelegramLink && url.startsWith("https://t.me/")) tg.openTelegramLink(url);
-  else window.open(url, "_blank");
+  else window.open(url, "_blank", "noopener,noreferrer");
 }
 
 function openGame(gameName) {
@@ -569,8 +573,10 @@ function openGame(gameName) {
 }
 
 function switchTab(name) {
+  const valid = ["player", "search", "games", "stats"];
+  if (!valid.includes(name)) name = "player";
   haptic("light");
-  ["player", "search", "games", "stats"].forEach(t => {
+  valid.forEach(t => {
     document.getElementById("tab-" + t).classList.toggle("active", t === name);
     document.getElementById("nav-" + t).classList.toggle("active", t === name);
   });
@@ -643,8 +649,11 @@ function renderOverview(data) {
   }
 
   const chipsEl = document.getElementById("sessionChips");
+  const qHeadActs = document.getElementById("qHeadActs");
   if (!state.sessions.length) {
     chipsEl.innerHTML = "";
+    if (qHeadActs) qHeadActs.style.display = "none";
+    if (state.lyricsOpen) toggleLyrics(false);
     document.getElementById("playerArea").innerHTML =
       `<div class="empty">${data.authenticated ? "No active Voice Chats visible for your account right now. Use the Play tab to start a song!" : "Open via Telegram bot Menu Button to view & control Voice Chats."}</div>`;
     document.getElementById("queueList").innerHTML = '<div class="empty">Nothing queued yet.</div>';
@@ -658,6 +667,8 @@ function renderOverview(data) {
   const cur = state.sessions.find(s => s.chat_id === state.selectedChatId);
   if (!cur || !cur.active || !cur.current) {
     state.localPlaying = false; state.localPlayed = 0; state.localTotal = 0;
+    if (qHeadActs) qHeadActs.style.display = "none";
+    if (state.lyricsOpen) toggleLyrics(false);
     const idleBtn = cur && cur.can_control
       ? `<div style="margin-top:10px;"><button class="${cur.is_247 ? "cyan" : ""}" onclick="sendControl('247')">🌙 24/7 Mode: ${cur.is_247 ? "ON" : "OFF"}</button></div>`
       : "";
@@ -682,7 +693,7 @@ function renderOverview(data) {
 
   document.getElementById("playerArea").innerHTML = `
     <div class="now-playing">
-      <img class="thumb" src="${thumb}" onerror="this.src='https://files.catbox.moe/veykzq.jpg'">
+      <img class="thumb" src="${thumb}" onerror="this.onerror=null;this.src='https://files.catbox.moe/veykzq.jpg'">
       <div class="np-meta">
         <div class="np-title">${esc(t.title)}</div>
         <div class="np-sub">${esc(t.by || "User")} • ${esc(t.streamtype.toUpperCase())}</div>
@@ -692,7 +703,7 @@ function renderOverview(data) {
     </div>
     <div class="seek-wrap">
       <span class="seek-time" id="seekTimeCur">${fmtSec(state.localPlayed)}</span>
-      <input type="range" class="seek-slider" id="seekSlider" min="0" max="${Math.max(1, state.localTotal)}" value="${Math.min(Math.max(1, state.localTotal), state.localPlayed)}" ${seekDis} oninput="onSeekInput(this.value)" onchange="commitSeek(this.value)">
+      <input type="range" class="seek-slider" id="seekSlider" min="0" max="${Math.max(1, state.localTotal)}" value="${Math.min(Math.max(1, state.localTotal), state.localPlayed)}" ${seekDis} oninput="onSeekInput(this.value)" onchange="commitSeek(this.value)" onpointercancel="state.seeking=false" onblur="state.seeking=false">
       <span class="seek-time" style="text-align:right;">${esc(t.duration)}</span>
     </div>
     <div class="controls">
@@ -721,7 +732,7 @@ function renderOverview(data) {
       </div>
       <div class="vol-row">
         <span style="font-size:0.8rem;">🔊</span>
-        <input type="range" class="seek-slider" min="10" max="200" step="5" value="${cur.volume || 100}" ${dis} oninput="onVolInput(this.value)" onchange="commitVol(this.value)">
+        <input type="range" class="seek-slider" min="10" max="200" step="5" value="${cur.volume || 100}" ${dis} oninput="onVolInput(this.value)" onchange="commitVol(this.value)" onpointercancel="state.volEditing=false" onblur="state.volEditing=false">
         <span class="vol-val" id="volVal">${cur.volume || 100}%</span>
       </div>
       <div class="chips" style="margin-bottom:4px;">
@@ -746,7 +757,6 @@ function renderOverview(data) {
   syncLyricsHighlight();
 
   const qEl = document.getElementById("queueList");
-  const qHeadActs = document.getElementById("qHeadActs");
   if (qHeadActs) qHeadActs.style.display = (cur.queue && cur.queue.length && cur.can_control) ? "flex" : "none";
   if (!cur.queue || !cur.queue.length) {
     qEl.innerHTML = `<div class="empty">${cur.autoplay ? "Queue empty — Smart Autoplay Radio will pick the next song!" : "No upcoming tracks queued."}</div>`;
@@ -771,8 +781,11 @@ function renderOverview(data) {
 function selectSession(cid) { state.selectedChatId = cid; refreshOverview(); }
 
 async function refreshOverview() {
+  if (state.refreshing) return;
+  state.refreshing = true;
   try { renderOverview(await api("/api/overview")); }
   catch (e) { console.error(e); }
+  finally { state.refreshing = false; }
 }
 
 async function sendControl(action, value = null) {
@@ -806,7 +819,7 @@ async function runSearch() {
       const safeImg = /^https:\/\//i.test(tr.thumb || "") ? tr.thumb : "https://files.catbox.moe/veykzq.jpg";
       return `
       <div class="res-card">
-        <img src="${esc(safeImg)}" loading="lazy">
+        <img src="${esc(safeImg)}" loading="lazy" onerror="this.onerror=null;this.src='https://files.catbox.moe/veykzq.jpg'">
         <div class="res-meta">
           <div class="res-title">${esc(tr.title)}</div>
           <div class="res-info">${esc(tr.duration)} • ${esc(tr.channel)}</div>
@@ -878,6 +891,10 @@ async function loadMiniLB(game) {
 document.getElementById("searchInput").addEventListener("keydown", e => {
   if (e.key === "Enter") runSearch();
 });
+document.getElementById("targetSelect").addEventListener("change", () => {
+  const m = document.getElementById("manualChatId");
+  if (m) m.value = "";
+});
 
 (function handleStartupRoute() {
   const urlParams = new URLSearchParams(location.search);
@@ -914,6 +931,7 @@ function toggleLyrics(force) {
 async function loadLyrics(title) {
   if (!title) return;
   state.lyricsTitle = title;
+  state.lastLyricIdx = -1;
   const bodyEl = document.getElementById("lyricsBody");
   const metaEl = document.getElementById("lyricsMeta");
   bodyEl.innerHTML = '<div class="empty">Searching lyrics…</div>';
@@ -949,12 +967,14 @@ function syncLyricsHighlight() {
     if (lines[i].time_sec <= state.localPlayed + 0.4) activeIdx = i;
     else break;
   }
+  const changed = activeIdx !== state.lastLyricIdx;
+  state.lastLyricIdx = activeIdx;
   lines.forEach((_, i) => {
     const el = document.getElementById("lyr-" + i);
     if (!el) return;
     const isAct = i === activeIdx;
     el.classList.toggle("active", isAct);
-    if (isAct && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (isAct && changed && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "smooth" });
   });
 }
 
@@ -968,7 +988,8 @@ async function saveTrackPayload(vidid, title, duration, thumb) {
     state.library = res.tracks || [];
     renderLibrary();
     showToast("❤️ Saved to Library");
-  } catch (e) { showToast(e.message); }
+    return true;
+  } catch (e) { showToast(e.message); return false; }
 }
 
 function saveCurrentTrack() {
@@ -978,11 +999,11 @@ function saveCurrentTrack() {
   saveTrackPayload(t.vidid, t.title, t.duration, "");
 }
 
-function saveSearchTrack(idx, btn) {
+async function saveSearchTrack(idx, btn) {
   const tr = state.searchTracks[idx];
   if (!tr) return;
-  saveTrackPayload(tr.vidid, tr.title, tr.duration, tr.thumb);
-  if (btn) btn.textContent = "✅ Saved";
+  const ok = await saveTrackPayload(tr.vidid, tr.title, tr.duration, tr.thumb);
+  if (ok && btn) btn.textContent = "✅ Saved";
 }
 
 function renderLibrary() {
@@ -1122,7 +1143,7 @@ async function telAction(action, btn) {
 refreshOverview();
 if (initData) loadLibrary();
 setInterval(() => {
-  if (state.localPlaying && !state.seeking && state.localTotal > 0 && state.localPlayed < state.localTotal) {
+  if (!document.hidden && state.localPlaying && !state.seeking && state.localTotal > 0 && state.localPlayed < state.localTotal) {
     state.localPlayed += 1;
     const tEl = document.getElementById("seekTimeCur");
     const sEl = document.getElementById("seekSlider");
@@ -1132,7 +1153,7 @@ setInterval(() => {
   }
 }, 1000);
 setInterval(() => {
-  if (document.getElementById("tab-player").classList.contains("active") && !state.seeking && !state.volEditing) {
+  if (!document.hidden && document.getElementById("tab-player").classList.contains("active") && !state.seeking && !state.volEditing) {
     refreshOverview();
   }
 }, 4000);

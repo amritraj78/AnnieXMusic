@@ -4,6 +4,7 @@ import asyncio
 from typing import Optional
 
 from AnnieXMedia.core.prefetch import schedule_prefetch_next
+from AnnieXMedia.core.self_heal import report_and_heal_error
 from AnnieXMedia.core.vc_state import check_sleep_timers, schedule_snapshot_save
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils.database import get_active_chats, is_music_playing
@@ -12,33 +13,39 @@ _timer_task: Optional[asyncio.Task] = None
 
 
 async def timer():
-    while not await asyncio.sleep(1):
+    while True:
+        await asyncio.sleep(1)
         try:
             check_sleep_timers()
             active_chats = await get_active_chats()
             for chat_id in active_chats:
-                if not await is_music_playing(chat_id):
-                    continue
-                playing = db.get(chat_id)
-                if not playing or not isinstance(playing, list) or not playing[0]:
-                    continue
                 try:
-                    duration = int(playing[0].get("seconds", 0))
+                    if not await is_music_playing(chat_id):
+                        continue
+                    playing = db.get(chat_id)
+                    if not playing or not isinstance(playing, list) or not isinstance(playing[0], dict):
+                        continue
+                    duration = int(playing[0].get("seconds") or 0)
+                    if duration <= 0:
+                        continue
+                    cur_played = int(playing[0].get("played") or 0)
+                    if cur_played >= duration:
+                        continue
+                    played = cur_played + 1
+                    playing[0]["played"] = played
+                    remaining = duration - played
+                    if 0 < remaining <= 22 and len(playing) >= 2:
+                        schedule_prefetch_next(chat_id)
+                    schedule_snapshot_save(chat_id)
                 except (ValueError, TypeError):
                     continue
-                if duration == 0:
+                except Exception as exc:
+                    report_and_heal_error(exc, source="seeker.timer_chat", chat_id=chat_id)
                     continue
-                if playing[0].get("played", 0) >= duration:
-                    continue
-                played = playing[0].get("played", 0) + 1
-                playing[0]["played"] = played
-                remaining = duration - played
-                if 0 < remaining <= 22 and len(playing) >= 2:
-                    schedule_prefetch_next(chat_id)
-                schedule_snapshot_save(chat_id)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
+            report_and_heal_error(exc, source="seeker.timer")
             continue
 
 

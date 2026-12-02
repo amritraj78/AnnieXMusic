@@ -8,7 +8,9 @@ from pyrogram.enums import ParseMode
 
 from AnnieXMedia import app
 from AnnieXMedia.utils.downloader import get_http_session
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.security import validate_github_username
+from config import BANNED_USERS
 
 
 def _safe(x: str | None) -> str:
@@ -27,7 +29,8 @@ def _fmt_date(iso: str | None) -> str:
         return iso
 
 
-@app.on_message(filters.command(["github", "git"]))
+@app.on_message(filters.command(["github", "git"]) & ~BANNED_USERS)
+@capture_err
 async def github(_, message: Message):
     if len(message.command) != 2:
         return await message.reply_text(

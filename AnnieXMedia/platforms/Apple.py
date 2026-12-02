@@ -2,6 +2,7 @@
 import asyncio
 import re
 from typing import List, Optional, Tuple, Union
+from urllib.parse import unquote
 
 from youtubesearchpython.aio import VideosSearch
 
@@ -46,13 +47,13 @@ class AppleAPI:
             data = await asyncio.wait_for(VideosSearch(title_query, limit=1).next(), timeout=10.0)
         except Exception:
             return None, None
-        items = data.get("result") or []
+        items = (data or {}).get("result") or [] if isinstance(data, dict) else []
         if not items:
             return None, None
 
         r = items[0]
         thumbs = r.get("thumbnails") or []
-        thumb_url = thumbs[0].get("url", "").split("?")[0] if thumbs else ""
+        thumb_url = (thumbs[0].get("url", "") if thumbs and isinstance(thumbs[0], dict) else "").split("?")[0]
         track_details = {
             "title": r.get("title", ""),
             "link": r.get("link", ""),
@@ -89,7 +90,7 @@ class AppleAPI:
             for item in applelinks:
                 content = str(item.get("content") or "")
                 if "album/" in content:
-                    slug = content.split("album/", 1)[1].split("/", 1)[0]
+                    slug = unquote(content.split("album/", 1)[1].split("/", 1)[0])
                     if slug:
                         out.append(slug.replace("-", " "))
             return out

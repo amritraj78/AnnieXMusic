@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import html
 import re
 import aiohttp
 from pyrogram import filters
@@ -6,6 +7,8 @@ from pyrogram.enums import ParseMode
 from AnnieXMedia import app
 from AnnieXMedia.core.http_pool import get_http_session
 from AnnieXMedia.logging import LOGGER
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 
 async def get_pypi_info(package_name: str):
@@ -20,12 +23,13 @@ async def get_pypi_info(package_name: str):
     return None
 
 
-@app.on_message(filters.command("pypi"))
+@app.on_message(filters.command("pypi") & ~BANNED_USERS)
+@capture_err
 async def pypi_info_command(client, message):
     if len(message.command) < 2:
         return await message.reply_text(
-            "**❌ Please provide a Python package name.**\n\nExample: `/pypi requests`",
-            parse_mode=ParseMode.MARKDOWN
+            "<b>❌ Please provide a Python package name.</b>\n\nExample: <code>/pypi requests</code>",
+            parse_mode=ParseMode.HTML,
         )
 
     package_name = message.command[1].strip()
@@ -36,27 +40,32 @@ async def pypi_info_command(client, message):
     pypi_info = await get_pypi_info(package_name)
 
     if pypi_info and "info" in pypi_info:
-        info = pypi_info['info']
-        project_urls = info.get('project_urls') or {}
-        project_url = project_urls.get('Homepage') or info.get('home_page') or f"https://pypi.org/project/{package_name}/"
+        info = pypi_info["info"]
+        project_urls = info.get("project_urls") or {}
+        project_url = (
+            project_urls.get("Homepage")
+            or info.get("home_page")
+            or f"https://pypi.org/project/{package_name}/"
+        )
         if not str(project_url).startswith(("http://", "https://")):
             project_url = f"https://pypi.org/project/{package_name}/"
 
-        safe_name = str(info.get('name', package_name)).replace("`", "'")
-        safe_ver = str(info.get('version', 'N/A')).replace("`", "'")
-        safe_sum = str(info.get('summary') or 'No description provided.').replace("`", "'")[:600]
+        safe_name = html.escape(str(info.get("name", package_name)))
+        safe_ver = html.escape(str(info.get("version", "N/A")))
+        safe_sum = html.escape(str(info.get("summary") or "No description provided.")[:600])
+        safe_url = html.escape(str(project_url))
 
         info_message = (
-            f"📦 **Package Name:** `{safe_name}`\n"
-            f"🆕 **Latest Version:** `{safe_ver}`\n"
-            f"📝 **Description:** {safe_sum}\n"
-            f"🔗 **Project URL:** [Click here]({project_url})"
+            f"📦 <b>Package Name:</b> <code>{safe_name}</code>\n"
+            f"🆕 <b>Latest Version:</b> <code>{safe_ver}</code>\n"
+            f"📝 <b>Description:</b> {safe_sum}\n"
+            f'🔗 <b>Project URL:</b> <a href="{safe_url}">Click here</a>'
         )
 
-        await status.edit_text(info_message, parse_mode=ParseMode.MARKDOWN)
+        await status.edit_text(info_message, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
     else:
         await status.edit_text(
-            "**❌ Package not found on PyPI.**\n"
+            "<b>❌ Package not found on PyPI.</b>\n"
             "Please check the spelling and try again.",
-            parse_mode=ParseMode.MARKDOWN
+            parse_mode=ParseMode.HTML,
         )

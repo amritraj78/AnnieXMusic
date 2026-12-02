@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 import os
 import aiohttp
@@ -7,15 +8,19 @@ from pyrogram import Client, filters
 from pyrogram.types import Message
 from pyrogram.enums import ParseMode
 from AnnieXMedia import app
+from AnnieXMedia.core.security import redact_secrets
 from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.utils.downloader import get_http_session
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 
-TMDB_API_KEY = os.getenv("TMDB_API_KEY", "23c3b139c6d59ebb608fe6d5b974d888")
+TMDB_API_KEY = os.getenv("TMDB_API_KEY", "").strip()
 TMDB_BASE = "https://api.themoviedb.org/3"
 
 
-@app.on_message(filters.command("movie"))
+@app.on_message(filters.command("movie") & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
+@capture_err
 async def movie_command(client: Client, message: Message):
     if len(message.command) < 2:
         return await message.reply_text(
@@ -23,35 +28,47 @@ async def movie_command(client: Client, message: Message):
             parse_mode=ParseMode.MARKDOWN
         )
 
-    movie_name = " ".join(message.command[1:])
+    movie_name = " ".join(message.command[1:]).strip()
+    api_key = os.getenv("TMDB_API_KEY", TMDB_API_KEY).strip()
+    if not api_key:
+        return await message.reply_text(
+            "⚠️ Movie lookup requires <code>TMDB_API_KEY</code> configured in environment variables.",
+            parse_mode=ParseMode.HTML,
+        )
+
     status = await message.reply_text("🔎 Searching for the movie...")
 
     try:
-        info = await get_movie_info(movie_name)
-        await status.edit_text(info, parse_mode=ParseMode.HTML)
+        info = await get_movie_info(movie_name, api_key)
+        with contextlib.suppress(Exception):
+            await status.edit_text(info, parse_mode=ParseMode.HTML)
     except Exception as e:
-        LOGGER(__name__).warning(f"[Movie Error] {e}")
-        await status.edit_text("❌ Failed to fetch movie information.")
+        LOGGER(__name__).warning(f"[Movie Error] {redact_secrets(str(e))}")
+        with contextlib.suppress(Exception):
+            await status.edit_text("❌ Failed to fetch movie information.")
 
 
-async def get_movie_info(query: str) -> str:
+async def get_movie_info(query: str, api_key: str = "") -> str:
+    key = (api_key or os.getenv("TMDB_API_KEY", TMDB_API_KEY)).strip()
+    if not key:
+        return "⚠️ Movie lookup requires <code>TMDB_API_KEY</code>."
     session = await get_http_session()
     timeout = aiohttp.ClientTimeout(total=10)
 
     async with session.get(
         f"{TMDB_BASE}/search/movie",
-        params={"api_key": TMDB_API_KEY, "query": query},
+        params={"api_key": key, "query": query},
         timeout=timeout,
     ) as search:
         if search.status != 200:
             return "❌ Movie service unavailable. Try again later."
         try:
-            search_data = await search.json()
+            search_data = await search.json(content_type=None)
         except Exception:
             return "❌ Failed to parse movie response."
 
-    results = search_data.get("results") or []
-    if not results:
+    results = search_data.get("results") if isinstance(search_data, dict) else None
+    if not isinstance(results, list) or not results or not isinstance(results[0], dict):
         return "❌ Movie not found."
 
     movie = results[0]
@@ -61,9 +78,10 @@ async def get_movie_info(query: str) -> str:
 
     async def _get_json(url: str) -> dict:
         try:
-            async with session.get(url, params={"api_key": TMDB_API_KEY}, timeout=timeout) as resp:
+            async with session.get(url, params={"api_key": key}, timeout=timeout) as resp:
                 if resp.status == 200:
-                    return await resp.json()
+                    data = await resp.json(content_type=None)
+                    return data if isinstance(data, dict) else {}
         except Exception:
             pass
         return {}

@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import html
 import aiohttp
 from pyrogram import Client, filters
 from pyrogram.types import Message
@@ -6,11 +7,14 @@ from pyrogram.enums import ParseMode
 from AnnieXMedia import app
 from AnnieXMedia.core.http_pool import get_http_session
 from AnnieXMedia.logging import LOGGER
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 BORED_API_URL = "https://apis.scrimba.com/bored/api/activity"
 
 
-@app.on_message(filters.command("bored"))
+@app.on_message(filters.command("bored") & ~BANNED_USERS)
+@capture_err
 async def bored_command(client: Client, message: Message):
     try:
         http = await get_http_session()
@@ -24,10 +28,10 @@ async def bored_command(client: Client, message: Message):
         activity = data.get("activity") if isinstance(data, dict) else None
 
         if activity:
-            safe_act = str(activity).replace("`", "'")
+            safe_act = html.escape(str(activity))
             await message.reply_text(
-                f"😐 **Feeling bored?**\n\n🎯 **Try this:** `{safe_act}`",
-                parse_mode=ParseMode.MARKDOWN
+                f"😐 <b>Feeling bored?</b>\n\n🎯 <b>Try this:</b> <code>{safe_act}</code>",
+                parse_mode=ParseMode.HTML,
             )
         else:
             await message.reply_text("🤷 No activity found.")

@@ -1,12 +1,16 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import html
 import os
 from pyrogram import Client, filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 from pyrogram.errors import FloodWait, ChannelInvalid, ChannelPrivate
 from AnnieXMedia import app
 from AnnieXMedia.misc import SUDOERS
 from AnnieXMedia.utils.admin_filters import admin_filter
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS, BOT_USERNAME
 
 
 def _write_group_file(file_path: str, group_data: dict) -> None:
@@ -24,23 +28,36 @@ def _cleanup_file(file_path: str | None) -> None:
             pass
 
 
-@app.on_message(filters.command("givelink") & filters.group & admin_filter)
+@app.on_message(filters.command("givelink") & filters.group & admin_filter & ~BANNED_USERS)
+@capture_err
 async def give_link_command(client: Client, message: Message):
     try:
         link = await app.export_chat_invite_link(message.chat.id)
-        title = (message.chat.title or "this chat").replace("`", "'")
+        title = html.escape(message.chat.title or "this chat")
         await message.reply_text(
-            f"🔗 **ɪɴᴠɪᴛᴇ ʟɪɴᴋ ғᴏʀ** `{title}`:\n{link}"
+            f"🔗 <b>ɪɴᴠɪᴛᴇ ʟɪɴᴋ ғᴏʀ</b> <code>{title}</code>:\n{html.escape(link)}",
+            parse_mode=ParseMode.HTML,
         )
     except Exception as e:
-        safe_err = str(e).replace("`", "'")
-        await message.reply_text(f"❌ ᴇʀʀᴏʀ ɢᴇɴᴇʀᴀᴛɪɴɢ ʟɪɴᴋ:\n`{safe_err}`")
+        await message.reply_text(
+            f"❌ ᴇʀʀᴏʀ ɢᴇɴᴇʀᴀᴛɪɴɢ ʟɪɴᴋ:\n<code>{html.escape(str(e))}</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
 
-@app.on_message(filters.command(["link", "invitelink"], prefixes=["/", "!", ".", "#", "?"]) & SUDOERS)
+@app.on_message(
+    filters.command(["link", "invitelink"], prefixes=["/", "!", ".", "#", "?"])
+    & SUDOERS
+    & ~filters.forwarded
+    & ~filters.via_bot
+)
+@capture_err
 async def link_command_handler(client: Client, message: Message):
     if len(message.command) != 2:
-        return await message.reply("**ᴜsᴀɢᴇ:** `/link <group_id>`")
+        return await message.reply(
+            "<b>ᴜsᴀɢᴇ:</b> <code>/link &lt;group_id&gt;</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
     file_name = None
 
@@ -49,14 +66,14 @@ async def link_command_handler(client: Client, message: Message):
         file_name = f"cache/group_info_{cid}_{message.id}.txt"
         chat = await client.get_chat(cid)
         if not chat:
-            return await message.reply("⚠️ **ᴄᴏᴜʟᴅ ɴᴏᴛ ғᴇᴛᴄʜ ɢʀᴏᴜᴘ ɪɴғᴏ.**")
+            return await message.reply("⚠️ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ғᴇᴛᴄʜ ɢʀᴏᴜᴘ ɪɴғᴏ.</b>", parse_mode=ParseMode.HTML)
 
         try:
             invite_link = await client.export_chat_invite_link(chat.id)
         except (ChannelInvalid, ChannelPrivate):
-            return await message.reply("🚫 **ɪ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ ᴀᴄᴄᴇss ᴛᴏ ᴛʜɪs ɢʀᴏᴜᴘ/ᴄʜᴀɴɴᴇʟ.**")
+            return await message.reply("🚫 <b>ɪ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ ᴀᴄᴄᴇss ᴛᴏ ᴛʜɪs ɢʀᴏᴜᴘ/ᴄʜᴀɴɴᴇʟ.</b>", parse_mode=ParseMode.HTML)
         except FloodWait as e:
-            return await message.reply(f"⏳ ʀᴀᴛᴇ ʟɪᴍɪᴛ: ᴡᴀɪᴛ `{e.value}` seconds.")
+            return await message.reply(f"⏳ ʀᴀᴛᴇ ʟɪᴍɪᴛ: ᴡᴀɪᴛ <code>{int(e.value)}</code> seconds.", parse_mode=ParseMode.HTML)
 
         group_data = {
             "id": chat.id,
@@ -76,22 +93,26 @@ async def link_command_handler(client: Client, message: Message):
 
         await asyncio.to_thread(_write_group_file, file_name, group_data)
 
-        safe_title = (chat.title or "Unknown").replace("`", "'")
+        safe_title = html.escape((chat.title or "Unknown")[:180])
+        bot_u = html.escape(app.username or BOT_USERNAME or "")
         caption = (
-            f"📂 **ɢʀᴏᴜᴘ ɪɴғᴏ ꜰᴏʀ** `{safe_title}`\n"
-            f"📌 **sᴄʀᴀᴘᴇᴅ ʙʏ:** @{app.username}"
-        )[:1024]
+            f"📂 <b>ɢʀᴏᴜᴘ ɪɴғᴏ ꜰᴏʀ</b> <code>{safe_title}</code>\n"
+            f"📌 <b>sᴄʀᴀᴘᴇᴅ ʙʏ:</b> @{bot_u}"
+        )
         await client.send_document(
             chat_id=message.chat.id,
             document=file_name,
             caption=caption,
+            parse_mode=ParseMode.HTML,
         )
 
     except ValueError:
-        await message.reply("❌ **ɪɴᴠᴀʟɪᴅ ɢʀᴏᴜᴘ ɪᴅ. ᴘʟᴇᴀsᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ᴠᴀʟɪᴅ ɢʀᴏᴜᴘ ɪᴅ.**")
+        await message.reply("❌ <b>ɪɴᴠᴀʟɪᴅ ɢʀᴏᴜᴘ ɪᴅ. ᴘʟᴇᴀsᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ᴠᴀʟɪᴅ ɢʀᴏᴜᴘ ɪᴅ.</b>", parse_mode=ParseMode.HTML)
     except Exception as e:
-        safe_err = str(e).replace("`", "'")
-        await message.reply_text(f"❌ ᴇʀʀᴏʀ:\n`{safe_err}`")
+        await message.reply_text(
+            f"❌ ᴇʀʀᴏʀ:\n<code>{html.escape(str(e))}</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
     finally:
         await asyncio.to_thread(_cleanup_file, file_name)

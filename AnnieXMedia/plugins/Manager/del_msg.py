@@ -2,6 +2,7 @@
 import asyncio
 
 from pyrogram import filters, enums
+from pyrogram.enums import ParseMode
 from pyrogram.types import (
     InlineKeyboardMarkup, InlineKeyboardButton,
     CallbackQuery, Message, ChatInviteLink
@@ -16,10 +17,22 @@ from AnnieXMedia import app
 from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.logging import LOGGER as _LOGGER_FACTORY
 from AnnieXMedia.utils.database import get_assistant
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.permissions import is_owner_or_sudoer, mention
 
 log = _LOGGER_FACTORY(__name__)
 _active_delete_chats: set[int] = set()
+_DEMOTE_PRIVS = _Priv(
+    can_change_info=False,
+    can_delete_messages=False,
+    can_invite_users=False,
+    can_pin_messages=False,
+    can_restrict_members=False,
+    can_promote_members=False,
+    can_manage_chat=False,
+    can_manage_video_chats=False,
+    is_anonymous=False,
+)
 
 
 
@@ -52,33 +65,39 @@ def _has(bot_member, *flags) -> bool:
     return all(bool(getattr(priv, f, False)) for f in flags)
 
 
-async def _ensure_assistant_present_and_admin(bot_client, assistant, chat_id) -> int:
+async def _ensure_assistant_present_and_admin(bot_client, assistant, chat_id) -> tuple[int, bool, bool]:
     ass_me = await assistant.get_me()
     ass_id = ass_me.id
+    was_member = True
+    did_promote = False
     try:
         member = await bot_client.get_chat_member(chat_id, ass_id)
         if member.status in (enums.ChatMemberStatus.BANNED, enums.ChatMemberStatus.LEFT):
             raise UserNotParticipant
     except (UserNotParticipant, PeerIdInvalid):
+        was_member = False
         link: ChatInviteLink = await bot_client.create_chat_invite_link(chat_id, member_limit=1)
         await assistant.join_chat(link.invite_link)
         await asyncio.sleep(1)
 
     try:
-        await bot_client.promote_chat_member(
-            chat_id,
-            ass_id,
-            privileges=_Priv(
-                can_delete_messages=True,
-                can_manage_chat=True if "can_manage_chat" in _Priv.__annotations__ else False
+        cur_mem = await bot_client.get_chat_member(chat_id, ass_id)
+        if cur_mem.status not in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
+            await bot_client.promote_chat_member(
+                chat_id,
+                ass_id,
+                privileges=_Priv(
+                    can_delete_messages=True,
+                    can_manage_chat=True if "can_manage_chat" in _Priv.__annotations__ else False,
+                ),
             )
-        )
+            did_promote = True
     except ChatAdminRequired:
         pass
     except Exception as e:
         log.warning("Assistant promote warning: %s", e)
 
-    return ass_id
+    return ass_id, was_member, did_promote
 
 
 async def _fast_clear_history(assistant, chat_id) -> bool:
@@ -142,7 +161,8 @@ async def _fallback_batch_delete(assistant, chat_id, skip_ids=set(), concurrency
     return count
 
 
-@app.on_message(filters.command("deleteall") & filters.group)
+@app.on_message(filters.command("deleteall") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 async def deleteall_command(client, message: Message):
     if not message.from_user:
         return await message.reply_text("Cannot run /deleteall as anonymous/channel.")
@@ -150,17 +170,24 @@ async def deleteall_command(client, message: Message):
     ok, owner = await is_owner_or_sudoer(client, message.chat.id, message.from_user.id)
     if not ok:
         owner_mention = mention(owner.id, owner.first_name) if owner else "the owner"
-        return await message.reply_text(f"Sorry {message.from_user.mention}, only {owner_mention} can use /deleteall.")
+        return await message.reply_text(
+            f"Sorry {message.from_user.mention}, only {owner_mention} can use /deleteall.",
+            parse_mode=ParseMode.HTML,
+        )
 
     bot_member = await client.get_chat_member(message.chat.id, client.me.id)
     if not _has(bot_member, "can_delete_messages", "can_invite_users", "can_promote_members"):
         return await message.reply_text("I need to be admin with delete_messages, invite_users & promote_members.")
 
-    await message.reply(f"{message.from_user.mention}, confirm delete all messages?",
-                        reply_markup=_confirm_kb("deleteall"))
+    await message.reply(
+        f"{message.from_user.mention}, confirm delete all messages?",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_confirm_kb("deleteall"),
+    )
 
 
 @app.on_callback_query(filters.regex(r"^deleteall_(yes|no)$"))
+@capture_callback_err
 async def deleteall_callback(client, callback: CallbackQuery):
     if not callback.from_user or not callback.message:
         return await callback.answer("Action not allowed.", show_alert=True)
@@ -188,9 +215,16 @@ async def deleteall_callback(client, callback: CallbackQuery):
     async def _run_deleteall():
         ass_id = None
         assistant = None
+        was_member = True
+        did_promote = False
         try:
             assistant = await get_assistant(chat_id)
-            ass_id = await _ensure_assistant_present_and_admin(client, assistant, chat_id)
+            if assistant is None:
+                await _safe_edit(callback, "❌ No assistant account is connected right now.")
+                return
+            ass_id, was_member, did_promote = await _ensure_assistant_present_and_admin(
+                client, assistant, chat_id
+            )
 
             fast_ok = await _fast_clear_history(assistant, chat_id)
             if fast_ok:
@@ -208,13 +242,15 @@ async def deleteall_callback(client, callback: CallbackQuery):
         finally:
             _active_delete_chats.discard(chat_id)
             if assistant and ass_id:
-                try:
-                    await client.promote_chat_member(chat_id, ass_id, privileges=_Priv())
-                except Exception as e:
-                    log.warning("Assistant demote skipped: %s", e)
-                try:
-                    await assistant.leave_chat(chat_id)
-                except Exception:
-                    pass
+                if did_promote:
+                    try:
+                        await client.promote_chat_member(chat_id, ass_id, privileges=_DEMOTE_PRIVS)
+                    except Exception as e:
+                        log.warning("Assistant demote skipped: %s", e)
+                if not was_member:
+                    try:
+                        await assistant.leave_chat(chat_id)
+                    except Exception:
+                        pass
 
     spawn_task(_run_deleteall(), name="del_msg_all")

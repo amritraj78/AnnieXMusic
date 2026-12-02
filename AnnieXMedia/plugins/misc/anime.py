@@ -7,6 +7,8 @@ from pyrogram.types import Message
 from pyrogram.enums import ParseMode
 from AnnieXMedia import app
 from AnnieXMedia.utils.downloader import get_http_session
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 
 async def get_anime_info(anime_name):
@@ -50,21 +52,22 @@ async def get_anime_info(anime_name):
         return None, f"❌ Error: {e}"
 
 
-def clean_description(desc):
+def clean_description(desc, max_len: int = 500):
     if not desc:
         return "No description available."
     desc = re.sub(r"<br\s*/?>", "\n", desc)
     desc = re.sub(r"<[^>]+>", "", desc)
     desc = desc.strip()
-    return desc[:750] + "..." if len(desc) > 750 else desc
+    return desc[:max_len] + "..." if len(desc) > max_len else desc
 
 
-@app.on_message(filters.command("anime"))
+@app.on_message(filters.command("anime") & ~BANNED_USERS)
+@capture_err
 async def anime_info(client: Client, message: Message):
     if len(message.command) < 2:
         return await message.reply_text(
-            "❌ Please provide an anime name.\n\nExample: `/anime Naruto`",
-            parse_mode=ParseMode.MARKDOWN
+            "❌ Please provide an anime name.\n\nExample: <code>/anime Naruto</code>",
+            parse_mode=ParseMode.HTML,
         )
 
     anime_name = " ".join(message.command[1:])
@@ -72,20 +75,21 @@ async def anime_info(client: Client, message: Message):
 
     if not result:
         return await message.reply_text(
-            error or "❌ Anime not found.",
+            html.escape(str(error or "❌ Anime not found.")),
+            parse_mode=ParseMode.HTML,
         )
 
     title_obj = result.get('title') or {}
-    title = html.escape(str(title_obj.get('romaji') or title_obj.get('english') or 'Unknown'))
+    title = html.escape(str(title_obj.get('romaji') or title_obj.get('english') or 'Unknown')[:120])
     english = title_obj.get('english')
-    native = html.escape(str(title_obj.get('native') or 'N/A'))
+    native = html.escape(str(title_obj.get('native') or 'N/A')[:120])
     episodes = html.escape(str(result.get('episodes') or 'N/A'))
     status = html.escape(str(result.get('status') or 'N/A'))
     score = html.escape(str(result.get('averageScore') or 'N/A'))
-    desc = html.escape(clean_description(result.get('description')))
+    desc = html.escape(clean_description(result.get('description'), max_len=450))
     image = (result.get('coverImage') or {}).get('large')
 
-    english_line = f"<b>🇺🇸 Title (English):</b> {html.escape(str(english))}\n" if english else ""
+    english_line = f"<b>🇺🇸 Title (English):</b> {html.escape(str(english)[:120])}\n" if english else ""
 
     caption = (
         f"<b>🎌 Title (Romaji):</b> {title}\n"
@@ -97,17 +101,17 @@ async def anime_info(client: Client, message: Message):
         f"<b>📝 Description:</b>\n{desc}"
     )
 
-    if image:
+    if isinstance(image, str) and image.startswith(("http://", "https://")):
         try:
             await message.reply_photo(
                 image,
-                caption=caption[:1024],
-                parse_mode=ParseMode.HTML
+                caption=caption,
+                parse_mode=ParseMode.HTML,
             )
             return
         except Exception:
             pass
     await message.reply_text(
-        caption[:4096],
-        parse_mode=ParseMode.HTML
+        caption,
+        parse_mode=ParseMode.HTML,
     )

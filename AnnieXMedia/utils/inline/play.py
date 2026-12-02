@@ -20,22 +20,37 @@ def _slider_token(query: str) -> str:
     return tok
 
 
+def _safe_cb_vid(vid: str) -> str:
+    """Keep callback_data videoid segment within Telegram's 64-byte budget."""
+    s = str(vid or "")
+    if len(s.encode("utf-8", errors="ignore")) <= 24 and "|" not in s:
+        return s
+    tok = "v_" + hashlib.sha1(s.encode("utf-8", errors="ignore")).hexdigest()[:10]
+    if len(config.lyrical) > 2048:
+        for k in list(config.lyrical.keys())[:512]:
+            if str(k).startswith("v_"):
+                config.lyrical.pop(k, None)
+    config.lyrical[tok] = s
+    return tok
+
+
 def track_markup(_, videoid, user_id, channel, fplay):
+    safe_vid = _safe_cb_vid(videoid)
     return [
         [
             InlineKeyboardButton(
                 text=_["P_B_1"],
-                callback_data=f"MusicStream {videoid}|{user_id}|a|{channel}|{fplay}",
+                callback_data=f"MusicStream {safe_vid}|{user_id}|a|{channel}|{fplay}",
             ),
             InlineKeyboardButton(
                 text=_["P_B_2"],
-                callback_data=f"MusicStream {videoid}|{user_id}|v|{channel}|{fplay}",
+                callback_data=f"MusicStream {safe_vid}|{user_id}|v|{channel}|{fplay}",
             ),
         ],
         [
             InlineKeyboardButton(
                 text=_["CLOSE_BUTTON"],
-                callback_data=f"forceclose {videoid}|{user_id}"
+                callback_data=f"forceclose {safe_vid}|{user_id}"
             )
         ],
     ]
@@ -104,21 +119,22 @@ def stream_markup(_, chat_id):
 
 
 def playlist_markup(_, videoid, user_id, ptype, channel, fplay):
+    safe_vid = _safe_cb_vid(videoid)
     buttons = [
         [
             InlineKeyboardButton(
                 text=_["P_B_1"],
-                callback_data=f"AnniePlaylists {videoid}|{user_id}|{ptype}|a|{channel}|{fplay}"
+                callback_data=f"AnniePlaylists {safe_vid}|{user_id}|{ptype}|a|{channel}|{fplay}"
             ),
             InlineKeyboardButton(
                 text=_["P_B_2"],
-                callback_data=f"AnniePlaylists {videoid}|{user_id}|{ptype}|v|{channel}|{fplay}"
+                callback_data=f"AnniePlaylists {safe_vid}|{user_id}|{ptype}|v|{channel}|{fplay}"
             ),
         ],
         [
             InlineKeyboardButton(
                 text=_["CLOSE_BUTTON"],
-                callback_data=f"forceclose {videoid}|{user_id}"
+                callback_data=f"forceclose {safe_vid}|{user_id}"
             ),
         ],
     ]
@@ -126,33 +142,35 @@ def playlist_markup(_, videoid, user_id, ptype, channel, fplay):
     return buttons
 
 def livestream_markup(_, videoid, user_id, mode, channel, fplay):
+    safe_vid = _safe_cb_vid(videoid)
     return [
         [
             InlineKeyboardButton(
                 text=_["P_B_3"],
-                callback_data=f"LiveStream {videoid}|{user_id}|{mode}|{channel}|{fplay}",
+                callback_data=f"LiveStream {safe_vid}|{user_id}|{mode}|{channel}|{fplay}",
             )
         ],
         [
             InlineKeyboardButton(
                 text=_["CLOSE_BUTTON"],
-                callback_data=f"forceclose {videoid}|{user_id}"
+                callback_data=f"forceclose {safe_vid}|{user_id}"
             )
         ],
     ]
 
 
 def slider_markup(_, videoid, user_id, query, query_type, channel, fplay):
+    safe_vid = _safe_cb_vid(videoid)
     q_tok = query if str(query).startswith("sl_") and len(str(query)) <= 16 else _slider_token(query)
     return [
         [
             InlineKeyboardButton(
                 text=_["P_B_1"],
-                callback_data=f"MusicStream {videoid}|{user_id}|a|{channel}|{fplay}",
+                callback_data=f"MusicStream {safe_vid}|{user_id}|a|{channel}|{fplay}",
             ),
             InlineKeyboardButton(
                 text=_["P_B_2"],
-                callback_data=f"MusicStream {videoid}|{user_id}|v|{channel}|{fplay}",
+                callback_data=f"MusicStream {safe_vid}|{user_id}|v|{channel}|{fplay}",
             ),
         ],
         [

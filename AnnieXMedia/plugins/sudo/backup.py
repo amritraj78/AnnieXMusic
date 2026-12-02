@@ -78,11 +78,8 @@ async def _create_backup_zip() -> str:
         zip_path = os.path.join(BACKUP_DIR, zip_name)
 
         with tempfile.TemporaryDirectory(dir=BACKUP_DIR, prefix="tmp_") as tmp_dir:
-            tasks = [
-                _dump_collection(mongodb[coll], os.path.join(tmp_dir, f"{coll}.json"))
-                for coll in collections
-            ]
-            await asyncio.gather(*tasks)
+            for coll in collections:
+                await _dump_collection(mongodb[coll], os.path.join(tmp_dir, f"{coll}.json"))
 
             LOGGER(__name__).info(f"📦 Creating backup archive: {zip_name}")
             await asyncio.to_thread(_build_zip_archive, zip_path, tmp_dir)
@@ -90,14 +87,21 @@ async def _create_backup_zip() -> str:
         return zip_path
 
 
-async def _send_backup(zip_path: str, chat_id: int, caption: str):
+async def _send_backup(zip_path: str, chat_id: int, caption: str, *, fallback_chat_id: int | None = None) -> int:
     try:
-        await app.send_document(chat_id=chat_id, document=zip_path, caption=caption)
+        try:
+            await app.send_document(chat_id=chat_id, document=zip_path, caption=caption)
+            return chat_id
+        except Exception:
+            if fallback_chat_id is not None and fallback_chat_id != chat_id:
+                await app.send_document(chat_id=fallback_chat_id, document=zip_path, caption=caption)
+                return fallback_chat_id
+            raise
     finally:
         await asyncio.to_thread(_remove_file, zip_path)
 
 
-@app.on_message(filters.command("backup") & filters.user(OWNER_ID))
+@app.on_message(filters.command("backup") & filters.user(OWNER_ID) & ~filters.forwarded & ~filters.via_bot)
 async def manual_backup(_: Client, message: Message):
     processing = await message.reply_text(
         "🔐 **Starting Backup…**\n"
@@ -110,11 +114,16 @@ async def manual_backup(_: Client, message: Message):
             "__Your MongoDB database has been exported.__ 📁✨\n\n"
             f"**File:** `{os.path.basename(zip_path)}`"
         )
-        await _send_backup(zip_path, message.chat.id, caption)
-        try:
-            await processing.delete()
-        except Exception:
-            pass
+        is_private = getattr(getattr(message, "chat", None), "type", None)
+        pref_chat = message.chat.id if str(is_private).endswith("PRIVATE") or message.chat.id == LOGGER_ID else LOGGER_ID
+        dest_chat = await _send_backup(zip_path, pref_chat, caption, fallback_chat_id=OWNER_ID)
+        if dest_chat != message.chat.id:
+            await processing.edit_text("✅ Backup created and sent securely to your private log destination.")
+        else:
+            try:
+                await processing.delete()
+            except Exception:
+                pass
     except Exception as e:
         safe_err = redact_secrets(str(e))
         await processing.edit_text(

@@ -1,47 +1,64 @@
 # Authored By Certified Coders © 2025
+import html
 import aiohttp
 from pyrogram import Client, filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import LinkPreviewOptions, Message
 from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.utils.downloader import get_http_session
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.security import validate_github_username
+from config import BANNED_USERS
 
 
-def chunk_string(text, chunk_size):
-    return [text[i:i + chunk_size] for i in range(0, len(text), chunk_size)]
+def _chunk_blocks(blocks: list[str], limit: int = 4000) -> list[str]:
+    chunks: list[str] = []
+    cur = ""
+    for block in blocks:
+        sep = "\n\n" if cur else ""
+        if cur and len(cur) + len(sep) + len(block) > limit:
+            chunks.append(cur)
+            cur = block[:limit]
+        else:
+            cur = f"{cur}{sep}{block}"
+    if cur:
+        chunks.append(cur)
+    return chunks
 
 
-def _clean_md(text: str) -> str:
-    return text.replace("[", "(").replace("]", ")").replace("`", "'")
-
-
-@app.on_message(filters.command("allrepo"))
+@app.on_message(filters.command("allrepo") & ~BANNED_USERS)
+@capture_err
 async def all_repo_command(client: Client, message: Message):
     if len(message.command) < 2:
-        return await message.reply_text("❌ Please enter a GitHub username.\n\nExample: `/allrepo amritraj78`")
+        return await message.reply_text(
+            "❌ Please enter a GitHub username.\n\nExample: <code>/allrepo amritraj78</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
     username = validate_github_username(message.command[1])
     if not username:
         return await message.reply_text("❌ Invalid GitHub username format.")
 
     try:
-        repo_info = await get_all_repository_info(username)
+        chunks = await get_all_repository_info(username)
 
-        if not repo_info:
+        if not chunks:
             return await message.reply_text("❌ No public repositories found or user does not exist.")
 
-        chunks = chunk_string(repo_info, 4000)
-
         for chunk in chunks:
-            await message.reply_text(chunk, link_preview_options=LinkPreviewOptions(is_disabled=True))
+            await message.reply_text(
+                chunk,
+                parse_mode=ParseMode.HTML,
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
+            )
 
     except Exception as e:
         LOGGER(__name__).warning(f"Error in /allrepo: {e}")
         await message.reply_text("⚠️ An error occurred while fetching repositories.")
 
 
-async def get_all_repository_info(username: str) -> str | None:
+async def get_all_repository_info(username: str) -> list[str] | None:
     url = f"https://api.github.com/users/{username}/repos"
     session = await get_http_session()
     async with session.get(
@@ -59,13 +76,21 @@ async def get_all_repository_info(username: str) -> str | None:
     if not isinstance(data, list) or not data:
         return None
 
-    info_lines = [
-        f"🖇 **[{_clean_md(str(repo.get('name', 'repo')))}]({repo.get('html_url', '')})**\n"
-        f"⭐ Stars: `{repo.get('stargazers_count', 0)}` | 🍴 Forks: `{repo.get('forks_count', 0)}`\n"
-        f"📄 {_clean_md(str(repo.get('description') or 'No description'))}"
-        for repo in data[:100]
-        if isinstance(repo, dict)
-    ]
+    blocks = [f'👤 <a href="https://github.com/{html.escape(username)}">View GitHub Profile</a>']
+    for repo in data[:100]:
+        if not isinstance(repo, dict):
+            continue
+        rname = html.escape(str(repo.get("name") or "repo")[:120])
+        rurl = str(repo.get("html_url") or "")
+        if rurl.startswith(("http://", "https://")):
+            title_part = f'🖇 <b><a href="{html.escape(rurl)}">{rname}</a></b>'
+        else:
+            title_part = f"🖇 <b>{rname}</b>"
+        stars = int(repo.get("stargazers_count") or 0)
+        forks = int(repo.get("forks_count") or 0)
+        desc = html.escape(str(repo.get("description") or "No description")[:300])
+        blocks.append(
+            f"{title_part}\n⭐ Stars: <code>{stars}</code> | 🍴 Forks: <code>{forks}</code>\n📄 {desc}"
+        )
 
-    profile_link = f"👤 [View GitHub Profile](https://github.com/{username})"
-    return f"{profile_link}\n\n" + "\n\n".join(info_lines)
+    return _chunk_blocks(blocks, limit=3900)

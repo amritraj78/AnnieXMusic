@@ -2,16 +2,19 @@
 from datetime import datetime
 
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 from AnnieXMedia import app
 from AnnieXMedia.core.call import StreamController
 from AnnieXMedia.utils import bot_sys_stats
 from AnnieXMedia.utils.decorators.language import language
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.inline import supp_markup
 from config import BANNED_USERS, PING_VID_URL
 
 
 @app.on_message(filters.command("ping", prefixes=["/", "."]) & ~BANNED_USERS)
+@capture_err
 @language
 async def ping_com(client, message: Message, _):
     start = datetime.now()
@@ -20,10 +23,11 @@ async def ping_com(client, message: Message, _):
         response = await message.reply_video(
             video=PING_VID_URL,
             caption=_["ping_1"].format(app.mention),
+            parse_mode=ParseMode.HTML,
         )
     except Exception:
         is_media = False
-        response = await message.reply_text(_["ping_1"].format(app.mention))
+        response = await message.reply_text(_["ping_1"].format(app.mention), parse_mode=ParseMode.HTML)
 
     pytgping = await StreamController.ping()
     UP, CPU, RAM, DISK = await bot_sys_stats()
@@ -33,11 +37,11 @@ async def ping_com(client, message: Message, _):
 
     try:
         if is_media:
-            await response.edit_caption(text, reply_markup=markup)
+            await response.edit_caption(text, parse_mode=ParseMode.HTML, reply_markup=markup)
         else:
-            await response.edit_text(text, reply_markup=markup)
+            await response.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
     except Exception:
         try:
-            await response.edit_text(text, reply_markup=markup)
+            await response.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
         except Exception:
             pass

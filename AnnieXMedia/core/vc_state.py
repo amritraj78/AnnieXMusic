@@ -1,10 +1,14 @@
 # Authored By Certified Coders © 2025
 """Persistent Voice Chat queue snapshots (crash/restart auto-resume) and Sleep Timers."""
+import contextlib
 import html
 import os
 import time
 from typing import Any, Dict, List
 
+from pyrogram.enums import ParseMode
+
+import config
 from AnnieXMedia.core.mongo import mongodb
 from AnnieXMedia.core.security import redact_secrets
 from AnnieXMedia.core.tasks import spawn_task
@@ -220,17 +224,31 @@ async def restore_vc_sessions() -> int:
             fx_name = str(doc.get("fx") or "normal")
             vol_val = int(doc.get("volume") or 100)
             if fx_name != "normal" or vol_val != 100:
-                chat_audio_fx[chat_id] = {"fx": fx_name, "volume": max(10, min(200, vol_val))}
+                chat_audio_fx[chat_id] = {"fx": fx_name, "volume": max(10, min(200, vol_val)), "speed": 1.0}
 
             cur["file"] = resolved_path
+            if not resolved_path.startswith(("http://", "https://")) and resolved_path not in config.autoclean:
+                config.autoclean.append(resolved_path)
+            for nxt in tracks[1:]:
+                if isinstance(nxt, dict):
+                    nf = str(nxt.get("file") or "")
+                    nv = str(nxt.get("vidid") or "")
+                    if nf and not nf.startswith(("vid_", "live_", "index_", "http://", "https://")) and not os.path.exists(nf) and is_valid_vidid(nv):
+                        nxt["file"] = f"vid_{nv}"
+
             played_sec = int(cur.get("played") or 0)
             dur_sec = int(cur.get("seconds") or 0)
             resume_ffmpeg = None
             if 10 < played_sec < max(dur_sec - 8, 0):
-                dur_str = str(cur.get("dur") or seconds_to_min(dur_sec))
-                resume_ffmpeg = f"-ss {seconds_to_min(played_sec)} -to {dur_str}"
+                ss_str = seconds_to_min(played_sec)
+                dur_str = seconds_to_min(dur_sec) if dur_sec > 0 else str(cur.get("dur") or "")
+                if ss_str not in ("-", "") and dur_str not in ("-", "", "None") and ":" in dur_str:
+                    resume_ffmpeg = f"-ss {ss_str} -to {dur_str}"
 
-            db[chat_id] = tracks
+            async with StreamController._lock_for(chat_id):
+                if await is_active_chat(chat_id):
+                    continue
+                db[chat_id] = tracks
             await StreamController.join_call(
                 chat_id,
                 original_chat_id,
@@ -240,18 +258,25 @@ async def restore_vc_sessions() -> int:
             )
             if db.get(chat_id):
                 db[chat_id][0]["played"] = played_sec if resume_ffmpeg else 0
+                db[chat_id][0]["played_started_at"] = time.time()
 
             restored += 1
             try:
-                safe_title = html.escape(str(cur.get("title") or "Track").replace("`", "'")[:48])
+                safe_title = html.escape(str(cur.get("title") or "Track")[:48])
                 await app.send_message(
                     original_chat_id,
-                    f"♻️ **Auto-Resumed Playback:** <code>{safe_title}</code>",
+                    f"♻️ <b>Auto-Resumed Playback:</b> <code>{safe_title}</code>",
+                    parse_mode=ParseMode.HTML,
                 )
             except Exception:
                 pass
         except Exception as exc:
             _log.info(f"Skipped VC resume for {chat_id}: {redact_secrets(str(exc))[:140]}")
-            await clear_vc_snapshot(chat_id)
+            with contextlib.suppress(Exception):
+                from AnnieXMedia.core.self_heal import report_and_heal_error
+
+                report_and_heal_error(exc, source="vc_restore", chat_id=chat_id)
+            if "No such file" in str(exc) or "Assistant" in type(exc).__name__ or "Invalid" in str(exc):
+                await clear_vc_snapshot(chat_id)
 
     return restored

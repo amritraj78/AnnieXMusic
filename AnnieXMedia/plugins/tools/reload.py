@@ -11,6 +11,7 @@ from AnnieXMedia.core.call import StreamController
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils.database import get_assistant, get_authuser_names, get_cmode
 from AnnieXMedia.utils.decorators import AdminActual, language
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.formatters import alpha_to_int, get_readable_time
 from config import BANNED_USERS, adminlist
 
@@ -20,10 +21,11 @@ rel = {}
 
 # ── /reload, /refresh, /admincache ──
 @app.on_message(
-    filters.command(["admincache", "reload", "refresh"], prefixes=["/", "!","."])
+    filters.command(["admincache", "reload", "refresh"], prefixes=["/", "!", "."])
     & filters.group
     & ~BANNED_USERS
 )
+@capture_err
 @language
 async def reload_admin_cache(client, message: Message, _):
     try:
@@ -31,15 +33,17 @@ async def reload_admin_cache(client, message: Message, _):
             left = get_readable_time((int(rel[message.chat.id]) - int(time.time())))
             return await message.reply_text(_["reload_1"].format(left))
 
-        adminlist[message.chat.id] = []
+        new_admins = []
         async for user in app.get_chat_members(message.chat.id, filter=ChatMembersFilter.ADMINISTRATORS):
             if user.user and user.privileges and user.privileges.can_manage_video_chats:
-                adminlist[message.chat.id].append(user.user.id)
+                new_admins.append(user.user.id)
 
         authusers = await get_authuser_names(message.chat.id)
         for user in authusers:
             user_id = await alpha_to_int(user)
-            adminlist[message.chat.id].append(user_id)
+            if user_id not in new_admins:
+                new_admins.append(user_id)
+        adminlist[message.chat.id] = new_admins
 
         now = time.time()
         if len(rel) > 512:
@@ -54,6 +58,7 @@ async def reload_admin_cache(client, message: Message, _):
 
 # ── /reboot ──
 @app.on_message(filters.command("reboot") & filters.group & ~BANNED_USERS)
+@capture_err
 @AdminActual
 async def restart_bot(client, message: Message, _):
     mystic = await message.reply_text(_["reload_4"].format(app.mention))

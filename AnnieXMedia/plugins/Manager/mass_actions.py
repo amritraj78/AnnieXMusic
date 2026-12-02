@@ -16,6 +16,7 @@ Each command asks for a Yes/No confirmation via inline buttons.
 """
 
 import asyncio
+import html
 
 from pyrogram import filters, Client
 from pyrogram.errors import FloodWait
@@ -23,14 +24,25 @@ from pyrogram.types import (
     InlineKeyboardButton, InlineKeyboardMarkup,
     CallbackQuery, Message, ChatPermissions
 )
-from pyrogram.enums import ChatMemberStatus, ChatMembersFilter
+from pyrogram.enums import ChatMemberStatus, ChatMembersFilter, ParseMode
 
 from AnnieXMedia import app
 from AnnieXMedia.core.tasks import spawn_task
-from AnnieXMedia.utils.permissions import is_owner_or_sudoer, mention
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
+from AnnieXMedia.utils.permissions import get_group_owner, mention
+from config import OWNER_ID
 
 MASS_CMDS = ["kickall", "banall", "unbanall", "muteall", "unmuteall", "unpinall"]
 _active_mass_chats: set[int] = set()
+
+
+async def _is_strict_group_owner(client: Client, chat_id: int, uid: int):
+    owner_user = await get_group_owner(client, chat_id)
+    if uid == OWNER_ID:
+        return True, owner_user
+    if owner_user and uid == owner_user.id:
+        return True, owner_user
+    return False, owner_user
 
 
 def _confirmation_keyboard(cmd: str) -> InlineKeyboardMarkup:
@@ -40,26 +52,30 @@ def _confirmation_keyboard(cmd: str) -> InlineKeyboardMarkup:
     ])
 
 
-@app.on_message(filters.command(MASS_CMDS) & filters.group)
+@app.on_message(filters.command(MASS_CMDS) & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 async def ask_mass_confirm(client: Client, message: Message):
     if not message.from_user:
         return await message.reply_text("❌ Channel / anonymous messages cannot execute mass actions.")
 
     cmd = message.command[0]
-    ok, owner = await is_owner_or_sudoer(client, message.chat.id, message.from_user.id)
+    ok, owner = await _is_strict_group_owner(client, message.chat.id, message.from_user.id)
     if not ok:
-        owner_m = mention(owner.id, owner.first_name) if owner else "the owner"
+        owner_m = mention(owner.id, owner.first_name) if owner else "the group owner"
         return await message.reply_text(
-            f"❌ Only {owner_m} may run “{cmd}”."
+            f"❌ Only {owner_m} may run “{cmd}”.",
+            parse_mode=ParseMode.HTML,
         )
 
     await message.reply_text(
-        f"⚠️ {message.from_user.mention}, confirm `{cmd}` for this group?",
+        f"⚠️ {message.from_user.mention}, confirm <code>{html.escape(cmd)}</code> for this group?",
+        parse_mode=ParseMode.HTML,
         reply_markup=_confirmation_keyboard(cmd)
     )
 
 
 @app.on_callback_query(filters.regex(rf"^({'|'.join(MASS_CMDS)})_(yes|no)$"))
+@capture_callback_err
 async def handle_mass_confirm(client: Client, callback: CallbackQuery):
     if not callback.from_user or not callback.message:
         return await callback.answer("Action not allowed.", show_alert=True)
@@ -69,7 +85,7 @@ async def handle_mass_confirm(client: Client, callback: CallbackQuery):
     chat_id = callback.message.chat.id
     uid = callback.from_user.id
 
-    ok, _owner = await is_owner_or_sudoer(client, chat_id, uid)
+    ok, _owner = await _is_strict_group_owner(client, chat_id, uid)
     if not ok:
         return await callback.answer("Only the group owner can confirm.", show_alert=True)
 
@@ -208,7 +224,7 @@ async def _do_unbanall(client, chat_id: int):
 async def _do_muteall(client, chat_id: int):
     muted, errors = 0, 0
     perms = ChatPermissions()
-    async for m in client.get_chat_members(chat_id):
+    async for m in client.get_chat_members(chat_id, filter=ChatMembersFilter.RESTRICTED):
         if not m.user or m.user.is_bot or m.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
             continue
         try:
@@ -235,7 +251,7 @@ async def _do_unmuteall(client, chat_id: int):
         can_add_web_page_previews=True,
         can_invite_users=True,
     )
-    async for m in client.get_chat_members(chat_id):
+    async for m in client.get_chat_members(chat_id, filter=ChatMembersFilter.RESTRICTED):
         if not m.user or m.user.is_bot or m.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
             continue
         try:

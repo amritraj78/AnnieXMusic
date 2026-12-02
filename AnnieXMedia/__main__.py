@@ -22,7 +22,7 @@ from AnnieXMedia.core.self_heal import (
     stop_self_heal,
 )
 from AnnieXMedia.core.server import start_web_server, stop_web_server
-from AnnieXMedia.core.tasks import spawn_task
+from AnnieXMedia.core.tasks import cancel_all_tasks, spawn_task
 from AnnieXMedia.core.vc_state import restore_vc_sessions
 from AnnieXMedia.misc import sudo
 from AnnieXMedia.plugins import ALL_MODULES
@@ -87,6 +87,8 @@ async def init():
         await acquire_instance_lease()
         start_lease_heartbeat()
         await app.start()
+        if has_yielded_session():
+            return
         for all_module in ALL_MODULES:
             importlib.import_module("AnnieXMedia.plugins" + all_module)
 
@@ -94,6 +96,8 @@ async def init():
 
         await StreamController.start()
         await userbot.start()
+        if has_yielded_session():
+            return
 
         try:
             await StreamController.stream_call("http://docs.evostream.com/sample_content/assets/sintel1m720p.mp4")
@@ -108,6 +112,9 @@ async def init():
         await StreamController.decorators()
         start_self_heal()
         spawn_task(restore_vc_sessions(), name="vc_auto_resume")
+        from AnnieXMedia.plugins.Manager.promote import restore_pending_tempadmins
+
+        spawn_task(restore_pending_tempadmins(), name="restore_tempadmins")
         cleanup_task = asyncio.create_task(_periodic_storage_cleanup())
         with contextlib.suppress(Exception):
             await asyncio.to_thread(_release_os_memory)
@@ -122,6 +129,8 @@ async def init():
                 await cleanup_task
         with contextlib.suppress(Exception):
             await asyncio.wait_for(stop_self_heal(), timeout=5.0)
+        with contextlib.suppress(Exception):
+            await cancel_all_tasks(timeout=4.0)
         for step in (
             StreamController.stop,
             userbot.stop,

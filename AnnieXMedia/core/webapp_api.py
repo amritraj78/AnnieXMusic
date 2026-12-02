@@ -73,7 +73,9 @@ playlistsdb = mongodb.user_playlists
 _RATE_BUCKETS: Dict[Tuple[Any, str], List[float]] = {}
 _CHAT_ACCESS_CACHE: Dict[Tuple[int, int], Tuple[float, Tuple[bool, bool, str]]] = {}
 _COUNTS_CACHE: Dict[str, Any] = {"ts": 0.0, "users": 0, "chats": 0, "cached": 0}
+_CHAT_TITLES_CACHE: Dict[int, Tuple[float, str]] = {}
 _PLAY_LOCKS: Dict[int, asyncio.Lock] = {}
+_PL_LOCKS: Dict[int, asyncio.Lock] = {}
 
 
 def _play_lock_for(chat_id: int) -> asyncio.Lock:
@@ -82,6 +84,14 @@ def _play_lock_for(chat_id: int) -> asyncio.Lock:
             if not _PLAY_LOCKS[k].locked():
                 _PLAY_LOCKS.pop(k, None)
     return _PLAY_LOCKS.setdefault(chat_id, asyncio.Lock())
+
+
+def _pl_lock_for(uid: int) -> asyncio.Lock:
+    if len(_PL_LOCKS) > 1024:
+        for k in list(_PL_LOCKS.keys()):
+            if not _PL_LOCKS[k].locked():
+                _PL_LOCKS.pop(k, None)
+    return _PL_LOCKS.setdefault(uid, asyncio.Lock())
 
 
 def _parse_toggle_target(val: Any, cur: bool) -> bool:
@@ -160,21 +170,32 @@ async def _is_chat_admin(chat_id: int, user_id: int) -> Tuple[bool, bool, str]:
         return cached[1]
 
     is_sudo = user_id == config.OWNER_ID or user_id in SUDOERS
-    title = f"Chat {chat_id}"
+    cached_title = _CHAT_TITLES_CACHE.get(int(chat_id))
+    title = cached_title[1] if (cached_title and (now - cached_title[0]) < 300.0) else f"Chat {chat_id}"
     if not _bot_ready():
         return is_sudo, is_sudo, title
 
-    try:
-        chat = await app.get_chat(chat_id)
-        if getattr(chat, "title", None):
-            title = str(chat.title)
-    except Exception:
-        pass
+    if not cached_title or (now - cached_title[0]) >= 300.0:
+        try:
+            chat = await app.get_chat(chat_id)
+            if getattr(chat, "title", None):
+                title = str(chat.title)
+                if len(_CHAT_TITLES_CACHE) > 2048:
+                    _CHAT_TITLES_CACHE.clear()
+                _CHAT_TITLES_CACHE[int(chat_id)] = (now, title)
+        except Exception:
+            pass
 
     try:
         member = await app.get_chat_member(chat_id, user_id)
     except Exception:
-        return is_sudo, is_sudo, title
+        if not is_sudo:
+            res = (False, False, title)
+            if len(_CHAT_ACCESS_CACHE) > 2048:
+                _CHAT_ACCESS_CACHE.clear()
+            _CHAT_ACCESS_CACHE[ckey] = (now, res)
+            return res
+        return True, True, title
 
     if (
         member.status in (ChatMemberStatus.BANNED, ChatMemberStatus.LEFT)
@@ -354,7 +375,15 @@ async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]
             "served_users": served_users,
             "cached_tracks": cached_tracks,
             "cache_hits": cache_stats["tg_hits"] + cache_stats["disk_hits"],
-            "self_heal": get_health_snapshot(),
+            "self_heal": (
+                get_health_snapshot()
+                if is_sudo
+                else {
+                    "bot_connected": bool(get_health_snapshot().get("bot_connected")),
+                    "db_ok": bool(get_health_snapshot().get("db_ok")),
+                    "recoveries": int(get_health_snapshot().get("recoveries", 0) or 0),
+                }
+            ),
         },
         "sessions": sessions,
     }
@@ -378,7 +407,7 @@ async def _handle_search(query_str: str, headers: Dict[str, str]) -> Tuple[int, 
     for attempt in range(2):
         try:
             res = await asyncio.wait_for(VideosSearch(q, limit=6).next(), timeout=10.0)
-            raw_items = res.get("result") or []
+            raw_items = (res or {}).get("result") or [] if isinstance(res, dict) else []
             break
         except Exception as exc:
             last_exc = exc
@@ -390,6 +419,8 @@ async def _handle_search(query_str: str, headers: Dict[str, str]) -> Tuple[int, 
 
     tracks = []
     for item in raw_items:
+        if not isinstance(item, dict):
+            continue
         vidid = str(item.get("id") or "")
         if not vidid:
             continue
@@ -570,17 +601,23 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
             await StreamController.join_call(
                 chat_id, chat_id, file_path, video=is_video, image=thumb_url
             )
-            await put_queue(
-                chat_id,
-                chat_id,
-                file_path if direct else f"vid_{vidid}",
-                title,
-                duration_min,
-                user_mention,
-                vidid,
-                uid,
-                stream_label,
-            )
+            try:
+                await put_queue(
+                    chat_id,
+                    chat_id,
+                    file_path if direct else f"vid_{vidid}",
+                    title,
+                    duration_min,
+                    user_mention,
+                    vidid,
+                    uid,
+                    stream_label,
+                )
+            except Exception:
+                await StreamController.stop_stream(chat_id)
+                raise
+            if db.get(chat_id) and isinstance(db[chat_id][0], dict):
+                db[chat_id][0]["played_started_at"] = time.time()
             await _send_now_playing_card(chat_id, vidid, title, str(duration_min), user_mention, _)
             return 200, {"ok": True, "status": "playing", "title": title}
         except Exception as exc:
@@ -663,7 +700,7 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
                 mins = int(body.get("value", 0))
             except (TypeError, ValueError):
                 return 400, {"error": "Invalid sleep timer duration."}
-            mins = max(0, min(720, mins))
+            mins = max(0, min(360, mins))
             remaining = set_sleep_timer(chat_id, mins)
             return 200, {"ok": True, "action": "sleep", "minutes": mins, "sleep_sec": remaining}
 
@@ -705,93 +742,105 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
             return 200, {"ok": True, "action": "loop", "value": val}
 
         if action == "seek":
-            playing = db.get(chat_id) or []
-            if not playing or not isinstance(playing[0], dict):
-                return 404, {"error": "No active track to seek."}
-            try:
-                dur_sec = int(playing[0].get("seconds") or 0)
-            except (TypeError, ValueError):
-                dur_sec = 0
-            if dur_sec <= 12:
-                return 400, {"error": "Track duration is too short or live to seek."}
-            try:
-                target_sec = max(1, min(dur_sec - 5, int(body.get("value", 0))))
-            except (TypeError, ValueError):
-                return 400, {"error": "Invalid seek timestamp."}
-            file_path = str(playing[0].get("file") or "")
+            async with StreamController._lock_for(chat_id):
+                playing = db.get(chat_id) or []
+                if not playing or not isinstance(playing[0], dict):
+                    return 404, {"error": "No active track to seek."}
+                head = playing[0]
+                try:
+                    dur_sec = int(head.get("seconds") or 0)
+                except (TypeError, ValueError):
+                    dur_sec = 0
+                if dur_sec <= 12:
+                    return 400, {"error": "Track duration is too short or live to seek."}
+                try:
+                    target_sec = max(1, min(dur_sec - 5, int(body.get("value", 0))))
+                except (TypeError, ValueError):
+                    return 400, {"error": "Invalid seek timestamp."}
+                file_path = str(head.get("file") or "")
+                head_vid = str(head.get("vidid") or "")
+                head_dur = str(head.get("dur") or seconds_to_min(dur_sec))
+                head_mode = str(head.get("streamtype") or "audio")
+                speed_path = head.get("speed_path")
             if "vid_" in file_path:
-                n, stream_link = await YouTube.video(playing[0]["vidid"], True)
+                n, stream_link = await YouTube.video(head_vid, True)
                 if n == 0 or not stream_link:
                     return 400, {"error": "Could not resolve seekable stream."}
                 file_path = stream_link
-            if playing[0].get("speed_path"):
-                file_path = str(playing[0]["speed_path"])
+            if speed_path:
+                file_path = str(speed_path)
             if "index_" in file_path:
-                file_path = str(playing[0]["vidid"])
+                file_path = head_vid
             await StreamController.seek_stream(
                 chat_id,
                 file_path,
                 seconds_to_min(target_sec),
-                str(playing[0].get("dur") or seconds_to_min(dur_sec)),
-                str(playing[0].get("streamtype") or "audio"),
+                head_dur,
+                head_mode,
             )
-            playing[0]["played"] = target_sec
-            playing[0]["played_started_at"] = time.time()
+            async with StreamController._lock_for(chat_id):
+                playing = db.get(chat_id) or []
+                if playing and isinstance(playing[0], dict) and str(playing[0].get("vidid") or "") == head_vid:
+                    playing[0]["played"] = target_sec
+                    playing[0]["played_started_at"] = time.time()
             await music_on(chat_id)
             return 200, {"ok": True, "action": "seek", "played_sec": target_sec}
 
         if action == "shuffle":
-            q_list = db.get(chat_id) or []
-            if len(q_list) > 2:
-                head = q_list.pop(0)
-                random.shuffle(q_list)
-                q_list.insert(0, head)
-                schedule_snapshot_save(chat_id, force=True)
-                schedule_prefetch_next(chat_id)
+            async with StreamController._lock_for(chat_id):
+                q_list = db.get(chat_id) or []
+                if len(q_list) > 2:
+                    head = q_list.pop(0)
+                    random.shuffle(q_list)
+                    q_list.insert(0, head)
+                    schedule_snapshot_save(chat_id, force=True)
+                    schedule_prefetch_next(chat_id)
             return 200, {"ok": True, "action": "shuffled"}
 
         if action == "clear_queue":
-            q_list = db.get(chat_id) or []
-            if len(q_list) > 1:
-                removed_items = q_list[1:]
-                db[chat_id] = [q_list[0]]
-                for item in removed_items:
-                    await auto_clean(item)
-                schedule_snapshot_save(chat_id, force=True)
+            async with StreamController._lock_for(chat_id):
+                q_list = db.get(chat_id) or []
+                if len(q_list) > 1:
+                    removed_items = q_list[1:]
+                    db[chat_id] = [q_list[0]]
+                    for item in removed_items:
+                        await auto_clean(item)
+                    schedule_snapshot_save(chat_id, force=True)
             return 200, {"ok": True, "action": "cleared"}
 
         if action in ("remove", "move_top", "move_up", "move_down"):
-            q_list = db.get(chat_id) or []
-            try:
-                q_idx = int(body.get("value", -1))
-            except (TypeError, ValueError):
-                return 400, {"error": "Invalid queue position."}
-            if q_idx < 1 or q_idx >= len(q_list):
-                return 404, {"error": "Queued track not found."}
-            if action == "remove":
-                removed = q_list.pop(q_idx)
-                await auto_clean(removed)
-                schedule_snapshot_save(chat_id, force=True)
-                schedule_prefetch_next(chat_id)
-                return 200, {"ok": True, "action": "removed"}
-            if action == "move_up":
+            async with StreamController._lock_for(chat_id):
+                q_list = db.get(chat_id) or []
+                try:
+                    q_idx = int(body.get("value", -1))
+                except (TypeError, ValueError):
+                    return 400, {"error": "Invalid queue position."}
+                if q_idx < 1 or q_idx >= len(q_list):
+                    return 404, {"error": "Queued track not found."}
+                if action == "remove":
+                    removed = q_list.pop(q_idx)
+                    await auto_clean(removed)
+                    schedule_snapshot_save(chat_id, force=True)
+                    schedule_prefetch_next(chat_id)
+                    return 200, {"ok": True, "action": "removed"}
+                if action == "move_up":
+                    if q_idx > 1:
+                        q_list[q_idx - 1], q_list[q_idx] = q_list[q_idx], q_list[q_idx - 1]
+                        schedule_snapshot_save(chat_id, force=True)
+                        schedule_prefetch_next(chat_id)
+                    return 200, {"ok": True, "action": "moved_up"}
+                if action == "move_down":
+                    if q_idx < len(q_list) - 1:
+                        q_list[q_idx], q_list[q_idx + 1] = q_list[q_idx + 1], q_list[q_idx]
+                        schedule_snapshot_save(chat_id, force=True)
+                        schedule_prefetch_next(chat_id)
+                    return 200, {"ok": True, "action": "moved_down"}
                 if q_idx > 1:
-                    q_list[q_idx - 1], q_list[q_idx] = q_list[q_idx], q_list[q_idx - 1]
+                    moved = q_list.pop(q_idx)
+                    q_list.insert(1, moved)
                     schedule_snapshot_save(chat_id, force=True)
                     schedule_prefetch_next(chat_id)
-                return 200, {"ok": True, "action": "moved_up"}
-            if action == "move_down":
-                if q_idx < len(q_list) - 1:
-                    q_list[q_idx], q_list[q_idx + 1] = q_list[q_idx + 1], q_list[q_idx]
-                    schedule_snapshot_save(chat_id, force=True)
-                    schedule_prefetch_next(chat_id)
-                return 200, {"ok": True, "action": "moved_down"}
-            if q_idx > 1:
-                moved = q_list.pop(q_idx)
-                q_list.insert(1, moved)
-                schedule_snapshot_save(chat_id, force=True)
-                schedule_prefetch_next(chat_id)
-            return 200, {"ok": True, "action": "moved_top"}
+                return 200, {"ok": True, "action": "moved_top"}
 
         return 400, {"error": "Unsupported action."}
     except Exception as exc:
@@ -879,12 +928,13 @@ async def _handle_lyrics(query_str: str, headers: Dict[str, str]) -> Tuple[int, 
             return 200, cached[1]
         _LYRICS_CACHE.pop(cache_key, None)
 
+    bot_un = getattr(app, "username", None) or config.BOT_USERNAME
     url = f"https://lrclib.net/api/search?q={quote(cleaned)}"
     ok, status, _, body_bytes = await fetch_url_limited(
         url,
         max_bytes=512 * 1024,
         timeout=6.0,
-        headers={"User-Agent": "AnnieXMusic/2.0 (https://t.me/ritulavbot)"},
+        headers={"User-Agent": f"AnnieXMusic/2.0 (https://t.me/{bot_un})"},
     )
     if not ok or status >= 400 or not body_bytes:
         return 200, {"ok": True, "found": False, "title": cleaned, "lines": [], "plain": ""}
@@ -945,6 +995,8 @@ async def _handle_playlists_get(headers: Dict[str, str]) -> Tuple[int, Dict[str,
     if not auth:
         return 401, {"error": "Open inside Telegram to access your Saved Tracks."}
     uid = int(auth["user"]["id"])
+    if not _check_rate_limit(uid, "pl_read", 30, 60.0):
+        return 429, {"error": "Too many playlist requests. Slow down."}
     doc = await playlistsdb.find_one({"user_id": uid})
     tracks = list((doc or {}).get("tracks") or [])[:50]
     return 200, {"ok": True, "tracks": tracks}
@@ -968,24 +1020,25 @@ async def _handle_playlist_save(headers: Dict[str, str], body: Dict[str, Any]) -
     if not thumb or not await is_safe_http_url(thumb):
         thumb = f"https://img.youtube.com/vi/{vidid}/hqdefault.jpg"
 
-    doc = await playlistsdb.find_one({"user_id": uid})
-    tracks = [t for t in ((doc or {}).get("tracks") or []) if isinstance(t, dict) and t.get("vidid") != vidid]
-    tracks.insert(
-        0,
-        {
-            "vidid": vidid,
-            "title": title,
-            "duration": duration,
-            "thumb": thumb,
-            "link": f"https://www.youtube.com/watch?v={vidid}",
-        },
-    )
-    tracks = tracks[:50]
-    await playlistsdb.update_one(
-        {"user_id": uid},
-        {"$set": {"tracks": tracks, "updated_at": int(time.time())}},
-        upsert=True,
-    )
+    async with _pl_lock_for(uid):
+        doc = await playlistsdb.find_one({"user_id": uid})
+        tracks = [t for t in ((doc or {}).get("tracks") or []) if isinstance(t, dict) and t.get("vidid") != vidid]
+        tracks.insert(
+            0,
+            {
+                "vidid": vidid,
+                "title": title,
+                "duration": duration,
+                "thumb": thumb,
+                "link": f"https://www.youtube.com/watch?v={vidid}",
+            },
+        )
+        tracks = tracks[:50]
+        await playlistsdb.update_one(
+            {"user_id": uid},
+            {"$set": {"tracks": tracks, "updated_at": int(time.time())}},
+            upsert=True,
+        )
     return 200, {"ok": True, "tracks": tracks}
 
 
@@ -994,17 +1047,20 @@ async def _handle_playlist_delete(headers: Dict[str, str], body: Dict[str, Any])
     if not auth:
         return 401, {"error": "Telegram authentication required."}
     uid = int(auth["user"]["id"])
+    if not _check_rate_limit(uid, "pl_write", 30, 60.0):
+        return 429, {"error": "Too many playlist edits. Slow down."}
     vidid = str(body.get("vidid") or "").strip()
     if not _YOUTUBE_ID_RE.match(vidid):
         return 400, {"error": "Valid track vidid is required."}
 
-    doc = await playlistsdb.find_one({"user_id": uid})
-    tracks = [t for t in ((doc or {}).get("tracks") or []) if isinstance(t, dict) and t.get("vidid") != vidid]
-    await playlistsdb.update_one(
-        {"user_id": uid},
-        {"$set": {"tracks": tracks, "updated_at": int(time.time())}},
-        upsert=True,
-    )
+    async with _pl_lock_for(uid):
+        doc = await playlistsdb.find_one({"user_id": uid})
+        tracks = [t for t in ((doc or {}).get("tracks") or []) if isinstance(t, dict) and t.get("vidid") != vidid]
+        await playlistsdb.update_one(
+            {"user_id": uid},
+            {"$set": {"tracks": tracks, "updated_at": int(time.time())}},
+            upsert=True,
+        )
     return 200, {"ok": True, "tracks": tracks}
 
 
@@ -1058,17 +1114,23 @@ async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -
                     if type(exc).__name__ != "AssistantErr":
                         report_and_heal_error(exc, source="webapp_playlist_join", chat_id=chat_id)
                     return 400, {"error": redact_secrets(str(exc))[:240]}
-                await put_queue(
-                    chat_id,
-                    chat_id,
-                    file_path if direct else f"vid_{vid}",
-                    t_title,
-                    t_dur,
-                    user_mention,
-                    vid,
-                    uid,
-                    "audio",
-                )
+                try:
+                    await put_queue(
+                        chat_id,
+                        chat_id,
+                        file_path if direct else f"vid_{vid}",
+                        t_title,
+                        t_dur,
+                        user_mention,
+                        vid,
+                        uid,
+                        "audio",
+                    )
+                except Exception:
+                    await StreamController.stop_stream(chat_id)
+                    raise
+                if db.get(chat_id) and isinstance(db[chat_id][0], dict):
+                    db[chat_id][0]["played_started_at"] = time.time()
                 await _send_now_playing_card(chat_id, vid, t_title, t_dur, user_mention, _)
                 queued_count += 1
 
@@ -1238,6 +1300,9 @@ async def handle_api_request(
         if not uid and (lt := (params.get("launch") or [""])[0]):
             if lp := verify_game_launch(lt):
                 uid = int(lp["user_id"])
+        rl_key = uid or headers.get("x-client-ip") or "anon"
+        if not _check_rate_limit(rl_key, "lb_read", 40, 60.0):
+            return 429, {"error": "Too many leaderboard requests."}
         return 200, await get_leaderboard_data(game, limit=15, user_id=uid)
     if path == "/api/games/score" and method == "POST":
         return await _handle_game_score(headers, body)

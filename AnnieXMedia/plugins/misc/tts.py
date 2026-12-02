@@ -14,6 +14,9 @@ from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMa
 
 from AnnieXMedia import app
 from AnnieXMedia.core.security import redact_secrets
+from AnnieXMedia.logging import LOGGER
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 _voice_sessions: OrderedDict[Tuple[int, int], Tuple[str, float]] = OrderedDict()
 _MAX_VOICE_SESSIONS = 2000
@@ -27,27 +30,31 @@ PER_ROW = 4
 PER_PAGE = 16
 
 
-async def _init_voices() -> None:
+async def _init_voices() -> bool:
     global _voices, _languages
     if _voices:
-        return
+        return True
 
     async with _VOICES_LOCK:
         if _voices:
-            return
+            return True
+        try:
+            import edge_tts
 
-        import edge_tts
-
-        raw = await asyncio.wait_for(edge_tts.list_voices(), timeout=12.0)
-        _voices = [
-            {
-                "short_name": v["ShortName"],
-                "locale": v["Locale"],
-                "gender": v["Gender"],
-            }
-            for v in raw
-        ]
-        _languages = sorted({v["locale"].split("-", 1)[0] for v in _voices})
+            raw = await asyncio.wait_for(edge_tts.list_voices(), timeout=8.0)
+            _voices = [
+                {
+                    "short_name": v["ShortName"],
+                    "locale": v["Locale"],
+                    "gender": v["Gender"],
+                }
+                for v in raw
+            ]
+            _languages = sorted({v["locale"].split("-", 1)[0] for v in _voices})
+            return bool(_voices)
+        except Exception as e:
+            LOGGER(__name__).warning("edge_tts.list_voices failed: %s", e)
+            return False
 
 
 def _paginate(items: List[str], page: int) -> Tuple[List[str], int, int]:
@@ -155,53 +162,59 @@ async def _synthesize(voice: str, text: str, out_path: str) -> None:
     await asyncio.wait_for(comm.save(out_path), timeout=30.0)
 
 
-@app.on_message(filters.command("voices"))
+@app.on_message(filters.command("voices") & ~BANNED_USERS)
+@capture_err
 async def cmd_voices(client: Client, message: Message):
-    if len(message.command) < 2:
+    parts = (message.text or message.caption or "").split(None, 1)
+    if len(parts) < 2 or not parts[1].strip():
         return await message.reply_text(
-            "❌ Please provide the text to convert.\n\nExample: `/voices Hello world`",
-            parse_mode=ParseMode.MARKDOWN,
+            "❌ Please provide the text to convert.\n\nExample: <code>/voices Hello world</code>",
+            parse_mode=ParseMode.HTML,
         )
 
     if not message.from_user:
         return await message.reply_text("❌ Please run this command as a standard user.")
 
-    text = " ".join(message.command[1:]).strip()
+    text = parts[1].strip()
     if len(text) > _MAX_TTS_CHARS:
         return await message.reply_text(f"❌ Text too long (max {_MAX_TTS_CHARS} characters).")
 
-    await _init_voices()
+    if not await _init_voices():
+        return await message.reply_text("⚠️ Voice list is temporarily unavailable. Try again shortly.")
 
     _put_voice_session(_session_key(message.chat.id, message.from_user.id), text)
 
     kb = _build_keyboard(_languages, step="lang", extra={}, page=1)
     await message.reply_text(
-        "🌐 **Step 1:** Select a language",
+        "🌐 <b>Step 1:</b> Select a language",
         reply_markup=kb,
-        parse_mode=ParseMode.MARKDOWN,
+        parse_mode=ParseMode.HTML,
     )
 
 
-@app.on_message(filters.command("tts"))
+@app.on_message(filters.command("tts") & ~BANNED_USERS)
+@capture_err
 async def cmd_tts(client: Client, message: Message):
-    if len(message.command) < 3:
+    parts = (message.text or message.caption or "").split(None, 2)
+    if len(parts) < 3 or not parts[2].strip():
         return await message.reply_text(
-            "❌ Usage:\n`/tts <voice_model> <text>`\nAlternatively try `/voices` for guided selection.",
-            parse_mode=ParseMode.MARKDOWN,
+            "❌ Usage:\n<code>/tts &lt;voice_model&gt; &lt;text&gt;</code>\nAlternatively try /voices for guided selection.",
+            parse_mode=ParseMode.HTML,
         )
 
-    await _init_voices()
+    if not await _init_voices():
+        return await message.reply_text("⚠️ Voice list is temporarily unavailable. Try again shortly.")
 
-    voice = message.command[1].strip()
-    text = " ".join(message.command[2:]).strip()
+    voice = parts[1].strip()
+    text = parts[2].strip()
     if len(text) > _MAX_TTS_CHARS:
         return await message.reply_text(f"❌ Text too long (max {_MAX_TTS_CHARS} characters).")
 
     if not any(v["short_name"] == voice for v in _voices):
-        safe_voice = voice.replace("`", "'")
+        safe_voice = html.escape(voice)
         return await message.reply_text(
-            f"⚠️ Unknown voice: `{safe_voice}`\nUse `/voiceall` or `/voices` to browse voices.",
-            parse_mode=ParseMode.MARKDOWN,
+            f"⚠️ Unknown voice: <code>{safe_voice}</code>\nUse /voiceall or /voices to browse voices.",
+            parse_mode=ParseMode.HTML,
         )
 
     with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp_file:
@@ -215,9 +228,9 @@ async def cmd_tts(client: Client, message: Message):
         await client.send_audio(
             chat_id=message.chat.id,
             audio=tmp,
-            caption=f"🗣️ `{voice}`",
+            caption=f"🗣️ <code>{html.escape(voice)}</code>",
             reply_to_message_id=message.id,
-            parse_mode=ParseMode.MARKDOWN,
+            parse_mode=ParseMode.HTML,
         )
     except Exception as exc:
         safe_err = html.escape(redact_secrets(str(exc)))
@@ -241,7 +254,8 @@ def _models_for_locale(lang: str, region: str) -> List[str]:
     return sorted([v["short_name"] for v in _voices if v["locale"] == locale])
 
 
-@app.on_callback_query(filters.regex(r"^tts:"))
+@app.on_callback_query(filters.regex(r"^tts:") & ~BANNED_USERS)
+@capture_err
 async def cb_tts(client: Client, callback: CallbackQuery):
     if not callback.from_user:
         return await callback.answer("❌ User not found.", show_alert=True)
@@ -256,8 +270,6 @@ async def cb_tts(client: Client, callback: CallbackQuery):
     except ValueError:
         return await callback.answer("⚠️ Invalid callback data.", show_alert=True)
 
-    await _init_voices()
-
     key = _session_key(callback.message.chat.id, callback.from_user.id)
     text = _get_voice_session(key)
     if not text:
@@ -265,14 +277,17 @@ async def cb_tts(client: Client, callback: CallbackQuery):
             "⚠️ Session expired. Send /voices again.", show_alert=True
         )
 
+    if not await _init_voices():
+        return await callback.answer("⚠️ Voices temporarily unavailable.", show_alert=True)
+
     if step == "lang":
         if "i" not in parts:
             kb = _build_keyboard(_languages, "lang", {}, page)
             await callback.answer()
             return await callback.edit_message_text(
-                "🌐 **Step 1:** Select a language",
+                "🌐 <b>Step 1:</b> Select a language",
                 reply_markup=kb,
-                parse_mode=ParseMode.MARKDOWN,
+                parse_mode=ParseMode.HTML,
             )
 
         try:
@@ -285,9 +300,9 @@ async def cb_tts(client: Client, callback: CallbackQuery):
         kb = _build_keyboard(regions, "region", {"l": lang}, 1)
         await callback.answer()
         return await callback.edit_message_text(
-            "🌍 **Step 2:** Select a region",
+            "🌍 <b>Step 2:</b> Select a region",
             reply_markup=kb,
-            parse_mode=ParseMode.MARKDOWN,
+            parse_mode=ParseMode.HTML,
         )
 
     if step == "region":
@@ -300,9 +315,9 @@ async def cb_tts(client: Client, callback: CallbackQuery):
             kb = _build_keyboard(regions, "region", {"l": lang}, page)
             await callback.answer()
             return await callback.edit_message_text(
-                "🌍 **Step 2:** Select a region",
+                "🌍 <b>Step 2:</b> Select a region",
                 reply_markup=kb,
-                parse_mode=ParseMode.MARKDOWN,
+                parse_mode=ParseMode.HTML,
             )
 
         try:
@@ -315,9 +330,9 @@ async def cb_tts(client: Client, callback: CallbackQuery):
         kb = _build_keyboard(models, "model", {"l": lang, "r": region}, 1)
         await callback.answer()
         return await callback.edit_message_text(
-            "🔊 **Step 3:** Choose a voice model",
+            "🔊 <b>Step 3:</b> Choose a voice model",
             reply_markup=kb,
-            parse_mode=ParseMode.MARKDOWN,
+            parse_mode=ParseMode.HTML,
         )
 
     if step == "model":
@@ -331,9 +346,9 @@ async def cb_tts(client: Client, callback: CallbackQuery):
             kb = _build_keyboard(models, "model", {"l": lang, "r": region}, page)
             await callback.answer()
             return await callback.edit_message_text(
-                "🔊 **Step 3:** Choose a voice model",
+                "🔊 <b>Step 3:</b> Choose a voice model",
                 reply_markup=kb,
-                parse_mode=ParseMode.MARKDOWN,
+                parse_mode=ParseMode.HTML,
             )
 
         try:
@@ -342,9 +357,15 @@ async def cb_tts(client: Client, callback: CallbackQuery):
         except (ValueError, IndexError):
             return await callback.answer("⚠️ Selection expired.", show_alert=True)
 
+        # Pop immediately so duplicate clicks cannot double-synthesize the same session.
+        _voice_sessions.pop(key, None)
         await callback.answer("🔊 Synthesizing audio...")
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tmp_file:
             tmp = tmp_file.name
+
+        reply_msg = callback.message.reply_to_message
+        if reply_msg and getattr(reply_msg, "forum_topic_created", None):
+            reply_msg = None
 
         try:
             await client.send_chat_action(callback.message.chat.id, ChatAction.RECORD_AUDIO)
@@ -354,26 +375,28 @@ async def cb_tts(client: Client, callback: CallbackQuery):
             await client.send_audio(
                 chat_id=callback.message.chat.id,
                 audio=tmp,
-                caption=f"🗣️ `{voice}`",
-                reply_to_message_id=callback.message.reply_to_message.id if callback.message.reply_to_message else callback.message.id,
-                parse_mode=ParseMode.MARKDOWN,
+                caption=f"🗣️ <code>{html.escape(voice)}</code>",
+                reply_to_message_id=reply_msg.id if reply_msg else callback.message.id,
+                parse_mode=ParseMode.HTML,
             )
             await callback.edit_message_text("✅ Audio generated successfully!")
         except Exception as exc:
             safe_err = html.escape(redact_secrets(str(exc)))
-            await callback.message.reply_text(f"⚠️ Generation failed: <code>{safe_err}</code>", parse_mode=ParseMode.HTML)
+            await callback.message.reply_text(
+                f"⚠️ Generation failed: <code>{safe_err}</code>",
+                parse_mode=ParseMode.HTML,
+            )
         finally:
             await asyncio.to_thread(_cleanup, tmp)
-            _voice_sessions.pop(key, None)
         return
 
     await callback.answer("🤔 Unknown action. Send /voices again.", show_alert=True)
 
 
-@app.on_message(filters.command("voiceall"))
+@app.on_message(filters.command("voiceall") & ~BANNED_USERS)
+@capture_err
 async def cmd_voiceall(client: Client, message: Message):
-    await _init_voices()
-    if not _voices:
+    if not await _init_voices() or not _voices:
         return await message.reply_text("⚠️ Voice list is temporarily unavailable. Try again shortly.")
 
     sorted_voices = sorted(_voices, key=lambda v: v["short_name"])

@@ -32,13 +32,29 @@ async def _approve_join(chat_id: int, user_id: int) -> Tuple[bool, Optional[str]
 async def _ensure_ub_connected(userbot) -> None:
     if not getattr(userbot, "is_connected", False):
         with contextlib.suppress(Exception):
-            await asyncio.wait_for(userbot.connect(), timeout=12.0)
+            if not getattr(userbot, "is_initialized", False):
+                await asyncio.wait_for(userbot.start(), timeout=15.0)
+            else:
+                await asyncio.wait_for(userbot.connect(), timeout=12.0)
+
+
+def _assistant_slot_index(userbot) -> Optional[int]:
+    from AnnieXMedia import userbot as ub_mgr
+
+    for idx, attr in enumerate(("one", "two", "three", "four", "five"), 1):
+        if getattr(ub_mgr, attr, None) is userbot:
+            return idx
+    return None
 
 
 async def ensure_assistant_in_chat(chat_id: int, _allow_failover: bool = True) -> Tuple[bool, Optional[str]]:
     """Ensure the assigned assistant userbot is present (auto-unbanning, switching, or inviting if needed)."""
     userbot = await get_assistant(chat_id)
-    if not userbot or not getattr(userbot, "id", None):
+    if userbot is None:
+        return False, "No assistant account is available right now."
+    if not getattr(userbot, "id", None):
+        await _ensure_ub_connected(userbot)
+    if not getattr(userbot, "id", None):
         return False, "No assistant account is available right now."
 
     try:
@@ -55,8 +71,9 @@ async def ensure_assistant_in_chat(chat_id: int, _allow_failover: bool = True) -
             if not unbanned and _allow_failover:
                 from AnnieXMedia.utils.database import _healthy_assistant_slots, set_calls_assistant
 
-                if len(_healthy_assistant_slots()) > 1:
-                    await set_calls_assistant(chat_id)
+                cur_slot = _assistant_slot_index(userbot)
+                if len(_healthy_assistant_slots(exclude_slot=cur_slot)) >= 1:
+                    await set_calls_assistant(chat_id, exclude_slot=cur_slot)
                     other = await get_assistant(chat_id)
                     if other is not None and getattr(other, "id", None) != userbot.id:
                         return await ensure_assistant_in_chat(chat_id, _allow_failover=False)
@@ -107,6 +124,8 @@ async def ensure_assistant_in_chat(chat_id: int, _allow_failover: bool = True) -
 
     if invitelink and invitelink.startswith("https://t.me/+"):
         invitelink = invitelink.replace("https://t.me/+", "https://t.me/joinchat/", 1)
+    if not invitelink:
+        return False, "Could not obtain a valid invite link for this group."
 
     for attempt in range(2):
         try:

@@ -1,15 +1,24 @@
 # Authored By Certified Coders © 2025
 import asyncio
 import contextlib
+import html
 import ipaddress
 import json
+import re
 import socket
 from datetime import datetime, timezone
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 
 from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.security import fetch_url_limited
+from config import BANNED_USERS
+
+_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$"
+)
 
 
 async def get_domain_info(domain_name):
@@ -57,10 +66,10 @@ async def get_ip_location(ip: str):
     return None
 
 
-def _clean_md(val) -> str:
+def _clean_html(val) -> str:
     if not val:
         return "N/A"
-    return str(val).replace("`", "'").replace("[", "(").replace("]", ")")
+    return html.escape(str(val))
 
 
 async def format_info(info, fallback_domain: str):
@@ -93,27 +102,34 @@ async def format_info(info, fallback_domain: str):
     else:
         location = "Unavailable"
 
+    created_str = html.escape(creation.strftime("%Y-%m-%d") if hasattr(creation, "strftime") else str(creation or "N/A"))
+    expiry_str = html.escape(expiry.strftime("%Y-%m-%d") if hasattr(expiry, "strftime") else str(expiry or "N/A"))
+
     return (
-        f"**ᴅᴏᴍᴀɪɴ ɴᴀᴍᴇ**: `{_clean_md(domain)}`\n"
-        f"**ʀᴇɢɪsᴛʀᴀʀ**: {_clean_md(registrar)}\n"
-        f"**ᴄʀᴇᴀᴛɪᴏɴ ᴅᴀᴛᴇ**: {creation.strftime('%Y-%m-%d') if hasattr(creation, 'strftime') else (creation or 'N/A')}\n"
-        f"**ᴇxᴘɪʀᴀᴛɪᴏɴ ᴅᴀᴛᴇ**: {expiry.strftime('%Y-%m-%d') if hasattr(expiry, 'strftime') else (expiry or 'N/A')}\n"
-        f"**ᴅᴏᴍᴀɪɴ ᴀɢᴇ**: {age if age is not None else 'N/A'} years\n"
-        f"**ɪᴘ ᴀᴅᴅʀᴇss**: `{_clean_md(ip)}`\n"
-        f"**ʟᴏᴄᴀᴛɪᴏɴ**: {_clean_md(location)}\n"
-        f"**ɴᴀᴍᴇsᴇʀᴠᴇʀs**: {_clean_md(nameservers)}\n"
+        f"<b>ᴅᴏᴍᴀɪɴ ɴᴀᴍᴇ</b>: <code>{_clean_html(domain)}</code>\n"
+        f"<b>ʀᴇɢɪsᴛʀᴀʀ</b>: {_clean_html(registrar)}\n"
+        f"<b>ᴄʀᴇᴀᴛɪᴏɴ ᴅᴀᴛᴇ</b>: {created_str}\n"
+        f"<b>ᴇxᴘɪʀᴀᴛɪᴏɴ ᴅᴀᴛᴇ</b>: {expiry_str}\n"
+        f"<b>ᴅᴏᴍᴀɪɴ ᴀɢᴇ</b>: {age if age is not None else 'N/A'} years\n"
+        f"<b>ɪᴘ ᴀᴅᴅʀᴇss</b>: <code>{_clean_html(ip)}</code>\n"
+        f"<b>ʟᴏᴄᴀᴛɪᴏɴ</b>: {_clean_html(location)}\n"
+        f"<b>ɴᴀᴍᴇsᴇʀᴠᴇʀs</b>: {_clean_html(nameservers)}\n"
     )
 
 
-@app.on_message(filters.command("domain"))
+@app.on_message(filters.command("domain") & ~BANNED_USERS)
+@capture_err
 async def domain_lookup(_, message):
     if len(message.command) < 2:
-        return await message.reply("Please provide a domain name. Example: `/domain heroku.com`")
+        return await message.reply(
+            "Please provide a domain name. Example: <code>/domain heroku.com</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
     parts = (message.text or message.caption or "").split(maxsplit=1)
-    domain_name = parts[1].strip() if len(parts) > 1 else ""
-    if len(domain_name) > 253 or " " in domain_name:
-        return await message.reply("⚠️ Please provide a valid domain name.")
+    domain_name = parts[1].strip().rstrip(".").lower() if len(parts) > 1 else ""
+    if not _DOMAIN_RE.match(domain_name):
+        return await message.reply("⚠️ Please provide a valid public domain name.")
     status = await message.reply("🔎 Looking up domain...")
     data = await get_domain_info(domain_name)
 
@@ -122,4 +138,4 @@ async def domain_lookup(_, message):
 
     response = await format_info(data, domain_name)
     with contextlib.suppress(Exception):
-        await status.edit(response)
+        await status.edit(response, parse_mode=ParseMode.HTML)

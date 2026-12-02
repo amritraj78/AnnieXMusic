@@ -5,6 +5,8 @@ from pyrogram.types import Message
 from pyrogram.enums import ParseMode
 from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 _LOGGER = LOGGER(__name__)
 _neko_client = None
@@ -64,13 +66,22 @@ def _html_mention(user, fallback: str = "Admin") -> str:
 async def get_animation(action: str):
     try:
         result = await _get_neko_client().get_image(action)
-        return result.url
+        url = getattr(result, "url", None)
+        if isinstance(url, str) and url.startswith(("http://", "https://")):
+            return url
+        return None
     except Exception as e:
         _LOGGER.warning("NekoClient error: %s", e)
         return None
 
 
-@app.on_message(filters.command(list(commands.keys())) & ~filters.forwarded & ~filters.via_bot)
+@app.on_message(
+    filters.command(list(commands.keys()))
+    & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
+)
+@capture_err
 async def animation_command(client: Client, message: Message):
     command = message.command[0].lower()
 
@@ -83,8 +94,12 @@ async def animation_command(client: Client, message: Message):
 
     sender = _html_mention(message.from_user, "Admin")
 
-    if message.reply_to_message and message.reply_to_message.from_user:
-        target = _html_mention(message.reply_to_message.from_user, "User")
+    replied = message.reply_to_message
+    if replied and getattr(replied, "forum_topic_created", None):
+        replied = None
+
+    if replied and replied.from_user:
+        target = _html_mention(replied.from_user, "User")
     else:
         target = sender
 

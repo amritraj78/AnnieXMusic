@@ -10,7 +10,8 @@ from pyrogram.types import (
 )
 from pyrogram.enums import ChatMemberStatus, ChatType, ParseMode
 from AnnieXMedia.misc import SUDOERS
-from config import OWNER_ID, LOGGER_ID
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS, OWNER_ID, LOGGER_ID
 from AnnieXMedia import app
 
 
@@ -19,9 +20,10 @@ def extract_bug_content(msg: Message) -> str | None:
     return raw.split(None, 1)[1].strip() if " " in raw else None
 
 
-@app.on_message(filters.command("bug"))
+@app.on_message(filters.command("bug") & ~BANNED_USERS)
+@capture_err
 async def report_bug(_, msg: Message):
-    if msg.chat.type == ChatType.PRIVATE:
+    if msg.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP, ChatType.FORUM):
         return await msg.reply_text("<b>ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ɪs ᴏɴʟʏ ғᴏʀ ɢʀᴏᴜᴘs.</b>", parse_mode=ParseMode.HTML)
 
     if not msg.from_user:
@@ -88,7 +90,8 @@ async def report_bug(_, msg: Message):
         pass
 
 
-@app.on_callback_query(filters.regex(r"^close_send_photo$"))
+@app.on_callback_query(filters.regex(r"^close_send_photo$") & ~BANNED_USERS)
+@capture_err
 async def close_bug_report(_, query: CallbackQuery):
     if not query.message or not query.from_user:
         return await query.answer()

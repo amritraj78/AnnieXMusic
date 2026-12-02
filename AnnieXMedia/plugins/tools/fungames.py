@@ -9,12 +9,13 @@ import uuid
 from typing import Any, Dict
 
 from pyrogram import filters
-from pyrogram.enums import ChatMemberStatus
+from pyrogram.enums import ChatMemberStatus, ParseMode
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from AnnieXMedia import app
 from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.misc import SUDOERS
+from AnnieXMedia.utils.errors import capture_err
 from config import BANNED_USERS
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -50,17 +51,17 @@ def _rps_kb(gid: str) -> InlineKeyboardMarkup:
 
 
 @app.on_message(filters.command(["rps"]) & ~BANNED_USERS)
+@capture_err
 async def cmd_rps(_, message: Message):
     """Play Rock-Paper-Scissors vs Annie Bot, or reply to a friend for a 2P duel."""
     if not message.from_user:
         return
     _prune_rps()
     p1 = message.from_user
-    target = (
-        message.reply_to_message.from_user
-        if message.reply_to_message and message.reply_to_message.from_user
-        else None
-    )
+    replied = message.reply_to_message
+    if replied and getattr(replied, "forum_topic_created", None):
+        replied = None
+    target = replied.from_user if replied and replied.from_user else None
     if target and (target.id == p1.id or target.is_bot):
         target = None
 
@@ -76,20 +77,21 @@ async def cmd_rps(_, message: Message):
 
     if target:
         txt = (
-            f"⚔️ **Rock · Paper · Scissors Duel!**\n\n"
+            f"⚔️ <b>Rock · Paper · Scissors Duel!</b>\n\n"
             f"👤 {p1.mention} vs {target.mention}\n"
             "Both players tap your secret move below:"
         )
     else:
         txt = (
-            f"🎮 **Rock · Paper · Scissors**\n\n"
-            f"👤 {p1.mention} vs 🤖 **Annie Bot**\n"
+            f"🎮 <b>Rock · Paper · Scissors</b>\n\n"
+            f"👤 {p1.mention} vs 🤖 <b>Annie Bot</b>\n"
             "Tap your move below:"
         )
-    await message.reply_text(txt, reply_markup=_rps_kb(gid))
+    await message.reply_text(txt, parse_mode=ParseMode.HTML, reply_markup=_rps_kb(gid))
 
 
 @app.on_callback_query(filters.regex(r"^rps:") & ~BANNED_USERS)
+@capture_err
 async def cb_rps(_, query: CallbackQuery):
     if not query.from_user or not query.data:
         return await query.answer()
@@ -111,19 +113,20 @@ async def cb_rps(_, query: CallbackQuery):
             return await query.answer("This match belongs to someone else! Use /rps to start yours.", show_alert=True)
         bot_pick = random.choice(["r", "p", "s"])
         if pick == bot_pick:
-            verdict = "🤝 **Draw!**"
+            verdict = "🤝 <b>Draw!</b>"
         elif _RPS_BEATS[pick] == bot_pick:
-            verdict = f"🏆 **{html.escape(sess['p1_name'])} Wins!**"
+            verdict = f"🏆 <b>{html.escape(sess['p1_name'])} Wins!</b>"
         else:
-            verdict = "🤖 **Annie Bot Wins!**"
+            verdict = "🤖 <b>Annie Bot Wins!</b>"
         _RPS_SESSIONS.pop(gid, None)
         await query.answer()
         try:
             return await query.edit_message_text(
-                f"🎮 **Rock · Paper · Scissors Result**\n\n"
-                f"• {html.escape(sess['p1_name'])}: **{_RPS_CHOICES[pick]}**\n"
-                f"• 🤖 Annie Bot: **{_RPS_CHOICES[bot_pick]}**\n\n"
-                f"{verdict}"
+                f"🎮 <b>Rock · Paper · Scissors Result</b>\n\n"
+                f"• {html.escape(sess['p1_name'])}: <b>{_RPS_CHOICES[pick]}</b>\n"
+                f"• 🤖 Annie Bot: <b>{_RPS_CHOICES[bot_pick]}</b>\n\n"
+                f"{verdict}",
+                parse_mode=ParseMode.HTML,
             )
         except Exception:
             return
@@ -138,18 +141,19 @@ async def cb_rps(_, query: CallbackQuery):
         c1, c2 = sess["picks"][p1], sess["picks"][p2]
         n1, n2 = html.escape(sess["p1_name"]), html.escape(sess["p2_name"])
         if c1 == c2:
-            verdict = "🤝 **It's a Tie!**"
+            verdict = "🤝 <b>It's a Tie!</b>"
         elif _RPS_BEATS[c1] == c2:
-            verdict = f"🏆 **{n1} Wins!**"
+            verdict = f"🏆 <b>{n1} Wins!</b>"
         else:
-            verdict = f"🏆 **{n2} Wins!**"
+            verdict = f"🏆 <b>{n2} Wins!</b>"
         _RPS_SESSIONS.pop(gid, None)
         try:
             await query.edit_message_text(
-                f"⚔️ **RPS Duel Result**\n\n"
-                f"• {n1}: **{_RPS_CHOICES[c1]}**\n"
-                f"• {n2}: **{_RPS_CHOICES[c2]}**\n\n"
-                f"{verdict}"
+                f"⚔️ <b>RPS Duel Result</b>\n\n"
+                f"• {n1}: <b>{_RPS_CHOICES[c1]}</b>\n"
+                f"• {n2}: <b>{_RPS_CHOICES[c2]}</b>\n\n"
+                f"{verdict}",
+                parse_mode=ParseMode.HTML,
             )
         except Exception:
             pass
@@ -157,8 +161,9 @@ async def cb_rps(_, query: CallbackQuery):
         waiting = sess["p2_name"] if p1 in sess["picks"] else sess["p1_name"]
         try:
             await query.edit_message_text(
-                f"⚔️ **Rock · Paper · Scissors Duel!**\n\n"
-                f"✅ One player locked in. Waiting for **{html.escape(waiting)}**…",
+                f"⚔️ <b>Rock · Paper · Scissors Duel!</b>\n\n"
+                f"✅ One player locked in. Waiting for <b>{html.escape(waiting)}</b>…",
+                parse_mode=ParseMode.HTML,
                 reply_markup=_rps_kb(gid),
             )
         except Exception:
@@ -201,7 +206,10 @@ def _wc_kb(chat_id: int) -> InlineKeyboardMarkup:
 
 
 async def _wc_turn_watchdog(chat_id: int, gen: int) -> None:
-    await asyncio.sleep(_WC_TURN_TIMEOUT)
+    try:
+        await asyncio.sleep(_WC_TURN_TIMEOUT)
+    except asyncio.CancelledError:
+        return
     g = _WC_GAMES.get(chat_id)
     if not g or g["status"] != "running" or g["gen"] != gen:
         return
@@ -216,7 +224,8 @@ async def _wc_turn_watchdog(chat_id: int, gen: int) -> None:
     try:
         await app.send_message(
             chat_id,
-            f"⏰ **Time's Up!** {html.escape(elim['name'])} was eliminated!",
+            f"⏰ <b>Time's Up!</b> {html.escape(elim['name'])} was eliminated!",
+            parse_mode=ParseMode.HTML,
         )
     except Exception:
         pass
@@ -228,7 +237,8 @@ async def _wc_turn_watchdog(chat_id: int, gen: int) -> None:
             try:
                 await app.send_message(
                     chat_id,
-                    f"🏆 **Word Chain Winner:** {html.escape(w['name'])} (Score: `{g['rounds']}` words)!",
+                    f"🏆 <b>Word Chain Winner:</b> {html.escape(w['name'])} (Score: <code>{g['rounds']}</code> words)!",
+                    parse_mode=ParseMode.HTML,
                 )
             except Exception:
                 pass
@@ -239,7 +249,8 @@ async def _wc_turn_watchdog(chat_id: int, gen: int) -> None:
         try:
             await app.send_message(
                 chat_id,
-                f"🤖 **Annie Bot Wins Word Chain!** Total words: `{g['rounds']}`",
+                f"🤖 <b>Annie Bot Wins Word Chain!</b> Total words: <code>{g['rounds']}</code>",
+                parse_mode=ParseMode.HTML,
             )
         except Exception:
             pass
@@ -251,10 +262,10 @@ async def _wc_turn_watchdog(chat_id: int, gen: int) -> None:
 
 
 async def _wc_prompt_turn(chat_id: int, g: Dict[str, Any]) -> None:
-    g["gen"] += 1
-    gen = g["gen"]
     if g["timer_task"] and not g["timer_task"].done():
         g["timer_task"].cancel()
+    g["gen"] += 1
+    gen = g["gen"]
     players = g["players"]
     if not players:
         _WC_GAMES.pop(chat_id, None)
@@ -266,17 +277,19 @@ async def _wc_prompt_turn(chat_id: int, g: Dict[str, Any]) -> None:
     try:
         await app.send_message(
             chat_id,
-            f"🎯 **{html.escape(cur['name'])}'s Turn** ({_WC_TURN_TIMEOUT}s)\n"
-            f"Type any English word (3+ letters) starting with **`{req}`**!",
+            f"🎯 <b>{html.escape(cur['name'])}'s Turn</b> ({_WC_TURN_TIMEOUT}s)\n"
+            f"Type any English word (3+ letters) starting with <b><code>{req}</code></b>!",
+            parse_mode=ParseMode.HTML,
         )
     except Exception:
         pass
-    g["timer_task"] = spawn_task(_wc_turn_watchdog(chat_id, gen), name=f"wc_turn_{chat_id}")
+    if _WC_GAMES.get(chat_id) is g and g["status"] == "running" and g["gen"] == gen:
+        g["timer_task"] = spawn_task(_wc_turn_watchdog(chat_id, gen), name=f"wc_turn_{chat_id}")
 
 
 async def _wc_start_match(chat_id: int) -> None:
     g = _WC_GAMES.get(chat_id)
-    if not g or g["status"] != "lobby":
+    if not g or g["status"] not in ("lobby", "starting"):
         return
     if not g["players"]:
         _WC_GAMES.pop(chat_id, None)
@@ -288,13 +301,14 @@ async def _wc_start_match(chat_id: int) -> None:
     g["last_word"] = first_word
     g["next_char"] = first_word[-1]
     g["turn_idx"] = 0
-    mode_lbl = f"Solo vs 🤖 Annie Bot" if g["vs_bot"] else f"{len(g['players'])} Players"
+    mode_lbl = "Solo vs 🤖 Annie Bot" if g["vs_bot"] else f"{len(g['players'])} Players"
     try:
         await app.send_message(
             chat_id,
-            f"🔤 **Word Chain Started ({mode_lbl})!**\n"
-            f"Starting word: **`{first_word.upper()}`**\n"
-            "Use `/stopwordchain` anytime to end.",
+            f"🔤 <b>Word Chain Started ({mode_lbl})!</b>\n"
+            f"Starting word: <b><code>{first_word.upper()}</code></b>\n"
+            "Use <code>/stopwordchain</code> anytime to end.",
+            parse_mode=ParseMode.HTML,
         )
     except Exception:
         pass
@@ -309,10 +323,14 @@ def _prune_stale_wc() -> None:
     for cid in list(_WC_GAMES.keys()):
         st = _WC_GAMES[cid]
         if st.get("status") == "lobby" and (now - st.get("ts", 0)) > _WC_LOBBY_TTL:
+            task = st.get("timer_task")
+            if task and not task.done():
+                task.cancel()
             _WC_GAMES.pop(cid, None)
 
 
 @app.on_message(filters.command(["wordchain", "antakshari"]) & filters.group & ~BANNED_USERS)
+@capture_err
 async def cmd_wordchain(_, message: Message):
     """Start a Word Chain / Antakshari lobby in the group."""
     if not message.from_user:
@@ -320,7 +338,10 @@ async def cmd_wordchain(_, message: Message):
     _prune_stale_wc()
     chat_id = message.chat.id
     if chat_id in _WC_GAMES:
-        return await message.reply_text("⚠️ A Word Chain game is already active here! Use `/stopwordchain` first.")
+        return await message.reply_text(
+            "⚠️ A Word Chain game is already active here! Use <code>/stopwordchain</code> first.",
+            parse_mode=ParseMode.HTML,
+        )
     if len(_WC_GAMES) > 200:
         return await message.reply_text("⚠️ Busy right now. Try again in a moment.")
 
@@ -339,14 +360,16 @@ async def cmd_wordchain(_, message: Message):
         "timer_task": None,
     }
     await message.reply_text(
-        "🔤 **Word Chain Lobby Opened!**\n\n"
+        "🔤 <b>Word Chain Lobby Opened!</b>\n\n"
         f"• Players (1): {html.escape(message.from_user.first_name or 'Player 1')}\n"
-        "Tap **✋ Join Game** to enter, or **▶ Start Now**!",
+        "Tap <b>✋ Join Game</b> to enter, or <b>▶ Start Now</b>!",
+        parse_mode=ParseMode.HTML,
         reply_markup=_wc_kb(chat_id),
     )
 
 
 @app.on_message(filters.command(["stopwordchain"]) & filters.group & ~BANNED_USERS)
+@capture_err
 async def cmd_stop_wordchain(_, message: Message):
     chat_id = message.chat.id
     g = _WC_GAMES.get(chat_id)
@@ -366,10 +389,14 @@ async def cmd_stop_wordchain(_, message: Message):
     if g["timer_task"] and not g["timer_task"].done():
         g["timer_task"].cancel()
     _WC_GAMES.pop(chat_id, None)
-    await message.reply_text(f"🛑 **Word Chain Stopped** after `{g['rounds']}` words.")
+    await message.reply_text(
+        f"🛑 <b>Word Chain Stopped</b> after <code>{g['rounds']}</code> words.",
+        parse_mode=ParseMode.HTML,
+    )
 
 
 @app.on_callback_query(filters.regex(r"^wc:") & ~BANNED_USERS)
+@capture_err
 async def cb_wordchain(_, query: CallbackQuery):
     if not query.from_user or not query.data:
         return await query.answer()
@@ -397,7 +424,8 @@ async def cb_wordchain(_, query: CallbackQuery):
         await query.answer("Joined Word Chain!")
         try:
             await query.edit_message_text(
-                f"🔤 **Word Chain Lobby ({len(g['players'])} Players)**\n\n• {names}\nTap **▶ Start Now** when ready!",
+                f"🔤 <b>Word Chain Lobby ({len(g['players'])} Players)</b>\n\n• {names}\nTap <b>▶ Start Now</b> when ready!",
+                parse_mode=ParseMode.HTML,
                 reply_markup=_wc_kb(chat_id),
             )
         except Exception:
@@ -405,6 +433,7 @@ async def cb_wordchain(_, query: CallbackQuery):
     elif action == "start":
         if uid != g["host"] and uid not in SUDOERS:
             return await query.answer("Only the host can start early.", show_alert=True)
+        g["status"] = "starting"
         await query.answer("Starting!")
         try:
             await query.message.delete()
@@ -414,6 +443,8 @@ async def cb_wordchain(_, query: CallbackQuery):
     elif action == "cancel":
         if uid != g["host"] and uid not in SUDOERS:
             return await query.answer("Only the host can cancel.", show_alert=True)
+        if g["timer_task"] and not g["timer_task"].done():
+            g["timer_task"].cancel()
         _WC_GAMES.pop(chat_id, None)
         await query.answer("Cancelled.")
         try:
@@ -423,6 +454,7 @@ async def cb_wordchain(_, query: CallbackQuery):
 
 
 @app.on_message(filters.group & filters.text & ~BANNED_USERS, group=9)
+@capture_err
 async def watch_wordchain(_, message: Message):
     if not message.from_user or not message.text:
         return
@@ -447,9 +479,15 @@ async def watch_wordchain(_, message: Message):
     if not _WC_WORD_RE.match(word):
         return
     if word[0] != g["next_char"]:
-        return await message.reply_text(f"❌ Word must start with **`{g['next_char'].upper()}`**!")
+        return await message.reply_text(
+            f"❌ Word must start with <b><code>{g['next_char'].upper()}</code></b>!",
+            parse_mode=ParseMode.HTML,
+        )
     if word in g["used"]:
-        return await message.reply_text(f"⚠️ **`{word.upper()}`** was already used! Try another.")
+        return await message.reply_text(
+            f"⚠️ <b><code>{word.upper()}</code></b> was already used! Try another.",
+            parse_mode=ParseMode.HTML,
+        )
 
     g["used"].add(word)
     g["last_word"] = word
@@ -463,14 +501,18 @@ async def watch_wordchain(_, message: Message):
                 g["timer_task"].cancel()
             _WC_GAMES.pop(chat_id, None)
             return await message.reply_text(
-                f"🏆 **{html.escape(cur['name'])} Beat Annie Bot!** Total words: `{g['rounds']}`!"
+                f"🏆 <b>{html.escape(cur['name'])} Beat Annie Bot!</b> Total words: <code>{g['rounds']}</code>!",
+                parse_mode=ParseMode.HTML,
             )
         bot_word = random.choice(cands)
         g["used"].add(bot_word)
         g["last_word"] = bot_word
         g["next_char"] = bot_word[-1]
         g["rounds"] += 1
-        await message.reply_text(f"✅ `{word.upper()}` → 🤖 **`{bot_word.upper()}`**")
+        await message.reply_text(
+            f"✅ <code>{word.upper()}</code> → 🤖 <b><code>{bot_word.upper()}</code></b>",
+            parse_mode=ParseMode.HTML,
+        )
     else:
         g["turn_idx"] = (g["turn_idx"] + 1) % len(g["players"])
 

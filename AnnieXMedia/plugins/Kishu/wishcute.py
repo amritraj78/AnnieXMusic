@@ -8,7 +8,8 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from AnnieXMedia import app
 from AnnieXMedia.core.http_pool import get_http_session
-from config import SUPPORT_CHAT
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS, SUPPORT_CHAT
 
 SUPPORT_BTN = InlineKeyboardMarkup(
     [[InlineKeyboardButton("ꜱᴜᴘᴘᴏʀᴛ", url=SUPPORT_CHAT)]]
@@ -17,11 +18,8 @@ SUPPORT_BTN = InlineKeyboardMarkup(
 CUTE_VIDEO = "https://telegra.ph/file/528d0563175669e123a75.mp4"
 
 
-def _clean_md(text: str) -> str:
-    return (text or "").replace("[", "(").replace("]", ")").replace("`", "'")
-
-
-@app.on_message(filters.command("wish"))
+@app.on_message(filters.command("wish") & ~BANNED_USERS)
+@capture_err
 async def wish(_, m):
     if len(m.command) < 2:
         return await m.reply_text("❌ ᴀᴅᴅ ʏᴏᴜʀ ᴡɪꜱʜ ʙᴀʙʏ 🥀!")
@@ -33,21 +31,21 @@ async def wish(_, m):
                 raise Exception("API status error")
             api = await resp.json(content_type=None)
             results = api.get("results", [])
-            if not results:
+            if not results or not isinstance(results[0], dict) or not results[0].get("url"):
                 raise Exception("Empty results")
             url = results[0]["url"]
     except Exception:
         return await m.reply_text("⚠️ Couldn't fetch animation, try again later.")
 
     raw_parts = (m.text or m.caption or "").split(None, 1)
-    text = _clean_md((raw_parts[1] if len(raw_parts) > 1 else "")[:500])
+    text = html.escape((raw_parts[1] if len(raw_parts) > 1 else "")[:500])
     wish_count = random.randint(1, 100)
-    name = _clean_md((m.from_user.first_name if m.from_user else "User") or "User")
+    name = html.escape((m.from_user.first_name if m.from_user else "User") or "User")
 
     caption = (
         f"✨ ʜᴇʏ {name}!\n"
         f"🪄 ʏᴏᴜʀ ᴡɪꜱʜ: {text}\n"
-        f"📊 ᴘᴏꜱꜱɪʙɪʟɪᴛʏ: {wish_count}%"
+        f"📊 ᴘᴏꜱꜱɪʙɪʟɪᴛʏ: <b>{wish_count}%</b>"
     )
 
     try:
@@ -55,17 +53,29 @@ async def wish(_, m):
             chat_id=m.chat.id,
             animation=url,
             caption=caption[:1024],
+            parse_mode=enums.ParseMode.HTML,
             reply_markup=SUPPORT_BTN,
         )
     except Exception:
-        await m.reply_text(caption[:4096], reply_markup=SUPPORT_BTN)
+        await m.reply_text(
+            caption[:4096],
+            parse_mode=enums.ParseMode.HTML,
+            reply_markup=SUPPORT_BTN,
+        )
 
 
-@app.on_message(filters.command("cute"))
+@app.on_message(filters.command("cute") & ~BANNED_USERS)
+@capture_err
 async def cute(_, message):
+    replied = (
+        message.reply_to_message
+        if message.reply_to_message
+        and not getattr(message.reply_to_message, "forum_topic_created", None)
+        else None
+    )
     target = None
-    if message.reply_to_message and message.reply_to_message.from_user:
-        target = message.reply_to_message.from_user
+    if replied and replied.from_user:
+        target = replied.from_user
     elif message.from_user:
         target = message.from_user
 
@@ -76,9 +86,9 @@ async def cute(_, message):
         mention = "User"
 
     percent = random.randint(1, 100)
-    caption = f"🍑 {mention} ɪꜱ {percent}% ᴄᴜᴛᴇ ʙᴀʙʏ 🥀"
+    caption = f"🍑 {mention} ɪꜱ <b>{percent}%</b> ᴄᴜᴛᴇ ʙᴀʙʏ 🥀"
 
-    reply_to_id = message.reply_to_message.id if message.reply_to_message else None
+    reply_to_id = replied.id if replied else None
 
     try:
         await app.send_document(

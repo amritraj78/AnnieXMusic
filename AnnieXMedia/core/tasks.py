@@ -45,3 +45,16 @@ def spawn_task(
 def active_task_count() -> int:
     """Return the number of tracked background tasks currently alive."""
     return len(_bg_tasks)
+
+
+async def cancel_all_tasks(timeout: float = 4.0) -> None:
+    """Cancel and drain active tracked background tasks cleanly during shutdown."""
+    pending = [t for t in list(_bg_tasks) if not t.done()]
+    for t in pending:
+        t.cancel()
+    if pending:
+        try:
+            await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), timeout=timeout)
+        except Exception:
+            pass
+    _bg_tasks.clear()

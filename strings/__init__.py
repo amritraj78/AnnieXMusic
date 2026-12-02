@@ -31,7 +31,7 @@ for filename in os.listdir(_LANGS_DIR):
         for item in languages["en"]:
             if item not in languages[language_name]:
                 languages[language_name][item] = languages["en"][item]
-        languages_present[language_name] = languages[language_name]["name"]
+        languages_present[language_name] = languages[language_name].get("name") or language_name
     except Exception:
         print(f"There is some issue with the language file '{filename}' inside bot.")
         sys.exit(1)

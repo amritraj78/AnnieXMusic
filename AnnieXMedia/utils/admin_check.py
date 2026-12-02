@@ -18,7 +18,7 @@ async def is_admin(message_or_cq) -> bool:
     if not user or not chat:
         return False
 
-    if chat.type not in (ChatType.SUPERGROUP, ChatType.CHANNEL, ChatType.GROUP):
+    if chat.type not in (ChatType.SUPERGROUP, ChatType.CHANNEL, ChatType.GROUP, ChatType.FORUM):
         return False
 
     # Anonymous group admin must originate from chat's own sender_chat (never 777000 channel-link auto-forward)
@@ -46,7 +46,7 @@ async def is_group_owner(message_or_cq) -> bool:
     if not user or not chat:
         return False
 
-    if chat.type not in (ChatType.SUPERGROUP, ChatType.CHANNEL, ChatType.GROUP):
+    if chat.type not in (ChatType.SUPERGROUP, ChatType.CHANNEL, ChatType.GROUP, ChatType.FORUM):
         return False
 
     # Do not treat service/anonymous accounts (777000, 1087968824) as group creator

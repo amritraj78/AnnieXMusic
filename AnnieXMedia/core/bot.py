@@ -1,8 +1,10 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
-from pyrogram import Client, errors
+from pyrogram import Client, ContinuePropagation, StopPropagation, errors
 from pyrogram.enums import ChatMemberStatus
+from pyrogram.handlers import ErrorHandler
 from pyrogram.types import BotCommand
 
 import config
@@ -39,19 +41,59 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("247", "Toggle 24/7 voice chat mode"),
     BotCommand("autoplay", "Toggle smart autoplay radio"),
     BotCommand("playmode", "Configure direct or inline play mode"),
+    BotCommand("channelplay", "Link channel for channel VC mode"),
+    BotCommand("vcinfo", "View participants in active voice chat"),
     BotCommand("app", "Open Velvet Aurora Music Mini App"),
     BotCommand("game", "Play 13-in-1 Neon Arcade games"),
     BotCommand("rps", "Play Rock Paper Scissors game"),
     BotCommand("wordchain", "Start Word Chain Antakshari game"),
     BotCommand("auth", "Authorize user for VC controls"),
+    BotCommand("unauth", "Remove user VC control authorization"),
+    BotCommand("authlist", "List authorized VC control users"),
     BotCommand("settings", "Open group player settings"),
     BotCommand("reload", "Refresh admin list cache"),
     BotCommand("reboot", "Reset group queue and VC state"),
     BotCommand("stats", "View bot and database statistics"),
     BotCommand("ping", "Check bot latency and uptime"),
+    BotCommand("repo", "View bot repository and support links"),
     BotCommand("selfheal", "Inspect watchdog and self-heal status"),
     BotCommand("autoupdate", "Configure idle-safe auto updates"),
 ]
+
+
+async def _global_dispatch_error(client, exception, update_handler=None, update=None, users=None, chats=None):
+    """Route any unhandled plugin/dispatcher exception into the self-healing engine."""
+    if isinstance(exception, (asyncio.CancelledError, StopPropagation, ContinuePropagation)):
+        return
+    try:
+        from AnnieXMedia.utils.exceptions import is_ignored_error
+
+        if is_ignored_error(exception) or type(exception).__name__ in ("MessageNotModified", "QueryIdInvalid"):
+            return
+    except Exception:
+        pass
+    chat_id = None
+    try:
+        if isinstance(chats, dict) and chats:
+            first_cid = next(iter(chats.keys()))
+            if isinstance(first_cid, int) and first_cid > 0:
+                chat_obj = chats[first_cid]
+                if "Channel" in type(chat_obj).__name__:
+                    chat_id = int(f"-100{first_cid}")
+                elif "Chat" in type(chat_obj).__name__:
+                    chat_id = -first_cid
+    except Exception:
+        pass
+    try:
+        from AnnieXMedia.core.self_heal import report_and_heal_error
+
+        h_name = getattr(getattr(update_handler, "callback", None), "__name__", "dispatcher")
+        report_and_heal_error(exception, source=f"handler:{h_name}", chat_id=chat_id)
+    except Exception:
+        pass
+    LOGGER(__name__).debug(
+        f"Handled dispatcher error ({type(exception).__name__}): {redact_secrets(str(exception))[:200]}"
+    )
 
 
 class MusicBotClient(Client):
@@ -73,6 +115,8 @@ class MusicBotClient(Client):
         self.name = None
         self.mention = None
         self._logger_boot_announced = False
+        with contextlib.suppress(Exception):
+            self.add_handler(ErrorHandler(_global_dispatch_error))
         LOGGER(__name__).info("Bot client initialized.")
 
     async def announce_logger_boot(self) -> bool:
@@ -116,10 +160,14 @@ class MusicBotClient(Client):
                 wait_s = int(getattr(fw, "value", 0) or 0)
                 if attempt >= 2 or wait_s > 20:
                     raise
+                with contextlib.suppress(Exception):
+                    await self.disconnect()
                 await asyncio.sleep(max(wait_s, 1) + 0.5)
             except (asyncio.TimeoutError, OSError, errors.RPCError):
                 if attempt >= 2:
                     raise
+                with contextlib.suppress(Exception):
+                    await self.disconnect()
                 await asyncio.sleep(2.0 * (attempt + 1))
         me = await self.get_me()
         self.username, self.id = me.username, me.id

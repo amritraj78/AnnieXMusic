@@ -2,7 +2,8 @@
 from pyrogram import filters
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from AnnieXMedia import app
-from config import BOT_USERNAME, OWNER_USERNAME, SUPPORT_CHANNEL, SUPPORT_CHAT, UPSTREAM_REPO
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS, BOT_USERNAME, OWNER_USERNAME, SUPPORT_CHANNEL, SUPPORT_CHAT, UPSTREAM_REPO
 
 repo_caption = """**
 🚀 ᴀᴍʀɪᴛ ᴍᴜsɪᴄ – ʀᴇᴘᴏsɪᴛᴏʀʏ 🚀
@@ -14,18 +15,31 @@ repo_caption = """**
 ɪꜰ ʏᴏᴜ ꜰᴀᴄᴇ ᴀɴʏ ᴘʀᴏʙʟᴇᴍ, ᴊᴏɪɴ ᴏᴜʀ ꜱᴜᴘᴘᴏʀᴛ ɢʀᴏᴜᴘ
 **"""
 
-@app.on_message(filters.command("repo"))
+
+def _norm_tg_or_http(raw: str, fallback: str) -> str:
+    val = str(raw or "").strip()
+    if val.startswith(("http://", "https://")):
+        return val
+    if val.startswith("@"):
+        return f"https://t.me/{val.lstrip('@')}"
+    return fallback
+
+
+@app.on_message(filters.command("repo") & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
+@capture_err
 async def show_repo(_, msg):
+    owner_un = str(OWNER_USERNAME or "").lstrip("@")
+    row2 = []
+    if owner_un:
+        row2.append(InlineKeyboardButton("👑 ᴏᴡɴᴇʀ", url=f"https://t.me/{owner_un}"))
+    row2.append(InlineKeyboardButton("📢 ᴄʜᴀɴɴᴇʟ", url=_norm_tg_or_http(SUPPORT_CHANNEL, "https://t.me/Telegram")))
+    row3 = [InlineKeyboardButton("🛠️ ꜱᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ", url=_norm_tg_or_http(SUPPORT_CHAT, "https://t.me/Telegram"))]
+    if str(UPSTREAM_REPO or "").startswith(("http://", "https://")):
+        row3.append(InlineKeyboardButton("🎵 ɢɪᴛʜᴜʙ", url=UPSTREAM_REPO))
     buttons = [
         [InlineKeyboardButton("➕ ᴀᴅᴅ ᴍᴇ ʙᴀʙʏ ✨", url=f"https://t.me/{app.username or BOT_USERNAME}?startgroup=true")],
-        [
-            InlineKeyboardButton("👑 ᴏᴡɴᴇʀ", url=f"https://t.me/{OWNER_USERNAME}"),
-            InlineKeyboardButton("📢 ᴄʜᴀɴɴᴇʟ", url=SUPPORT_CHANNEL)
-        ],
-        [
-            InlineKeyboardButton("🛠️ ꜱᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ", url=SUPPORT_CHAT),
-            InlineKeyboardButton("🎵 ɢɪᴛʜᴜʙ", url=UPSTREAM_REPO)
-        ]
+        row2,
+        row3,
     ]
 
     reply_markup = InlineKeyboardMarkup(buttons)

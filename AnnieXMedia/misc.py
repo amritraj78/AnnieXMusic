@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import os
 import socket
 import time
 
@@ -15,7 +16,12 @@ HAPP = None
 db = {}
 _boot_ = time.time()
 
+
 def is_heroku():
+    if os.getenv("DYNO") or (HEROKU_API_KEY and HEROKU_APP_NAME):
+        return True
+    if any(os.getenv(k) for k in ("KOYEB_APP_NAME", "KOYEB_SERVICE_ID", "RENDER_SERVICE_ID", "RAILWAY_ENVIRONMENT")):
+        return False
     return "heroku" in socket.getfqdn()
 
 
@@ -40,7 +46,8 @@ async def sudo():
             )
 
         for user_id in sudoers:
-            SUDOERS.add(user_id)
+            if isinstance(user_id, int) and not isinstance(user_id, bool):
+                SUDOERS.add(user_id)
     except Exception as exc:
         LOGGER(__name__).warning(f"Sudoers DB fallback to OWNER_ID ({type(exc).__name__})")
         try:

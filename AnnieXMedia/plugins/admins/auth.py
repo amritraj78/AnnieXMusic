@@ -2,6 +2,7 @@
 import contextlib
 import html
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 
 from AnnieXMedia import app
@@ -13,11 +14,13 @@ from AnnieXMedia.utils.database import (
     save_authuser,
 )
 from AnnieXMedia.utils.decorators import AdminActual, language
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.inline import close_markup
 from config import BANNED_USERS, adminlist
 
 
 @app.on_message(filters.command("auth") & filters.group & ~BANNED_USERS)
+@capture_err
 @AdminActual
 async def auth(client, message: Message, _):
     if not message.reply_to_message:
@@ -28,8 +31,7 @@ async def auth(client, message: Message, _):
         return await message.reply_text(_["general_1"])
     token = await int_to_alpha(user.id)
     _check = await get_authuser_names(message.chat.id)
-    count = len(_check)
-    if int(count) == 25:
+    if len(_check) >= 25:
         return await message.reply_text(_["auth_1"])
     if token not in _check:
         admin_id = message.from_user.id if message.from_user else (message.sender_chat.id if message.sender_chat else 0)
@@ -41,16 +43,15 @@ async def auth(client, message: Message, _):
             "admin_name": admin_name,
         }
         get = adminlist.get(message.chat.id)
-        if get:
-            if user.id not in get:
-                get.append(user.id)
+        if get is not None and user.id not in get:
+            get.append(user.id)
         await save_authuser(message.chat.id, token, assis)
-        return await message.reply_text(_["auth_2"].format(user.mention))
-    else:
-        return await message.reply_text(_["auth_3"].format(user.mention))
+        return await message.reply_text(_["auth_2"].format(user.mention), parse_mode=ParseMode.HTML)
+    return await message.reply_text(_["auth_3"].format(user.mention), parse_mode=ParseMode.HTML)
 
 
 @app.on_message(filters.command("unauth") & filters.group & ~BANNED_USERS)
+@capture_err
 @AdminActual
 async def unauthusers(client, message: Message, _):
     if not message.reply_to_message:
@@ -62,47 +63,61 @@ async def unauthusers(client, message: Message, _):
     token = await int_to_alpha(user.id)
     deleted = await delete_authuser(message.chat.id, token)
     get = adminlist.get(message.chat.id)
-    if get:
-        if user.id in get:
-            get.remove(user.id)
+    if get and user.id in get:
+        get.remove(user.id)
     if deleted:
-        return await message.reply_text(_["auth_4"].format(user.mention))
-    else:
-        return await message.reply_text(_["auth_5"].format(user.mention))
+        return await message.reply_text(_["auth_4"].format(user.mention), parse_mode=ParseMode.HTML)
+    return await message.reply_text(_["auth_5"].format(user.mention), parse_mode=ParseMode.HTML)
 
 
 @app.on_message(
     filters.command(["authlist", "authusers"]) & filters.group & ~BANNED_USERS
 )
+@capture_err
 @language
 async def authusers(client, message: Message, _):
     _wtf = await get_authuser_names(message.chat.id)
     if not _wtf:
         return await message.reply_text(_["setting_4"])
-    else:
-        j = 0
-        mystic = await message.reply_text(_["auth_6"])
-        text = _["auth_7"].format(html.escape(message.chat.title or "Chat"))
-        for umm in _wtf:
-            _umm = await get_authuser(message.chat.id, umm)
-            if not isinstance(_umm, dict):
-                continue
-            user_id = _umm.get("auth_user_id")
-            admin_id = _umm.get("admin_id")
-            if user_id is None or admin_id is None:
-                continue
-            admin_name = html.escape(str(_umm.get("admin_name") or "Admin"))
-            try:
-                user = html.escape((await app.get_users(user_id)).first_name or str(user_id))
-                j += 1
-            except Exception:
-                continue
-            entry = (
-                f"{j}➤ {user}[<code>{user_id}</code>]\n"
-                f"   {_['auth_8']} {admin_name}[<code>{admin_id}</code>]\n\n"
-            )
-            if len(text) + len(entry) < 3900:
-                text += entry
+    mystic = await message.reply_text(_["auth_6"])
+    notes_list = []
+    uids = []
+    for umm in _wtf:
+        _umm = await get_authuser(message.chat.id, umm)
+        if not isinstance(_umm, dict):
+            continue
+        user_id = _umm.get("auth_user_id")
+        admin_id = _umm.get("admin_id")
+        if user_id is None or admin_id is None:
+            continue
+        notes_list.append(_umm)
+        uids.append(user_id)
+    users_map = {}
+    for i in range(0, len(uids), 100):
         with contextlib.suppress(Exception):
-            await mystic.edit_text(text, reply_markup=close_markup(_))
+            fetched = await app.get_users(uids[i : i + 100])
+            if not isinstance(fetched, list):
+                fetched = [fetched]
+            for u in fetched:
+                if u:
+                    users_map[u.id] = u
+    j = 0
+    text = _["auth_7"].format(html.escape(message.chat.title or "Chat"))
+    for _umm in notes_list:
+        user_id = _umm.get("auth_user_id")
+        u_obj = users_map.get(user_id)
+        if not u_obj:
+            continue
+        j += 1
+        user = html.escape(u_obj.first_name or str(user_id))
+        admin_id = _umm.get("admin_id")
+        admin_name = html.escape(str(_umm.get("admin_name") or "Admin"))
+        entry = (
+            f"{j}➤ {user}[<code>{user_id}</code>]\n"
+            f"   {_['auth_8']} {admin_name}[<code>{admin_id}</code>]\n\n"
+        )
+        if len(text) + len(entry) < 3900:
+            text += entry
+    with contextlib.suppress(Exception):
+        await mystic.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=close_markup(_))
     

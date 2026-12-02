@@ -11,6 +11,7 @@ from AnnieXMedia.core.security import fetch_url_limited
 
 COOKIE_PATH = Path("AnnieXMedia/assets/cookies.txt")
 _NETSCAPE_HEADERS = ("# Netscape", "# HTTP Cookie File")
+_COOKIE_VALID_CACHE: dict = {"key": None, "ok": False}
 
 
 def is_valid_cookie_file(path: Path | str = COOKIE_PATH) -> bool:
@@ -19,15 +20,22 @@ def is_valid_cookie_file(path: Path | str = COOKIE_PATH) -> bool:
         if not path:
             return False
         target = path if isinstance(path, Path) else Path(path)
-        if not target.is_file() or target.stat().st_size <= 50:
+        st = target.stat() if target.is_file() else None
+        if st is None or st.st_size <= 50:
+            if target == COOKIE_PATH:
+                _COOKIE_VALID_CACHE.update({"key": None, "ok": False})
             return False
+        cache_key = (st.st_mtime_ns, st.st_size)
+        if target == COOKIE_PATH and _COOKIE_VALID_CACHE.get("key") == cache_key:
+            return bool(_COOKIE_VALID_CACHE.get("ok"))
         content = target.read_text(encoding="utf-8", errors="ignore").lstrip()
-        if not content.startswith(_NETSCAPE_HEADERS):
-            return False
-        return any(
-            line.strip() and not line.lstrip().startswith("#")
+        ok = content.startswith(_NETSCAPE_HEADERS) and any(
+            len(line.strip().split("\t")) >= 7 and not line.lstrip().startswith("#")
             for line in content.splitlines()
         )
+        if target == COOKIE_PATH:
+            _COOKIE_VALID_CACHE.update({"key": cache_key, "ok": ok})
+        return ok
     except OSError:
         return False
 
@@ -45,14 +53,16 @@ def _extract_paste_id(url: str) -> str:
 
 def resolve_raw_cookie_url(url: str) -> str:
     url = (url or "").strip()
-    low = url.lower()
+    split = urlsplit(url)
+    host = (split.hostname or "").lower()
+    low_path = split.path.lower()
 
-    if "pastebin.com/" in low and "/raw/" not in low:
+    if host in ("pastebin.com", "www.pastebin.com") and "/raw/" not in low_path:
         paste_id = _extract_paste_id(url)
         return f"https://pastebin.com/raw/{paste_id}" if paste_id else url
 
-    if "batbin.me/" in low:
-        if "/api/v2/paste/" in low:
+    if host in ("batbin.me", "www.batbin.me"):
+        if "/api/v2/paste/" in low_path:
             return url
         paste_id = _extract_paste_id(url)
         return f"https://batbin.me/api/v2/paste/{paste_id}" if paste_id else url

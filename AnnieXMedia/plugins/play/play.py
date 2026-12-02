@@ -3,17 +3,18 @@ import asyncio
 import contextlib
 import html
 import random
+import re
 import string
 
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.errors import FloodWait, RandomIdDuplicate
 from pyrogram.types import InlineKeyboardMarkup, InputMediaPhoto, Message
-from pytgcalls.exceptions import NoActiveGroupCall
 
 import config
 from config import AYU, BANNED_USERS, lyrical
 from AnnieXMedia import Apple, Resso, SoundCloud, Spotify, Telegram, YouTube, app
-from AnnieXMedia.core.call import StreamController
+from AnnieXMedia.core.security import redact_secrets
 from AnnieXMedia.utils import time_to_seconds
 from AnnieXMedia.utils.channelplay import get_channeplayCB
 from AnnieXMedia.utils.decorators.language import languageCB
@@ -30,6 +31,12 @@ from AnnieXMedia.utils.inline import (
 from AnnieXMedia.utils.logger import play_logs
 from AnnieXMedia.utils.security import is_safe_http_url
 from AnnieXMedia.utils.stream.stream import stream
+
+_AUDIO_DOC_EXTS = ("mp3", "m4a", "ogg", "opus", "wav", "flac", "aac")
+
+
+def _fmt_err_reason(prefix: str, exc: BaseException) -> str:
+    return f"{prefix}\nʀᴇᴀsᴏɴ: {html.escape(redact_secrets(str(exc))[:300])}"
 
 
 @app.on_message(
@@ -48,8 +55,8 @@ from AnnieXMedia.utils.stream.stream import stream
     & filters.group
     & ~BANNED_USERS
 )
-@PlayWrapper
 @capture_err
+@PlayWrapper
 async def play_command(
     client,
     message: Message,
@@ -61,20 +68,15 @@ async def play_command(
     url,
     fplay,
 ):
+    safe_chan = html.escape(str(channel)) if channel else ""
+    load_text = _["play_2"].format(safe_chan) if safe_chan else random.choice(AYU)
     try:
-        mystic = await message.reply_text(
-            _["play_2"].format(channel) if channel else random.choice(AYU)
-        )
+        mystic = await message.reply_text(load_text, parse_mode=ParseMode.HTML)
     except FloodWait as e:
-        await asyncio.sleep(min(int(e.value), 60))
-        mystic = await message.reply_text(
-            _["play_2"].format(channel) if channel else random.choice(AYU)
-        )
+        await asyncio.sleep(min(int(e.value), 10))
+        mystic = await message.reply_text(load_text, parse_mode=ParseMode.HTML)
     except RandomIdDuplicate:
-        mystic = await app.send_message(
-            message.chat.id,
-            _["play_2"].format(channel) if channel else random.choice(AYU),
-        )
+        mystic = await app.send_message(message.chat.id, load_text, parse_mode=ParseMode.HTML)
 
     plist_id, plist_type, spotify, slider = None, None, None, None
     internal_type, log_label = None, None
@@ -108,7 +110,7 @@ async def play_command(
         file_path = await Telegram.get_filepath(audio=audio_telegram)
         downloaded = await Telegram.download(_, message, mystic, file_path)
         if downloaded:
-            message_link = await Telegram.get_link(message)
+            message_link = await Telegram.get_link(message.reply_to_message or message)
             file_name = await Telegram.get_filename(audio_telegram, audio=True)
             dur = await Telegram.get_duration(audio_telegram, file_path)
 
@@ -138,7 +140,7 @@ async def play_command(
                     if type(e).__name__ == "AssistantErr"
                     else _["general_2"].format(type(e).__name__)
                 )
-                return await mystic.edit_text(err)
+                return await mystic.edit_text(err, parse_mode=ParseMode.HTML)
 
             caption_query = message.reply_to_message.caption or "—"
             await play_logs(message, streamtype="Telegram [Audio]", query=caption_query)
@@ -152,30 +154,36 @@ async def play_command(
     )
 
     if video_telegram:
+        doc_is_audio = False
         if message.reply_to_message.document:
-            try:
-                ext = (video_telegram.file_name or "").split(".")[-1]
-                if ext.lower() not in formats:
-                    return await mystic.edit_text(
-                        _["play_7"].format(" | ".join(formats))
-                    )
-            except Exception:
-                return await mystic.edit_text(_["play_7"].format(" | ".join(formats)))
+            ext = (getattr(video_telegram, "file_name", None) or "").rsplit(".", 1)[-1].lower()
+            if ext in _AUDIO_DOC_EXTS:
+                doc_is_audio = True
+            elif ext not in formats:
+                return await mystic.edit_text(
+                    _["play_7"].format(" | ".join(formats))
+                )
 
-        if (getattr(video_telegram, "file_size", 0) or 0) > config.TG_VIDEO_FILESIZE_LIMIT:
-            return await mystic.edit_text(_["play_8"])
+        size_limit = config.TG_AUDIO_FILESIZE_LIMIT if doc_is_audio else config.TG_VIDEO_FILESIZE_LIMIT
+        if (getattr(video_telegram, "file_size", 0) or 0) > size_limit:
+            return await mystic.edit_text(_["play_5"] if doc_is_audio else _["play_8"])
 
         vid_dur = getattr(video_telegram, "duration", 0) or 0
         if vid_dur and vid_dur > config.DURATION_LIMIT:
             return await mystic.edit_text(
-                _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention)
+                _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention),
+                parse_mode=ParseMode.HTML,
             )
 
-        file_path = await Telegram.get_filepath(video=video_telegram)
+        file_path = await (
+            Telegram.get_filepath(audio=video_telegram)
+            if doc_is_audio
+            else Telegram.get_filepath(video=video_telegram)
+        )
         downloaded = await Telegram.download(_, message, mystic, file_path)
         if downloaded:
-            message_link = await Telegram.get_link(message)
-            file_name = await Telegram.get_filename(video_telegram)
+            message_link = await Telegram.get_link(message.reply_to_message or message)
+            file_name = await Telegram.get_filename(video_telegram, audio=doc_is_audio)
             dur = await Telegram.get_duration(video_telegram, file_path)
 
             details = {
@@ -195,7 +203,7 @@ async def play_command(
                     chat_id,
                     user_name,
                     message.chat.id,
-                    video=True,
+                    video=(not doc_is_audio),
                     streamtype=internal_type,
                     forceplay=bool(fplay),
                 )
@@ -205,10 +213,14 @@ async def play_command(
                     if type(e).__name__ == "AssistantErr"
                     else _["general_2"].format(type(e).__name__)
                 )
-                return await mystic.edit_text(err)
+                return await mystic.edit_text(err, parse_mode=ParseMode.HTML)
 
             caption_query = message.reply_to_message.caption or "—"
-            await play_logs(message, streamtype="Telegram [Video]", query=caption_query)
+            await play_logs(
+                message,
+                streamtype="Telegram [Audio]" if doc_is_audio else "Telegram [Video]",
+                query=caption_query,
+            )
             return await mystic.delete()
         return
 
@@ -220,7 +232,9 @@ async def play_command(
                         url, config.PLAYLIST_FETCH_LIMIT, user_id
                     )
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
+                    return await mystic.edit_text(_fmt_err_reason(_["play_3"], e), parse_mode=ParseMode.HTML)
+                if not details:
+                    return await mystic.edit_text(_["play_3"], parse_mode=ParseMode.HTML)
 
                 plist_type = "yt"
                 if "list=" in url:
@@ -238,7 +252,7 @@ async def play_command(
                 try:
                     details, track_id = await YouTube.track(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
+                    return await mystic.edit_text(_fmt_err_reason(_["play_3"], e), parse_mode=ParseMode.HTML)
 
                 img = details["thumb"]
                 cap = _["play_10"].format(html.escape(str(details["title"])), details["duration_min"])
@@ -284,7 +298,7 @@ async def play_command(
                 try:
                     details, plist_id = await Spotify.album(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+                    return await mystic.edit_text(_fmt_err_reason(_["play_3"], e), parse_mode=ParseMode.HTML)
                 if not details or not plist_id:
                     return await mystic.edit_text(_["play_3"])
 
@@ -298,7 +312,7 @@ async def play_command(
                 try:
                     details, plist_id = await Spotify.artist(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {e}")
+                    return await mystic.edit_text(_fmt_err_reason(_["play_3"], e), parse_mode=ParseMode.HTML)
                 if not details or not plist_id:
                     return await mystic.edit_text(_["play_3"])
 
@@ -396,12 +410,6 @@ async def play_command(
         else:
             if not await is_safe_http_url(url):
                 return await mystic.edit_text("❌ Invalid or restricted stream URL.")
-            try:
-                await StreamController.stream_call(url)
-            except NoActiveGroupCall:
-                pass
-            except Exception as e:
-                return await mystic.edit_text(_["general_2"].format(type(e).__name__))
 
             await mystic.edit_text(_["str_2"])
             try:
@@ -424,7 +432,7 @@ async def play_command(
                     if type(e).__name__ == "AssistantErr"
                     else _["general_2"].format(type(e).__name__)
                 )
-                return await mystic.edit_text(err)
+                return await mystic.edit_text(err, parse_mode=ParseMode.HTML)
 
             return await play_logs(message, streamtype="M3U8 or Index Link")
 
@@ -434,18 +442,18 @@ async def play_command(
             return await mystic.edit_text(
                 _["play_18"],
                 reply_markup=InlineKeyboardMarkup(buttons),
+                parse_mode=ParseMode.HTML,
             )
 
         slider = True
         raw_parts = (message.text or message.caption or "").split(None, 1)
         query = raw_parts[1] if len(raw_parts) > 1 else ""
-        if "-v" in query:
-            query = query.replace("-v", "")
+        query = re.sub(r"(?:^|\s)-v(?:\s|$)", " ", query).strip()
 
         try:
             details, track_id = await YouTube.track(query)
         except Exception as e:
-            return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
+            return await mystic.edit_text(_fmt_err_reason(_["play_3"], e), parse_mode=ParseMode.HTML)
 
         internal_type = "youtube"
         log_label = "Youtube Track"
@@ -553,25 +561,11 @@ async def play_command(
                     "f" if fplay else "d",
                 )
                 await mystic.delete()
-                try:
-                    await message.reply_photo(
-                        photo=details["thumb"],
-                        caption=_["play_10"].format(
-                            html.escape(details["title"].title()),
-                            details["duration_min"],
-                        ),
-                        reply_markup=InlineKeyboardMarkup(buttons),
-                    )
-                except Exception:
-                    await message.reply_text(
-                        text=_["play_10"].format(
-                            html.escape(details["title"].title()),
-                            details["duration_min"],
-                        ),
-                        reply_markup=InlineKeyboardMarkup(buttons),
-                    )
-                return await play_logs(message, streamtype="Searched on YouTube")
-
+                cap_txt = _["play_10"].format(
+                    html.escape(details["title"].title()),
+                    details["duration_min"],
+                )
+                log_stream = "Searched on YouTube"
             else:
                 buttons = track_markup(
                     _,
@@ -581,24 +575,26 @@ async def play_command(
                     "f" if fplay else "d",
                 )
                 await mystic.delete()
-                try:
-                    await message.reply_photo(
-                        photo=details["thumb"],
-                        caption=_["play_10"].format(
-                            html.escape(str(details["title"])),
-                            details["duration_min"],
-                        ),
-                        reply_markup=InlineKeyboardMarkup(buttons),
-                    )
-                except Exception:
-                    await message.reply_text(
-                        text=_["play_10"].format(
-                            html.escape(str(details["title"])),
-                            details["duration_min"],
-                        ),
-                        reply_markup=InlineKeyboardMarkup(buttons),
-                    )
-                return await play_logs(message, streamtype="URL Search Inline")
+                cap_txt = _["play_10"].format(
+                    html.escape(str(details["title"])),
+                    details["duration_min"],
+                )
+                log_stream = "URL Search Inline"
+
+            try:
+                await message.reply_photo(
+                    photo=details["thumb"],
+                    caption=cap_txt,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(buttons),
+                )
+            except Exception:
+                await message.reply_text(
+                    text=cap_txt,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(buttons),
+                )
+            return await play_logs(message, streamtype=log_stream)
 
 
 @app.on_callback_query(filters.regex("MusicStream") & ~BANNED_USERS)
@@ -623,23 +619,17 @@ async def play_music(client, CallbackQuery, _):
         await CallbackQuery.message.delete()
         await CallbackQuery.answer()
 
+        safe_chan = html.escape(str(channel)) if channel else ""
+        load_text = _["play_2"].format(safe_chan) if safe_chan else random.choice(AYU)
         try:
-            mystic = await app.send_message(
-                orig_chat_id,
-                _["play_2"].format(channel) if channel else random.choice(AYU),
-            )
+            mystic = await app.send_message(orig_chat_id, load_text, parse_mode=ParseMode.HTML)
         except FloodWait as e:
-            await asyncio.sleep(min(int(e.value), 60))
-            mystic = await app.send_message(
-                orig_chat_id,
-                _["play_2"].format(channel) if channel else random.choice(AYU),
-            )
+            await asyncio.sleep(min(int(e.value), 10))
+            mystic = await app.send_message(orig_chat_id, load_text, parse_mode=ParseMode.HTML)
         except RandomIdDuplicate:
-            mystic = await app.send_message(
-                CallbackQuery.message.chat.id,
-                _["play_2"].format(channel) if channel else random.choice(AYU),
-            )
+            mystic = await app.send_message(orig_chat_id, load_text, parse_mode=ParseMode.HTML)
 
+        vidid = lyrical.get(vidid, vidid)
         details, track_id = await YouTube.track(vidid, videoid=vidid)
 
         if details.get("duration_min"):
@@ -687,7 +677,8 @@ async def play_music(client, CallbackQuery, _):
             else _["general_2"].format(type(e).__name__)
         )
         if orig_chat_id:
-            return await app.send_message(orig_chat_id, err)
+            with contextlib.suppress(Exception):
+                return await app.send_message(orig_chat_id, err, parse_mode=ParseMode.HTML)
 
 
 @app.on_callback_query(filters.regex("AnonymousAdmin") & ~BANNED_USERS)
@@ -726,22 +717,15 @@ async def play_playlists_command(client, CallbackQuery, _):
         await CallbackQuery.message.delete()
         await CallbackQuery.answer()
 
+        safe_chan = html.escape(str(channel)) if channel else ""
+        load_text = _["play_2"].format(safe_chan) if safe_chan else random.choice(AYU)
         try:
-            mystic = await app.send_message(
-                orig_chat_id,
-                _["play_2"].format(channel) if channel else random.choice(AYU),
-            )
+            mystic = await app.send_message(orig_chat_id, load_text, parse_mode=ParseMode.HTML)
         except FloodWait as e:
-            await asyncio.sleep(min(int(e.value), 60))
-            mystic = await app.send_message(
-                orig_chat_id,
-                _["play_2"].format(channel) if channel else random.choice(AYU),
-            )
+            await asyncio.sleep(min(int(e.value), 10))
+            mystic = await app.send_message(orig_chat_id, load_text, parse_mode=ParseMode.HTML)
         except RandomIdDuplicate:
-            mystic = await app.send_message(
-                orig_chat_id,
-                _["play_2"].format(channel) if channel else random.choice(AYU),
-            )
+            mystic = await app.send_message(orig_chat_id, load_text, parse_mode=ParseMode.HTML)
 
         videoid = lyrical.get(videoid)
         if not videoid:
@@ -777,7 +761,7 @@ async def play_playlists_command(client, CallbackQuery, _):
             internal_type = "playlist"
             log_label = "Apple Music playlist"
         else:
-            return
+            return await mystic.edit_text(_["play_3"])
         if not result:
             return await mystic.edit_text(_["play_3"])
 
@@ -806,7 +790,8 @@ async def play_playlists_command(client, CallbackQuery, _):
             else _["general_2"].format(type(e).__name__)
         )
         if orig_chat_id:
-            return await app.send_message(orig_chat_id, err)
+            with contextlib.suppress(Exception):
+                return await app.send_message(orig_chat_id, err, parse_mode=ParseMode.HTML)
 
 
 @app.on_callback_query(filters.regex("slider") & ~BANNED_USERS)

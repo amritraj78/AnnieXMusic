@@ -1,12 +1,14 @@
 # Authored By Certified Coders © 2025
 import os
 import asyncio
+import html
 import shutil
 import tempfile
 import inspect
 from typing import Tuple
 
 from pyrogram import raw, filters
+from pyrogram.enums import ParseMode
 from pyrogram.errors import (
     StickersetInvalid,
     StickersTooMuch,
@@ -20,11 +22,12 @@ from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from AnnieXMedia import app
 from AnnieXMedia.logging import LOGGER
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.files import resize_file_to_sticker_size
-from config import BOT_USERNAME
+from config import BANNED_USERS, BOT_USERNAME
 
-BOT = BOT_USERNAME.lstrip("@").lower()
 _MAX_INPUT_BYTES = 20 * 1024 * 1024
+_KANG_SEM = asyncio.Semaphore(2)
 
 
 def _cs_kwargs(is_anim: bool, is_vid: bool) -> dict:
@@ -45,11 +48,12 @@ def _pack_name(user_id: int, *, animated=False, video=False, index=0) -> str:
     Build a valid short_name:
       user<id>_<type>[ _pack<index> ]_by_<bot>
     """
+    bot_u = (getattr(app, "username", None) or BOT_USERNAME).lstrip("@").lower()
     parts = [f"user{user_id}"]
     parts.append("animated" if animated else "video" if video else "regular")
     if index:
         parts.append(f"pack{index}")
-    parts += ["by", BOT]
+    parts += ["by", bot_u]
     return "_".join(parts)
 
 
@@ -84,11 +88,15 @@ async def _download_checked(msg, dest_path: str) -> str:
     downloaded = await msg.download(dest_path)
     if not downloaded or not os.path.exists(downloaded):
         raise RuntimeError("Failed to download media.")
+    if os.path.getsize(downloaded) > _MAX_INPUT_BYTES:
+        raise ValueError("Downloaded media exceeds 20 MB limit.")
     return downloaded
 
 
 async def _prepare_media(message, tmp_dir: str, notify) -> Tuple[str, str, bool, bool]:
     r = message.reply_to_message
+    if not r or getattr(r, "forum_topic_created", None):
+        raise ValueError("Please reply to a sticker, image, or short video.")
 
     if r.sticker:
         await notify.edit("➣ ᴘʀᴏᴄᴇssɪɴɢ sᴛɪᴄᴋᴇʀ…")
@@ -142,61 +150,63 @@ async def _prepare_media(message, tmp_dir: str, notify) -> Tuple[str, str, bool,
     raise ValueError("unsupported media type")
 
 
-@app.on_message(filters.command("kang") & filters.reply)
+@app.on_message(filters.command("kang") & filters.reply & ~BANNED_USERS)
+@capture_err
 async def kang(client, message):
     if not message.from_user:
-        return await message.reply_text("❌ **This command cannot be used anonymously.**")
+        return await message.reply_text("❌ <b>This command cannot be used anonymously.</b>", parse_mode=ParseMode.HTML)
     notify = await message.reply_text("➣ ᴘʀᴏᴄᴇssɪɴɢ…")
     tmp_dir = tempfile.mkdtemp()
 
     try:
-        _kind, path, is_anim, is_vid = await _prepare_media(message, tmp_dir, notify)
-        uid = message.from_user.id
-        uname = message.from_user.first_name
-        limit = 50 if is_anim or is_vid else 120
+        async with _KANG_SEM:
+            _kind, path, is_anim, is_vid = await _prepare_media(message, tmp_dir, notify)
+            uid = message.from_user.id
+            uname = message.from_user.first_name
+            limit = 50 if is_anim or is_vid else 120
 
-        idx = 0
-        while True:
-            short = _pack_name(uid, animated=is_anim, video=is_vid, index=idx)
-            try:
-                sset = await client.invoke(
-                    raw.functions.messages.GetStickerSet(
-                        stickerset=raw.types.InputStickerSetShortName(short_name=short),
-                        hash=0
+            idx = 0
+            while True:
+                short = _pack_name(uid, animated=is_anim, video=is_vid, index=idx)
+                try:
+                    sset = await client.invoke(
+                        raw.functions.messages.GetStickerSet(
+                            stickerset=raw.types.InputStickerSetShortName(short_name=short),
+                            hash=0
+                        )
                     )
-                )
-                if len(sset.documents) >= limit:
-                    idx += 1
-                    continue
-                break
-            except StickersetInvalid:
-                break
+                    if len(sset.documents) >= limit:
+                        idx += 1
+                        continue
+                    break
+                except StickersetInvalid:
+                    break
 
-        title = _pack_title(uname, animated=is_anim, video=is_vid, index=idx)
+            title = _pack_title(uname, animated=is_anim, video=is_vid, index=idx)
 
-        upload = await client.invoke(
-            raw.functions.messages.UploadMedia(
-                peer=await client.resolve_peer(uid),
-                media=raw.types.InputMediaUploadedDocument(
-                    file=await client.save_file(path),
-                    mime_type=(
-                        "application/x-tgsticker" if is_anim else
-                        "video/webm"         if is_vid  else
-                        "image/png"
-                    ),
-                    attributes=[
-                        raw.types.DocumentAttributeFilename(file_name=os.path.basename(path)),
-                        raw.types.DocumentAttributeSticker(alt="", stickerset=raw.types.InputStickerSetEmpty(), mask=False)
-                    ] + (
-                        [raw.types.DocumentAttributeVideo(duration=0, w=512, h=512, round_message=False, supports_streaming=False)]
-                        if is_vid else []
+            upload = await client.invoke(
+                raw.functions.messages.UploadMedia(
+                    peer=await client.resolve_peer(uid),
+                    media=raw.types.InputMediaUploadedDocument(
+                        file=await client.save_file(path),
+                        mime_type=(
+                            "application/x-tgsticker" if is_anim else
+                            "video/webm" if is_vid else
+                            "image/png"
+                        ),
+                        attributes=[
+                            raw.types.DocumentAttributeFilename(file_name=os.path.basename(path)),
+                            raw.types.DocumentAttributeSticker(alt="", stickerset=raw.types.InputStickerSetEmpty(), mask=False)
+                        ] + (
+                            [raw.types.DocumentAttributeVideo(duration=0, w=512, h=512, round_message=False, supports_streaming=False)]
+                            if is_vid else []
+                        )
                     )
                 )
             )
-        )
         doc = upload.document
 
-        emoji = message.command[1] if len(message.command) > 1 else "🤔"
+        emoji = (message.command[1] if len(message.command) > 1 else "🤔").strip() or "🤔"
 
         try:
             await client.invoke(
@@ -243,22 +253,23 @@ async def kang(client, message):
 
         await notify.edit(
             f"➣ {'ᴄʀᴇᴀᴛᴇᴅ' if created else 'ᴀᴅᴅᴇᴅ ᴛᴏ'} ʏᴏᴜʀ {kind_lbl} ᴘᴀᴄᴋ!\n"
-            f"ᴘᴀᴄᴋ: {title}\n"
-            f"ᴄᴏᴜɴᴛ: {count}\n"
-            f"ᴇᴍᴏᴊɪ: {emoji}",
+            f"ᴘᴀᴄᴋ: <b>{html.escape(title)}</b>\n"
+            f"ᴄᴏᴜɴᴛ: <code>{count}</code>\n"
+            f"ᴇᴍᴏᴊɪ: {html.escape(emoji)}",
+            parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(
                 [[InlineKeyboardButton("ᴏᴘᴇɴ ᴘᴀᴄᴋ", url=f"https://t.me/addstickers/{short}")]]
             )
         )
 
     except FloodWait as e:
-        await notify.edit(f"flood wait – retry in {e.value}s")
+        await notify.edit(f"flood wait – retry in {int(e.value)}s")
     except (StickerEmojiInvalid, PeerIdInvalid, FileReferenceExpired, RPCError) as err:
-        await notify.edit(f"error: {err}")
+        await notify.edit(f"error: <code>{html.escape(str(err))}</code>", parse_mode=ParseMode.HTML)
     except ValueError as err:
-        await notify.edit(f"error: {err}")
+        await notify.edit(f"error: <code>{html.escape(str(err))}</code>", parse_mode=ParseMode.HTML)
     except Exception as err:
         LOGGER(__name__).exception("Kang failed")
-        await notify.edit(f"unexpected error: {err}")
+        await notify.edit(f"unexpected error: <code>{html.escape(str(err))}</code>", parse_mode=ParseMode.HTML)
     finally:
         await asyncio.to_thread(shutil.rmtree, tmp_dir, True)

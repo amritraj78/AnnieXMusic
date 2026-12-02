@@ -1,25 +1,36 @@
 # Authored By Certified Coders © 2025
+import html
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.font_styles import Fonts
 from AnnieXMedia import app
+from config import BANNED_USERS
 
 
-@app.on_message(filters.command(["font", "fonts"]))
+@app.on_message(filters.command(["font", "fonts"]) & ~BANNED_USERS)
+@capture_err
 async def style_buttons(c, m, cb=False):
     if cb:
         if not m.message:
             return await m.answer()
-        message = m.message
-        text = (message.text or "").replace("`", "")
     else:
-        if len(m.command) < 2:
-            return await m.reply("❌ Please provide text to style.\n\nExample: `/font Hello World!`")
-        message = m
+        replied_txt = (
+            (m.reply_to_message.text or m.reply_to_message.caption)
+            if m.reply_to_message and not getattr(m.reply_to_message, "forum_topic_created", None)
+            else None
+        )
         parts = (m.text or m.caption or "").split(None, 1)
-        if len(parts) < 2:
-            return await m.reply("❌ Please provide text to style.\n\nExample: `/font Hello World!`")
-        text = parts[1][:1500].replace("`", "'")
+        if len(parts) >= 2 and parts[1].strip():
+            text = parts[1].strip()[:1500]
+        elif replied_txt and replied_txt.strip():
+            text = replied_txt.strip()[:1500]
+        else:
+            return await m.reply(
+                "❌ Please provide text to style.\n\nExample: <code>/font Hello World!</code>",
+                parse_mode=ParseMode.HTML,
+            )
 
     buttons = [
         [
@@ -66,11 +77,16 @@ async def style_buttons(c, m, cb=False):
         except Exception:
             pass
     else:
-        await m.reply_text(f"`{text}`", reply_markup=InlineKeyboardMarkup(buttons))
+        await m.reply_text(
+            f"<code>{html.escape(text)}</code>",
+            reply_markup=InlineKeyboardMarkup(buttons),
+            parse_mode=ParseMode.HTML,
+        )
 
 
 
-@app.on_callback_query(filters.regex("^nxt"))
+@app.on_callback_query(filters.regex("^nxt") & ~BANNED_USERS)
+@capture_err
 async def nxt(c, m):
     if not m.message:
         return await m.answer()
@@ -116,7 +132,8 @@ async def nxt(c, m):
     else:
         await style_buttons(c, m, cb=True)
 
-@app.on_callback_query(filters.regex(r"^style\+"))
+@app.on_callback_query(filters.regex(r"^style\+") & ~BANNED_USERS)
+@capture_err
 async def style(c, m):
     if not m.message or "+" not in (m.data or ""):
         return await m.answer()
@@ -171,24 +188,33 @@ async def style(c, m):
 
     text = None
     replied = m.message.reply_to_message
-    replied_txt = (replied.text or replied.caption) if replied else None
+    replied_txt = (
+        (replied.text or replied.caption)
+        if replied and not getattr(replied, "forum_topic_created", None)
+        else None
+    )
     if replied_txt:
         parts = replied_txt.split(None, 1)
         text = parts[1] if len(parts) > 1 and replied_txt.startswith(("/", ".")) else replied_txt
     elif m.message.text or m.message.caption:
-        text = (m.message.text or m.message.caption or "").replace("`", "")
+        text = m.message.text or m.message.caption or ""
 
     if not text:
         return await m.message.reply("❌ No text found to stylize.")
 
-    stylized = cls(text)[:3900].replace("`", "'")
+    stylized = cls(text)[:3900]
     try:
-        await m.message.edit_text(f"`{stylized}`", reply_markup=m.message.reply_markup)
+        await m.message.edit_text(
+            f"<code>{html.escape(stylized)}</code>",
+            reply_markup=m.message.reply_markup,
+            parse_mode=ParseMode.HTML,
+        )
     except Exception:
         pass
 
 
-@app.on_callback_query(filters.regex("^close_reply$"))
+@app.on_callback_query(filters.regex("^close_reply$") & ~BANNED_USERS)
+@capture_err
 async def close_reply_cb(c, m):
     if m.message:
         try:

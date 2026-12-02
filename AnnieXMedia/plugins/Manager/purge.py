@@ -1,13 +1,15 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 from pyrogram import Client, filters
-from pyrogram.enums import ChatType
+from pyrogram.enums import ChatType, ParseMode
 from pyrogram.errors import MessageDeleteForbidden, RPCError, FloodWait
 from pyrogram.types import Message
 
 from AnnieXMedia import app
-from AnnieXMedia.utils.admin_filters import admin_filter
+from AnnieXMedia.utils.decorator import admin_required, bot_can_del
+from AnnieXMedia.utils.errors import capture_err
 
 _ALLOWED_PURGE_CHATS = (ChatType.SUPERGROUP, ChatType.FORUM)
 _MAX_PURGE_RANGE = 2000
@@ -32,24 +34,26 @@ async def _run_purge_range(app: Client, msg: Message, silent: bool = False):
             except FloodWait as e:
                 await asyncio.sleep(min(int(e.value), 60))
                 await app.delete_messages(chat_id=msg.chat.id, message_ids=plist, revoke=True)
-        try:
+        with contextlib.suppress(Exception):
             await msg.delete()
-        except Exception:
-            pass
         if not silent:
             confirm = await app.send_message(chat_id=msg.chat.id, text=f"✅ | **ᴅᴇʟᴇᴛᴇᴅ `{total}` ᴍᴇssᴀɢᴇs.**")
             await asyncio.sleep(3)
-            try:
+            with contextlib.suppress(Exception):
                 await confirm.delete()
-            except Exception:
-                pass
     except MessageDeleteForbidden:
         await msg.reply("**ɪ ᴄᴀɴ'ᴛ ᴅᴇʟᴇᴛᴇ ᴍᴇssᴀɢᴇs ɪɴ ᴛʜɪs ᴄʜᴀᴛ. ᴍᴀʏ ʙᴇ ᴛᴏᴏ ᴏʟᴅ ᴏʀ ɴᴏ ʀɪɢʜᴛs.**")
     except RPCError as e:
-        await msg.reply(f"**ᴇʀʀᴏʀ ᴏᴄᴄᴜʀʀᴇᴅ:**\n<code>{html.escape(str(e))}</code>")
+        await msg.reply(
+            f"<b>ᴇʀʀᴏʀ ᴏᴄᴄᴜʀʀᴇᴅ:</b>\n<code>{html.escape(str(e))}</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
 
-@app.on_message(filters.command("purge") & admin_filter)
+@app.on_message(filters.command("purge") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
+@bot_can_del
+@admin_required("can_delete_messages")
 async def purge(app: Client, msg: Message):
     if msg.chat.type not in _ALLOWED_PURGE_CHATS:
         return await msg.reply("**ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇssᴀɢᴇs ɪɴ ᴀ ʙᴀsɪᴄ ɢʀᴏᴜᴘ. ᴘʟᴇᴀsᴇ ᴄᴏɴᴠᴇʀᴛ ɪᴛ ᴛᴏ ᴀ sᴜᴘᴇʀɢʀᴏᴜᴘ.**")
@@ -60,7 +64,10 @@ async def purge(app: Client, msg: Message):
     await _run_purge_range(app, msg, silent=False)
 
 
-@app.on_message(filters.command("spurge") & admin_filter)
+@app.on_message(filters.command("spurge") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
+@bot_can_del
+@admin_required("can_delete_messages")
 async def spurge(app: Client, msg: Message):
     if msg.chat.type not in _ALLOWED_PURGE_CHATS:
         return await msg.reply("**ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇssᴀɢᴇs ɪɴ ᴀ ʙᴀsɪᴄ ɢʀᴏᴜᴘ. ᴘʟᴇᴀsᴇ ᴄᴏɴᴠᴇʀᴛ ɪᴛ ᴛᴏ ᴀ sᴜᴘᴇʀɢʀᴏᴜᴘ.**")
@@ -71,7 +78,10 @@ async def spurge(app: Client, msg: Message):
     await _run_purge_range(app, msg, silent=True)
 
 
-@app.on_message(filters.command("del") & admin_filter)
+@app.on_message(filters.command("del") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
+@bot_can_del
+@admin_required("can_delete_messages")
 async def del_msg(app: Client, msg: Message):
     if msg.chat.type not in _ALLOWED_PURGE_CHATS:
         return await msg.reply("**ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇssᴀɢᴇs ɪɴ ᴀ ʙᴀsɪᴄ ɢʀᴏᴜᴘ.**")
@@ -79,10 +89,17 @@ async def del_msg(app: Client, msg: Message):
     if not msg.reply_to_message:
         return await msg.reply("**ᴡʜᴀᴛ ᴅᴏ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴅᴇʟᴇᴛᴇ?**")
 
+    target_id = msg.reply_to_message.id
     try:
-        await msg.delete()
-        await app.delete_messages(chat_id=msg.chat.id, message_ids=msg.reply_to_message.id)
-    except FloodWait as e:
-        await asyncio.sleep(min(int(e.value), 60))
+        try:
+            await app.delete_messages(chat_id=msg.chat.id, message_ids=[target_id, msg.id])
+        except FloodWait as e:
+            await asyncio.sleep(min(int(e.value), 60))
+            await app.delete_messages(chat_id=msg.chat.id, message_ids=[target_id, msg.id])
+    except MessageDeleteForbidden:
+        await msg.reply("**ɪ ᴄᴀɴ'ᴛ ᴅᴇʟᴇᴛᴇ ᴛʜᴀᴛ ᴍᴇssᴀɢᴇ (ᴛᴏᴏ ᴏʟᴅ ᴏʀ ʟᴀᴄᴋ ʀɪɢʜᴛs).**")
     except Exception as e:
-        await msg.reply(f"**ғᴀɪʟᴇᴅ ᴛᴏ ᴅᴇʟᴇᴛᴇ ᴍᴇssᴀɢᴇ:**\n<code>{html.escape(str(e))}</code>")
+        await msg.reply(
+            f"<b>ғᴀɪʟᴇᴅ ᴛᴏ ᴅᴇʟᴇᴛᴇ ᴍᴇssᴀɢᴇ:</b>\n<code>{html.escape(str(e))}</code>",
+            parse_mode=ParseMode.HTML,
+        )

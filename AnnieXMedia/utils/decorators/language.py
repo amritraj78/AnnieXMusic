@@ -1,4 +1,6 @@
 # Authored By Certified Coders © 2025
+import html
+from pyrogram.enums import ParseMode
 from pyrogram.types import LinkPreviewOptions
 from AnnieXMedia import app
 from config import SUPPORT_CHAT
@@ -12,7 +14,8 @@ def language(mystic):
         if await is_maintenance() is False:
             if not message.from_user or message.from_user.id not in SUDOERS:
                 return await message.reply_text(
-                    text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={SUPPORT_CHAT}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
+                    text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={html.escape(SUPPORT_CHAT)}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
+                    parse_mode=ParseMode.HTML,
                     link_preview_options=LinkPreviewOptions(is_disabled=True),
                 )
         try:
@@ -34,12 +37,17 @@ def languageCB(mystic):
     async def wrapper(_, CallbackQuery, **kwargs):
         if await is_maintenance() is False:
             if not CallbackQuery.from_user or CallbackQuery.from_user.id not in SUDOERS:
+                bot_label = getattr(app, "name", None) or "Bot"
                 return await CallbackQuery.answer(
-                    f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
+                    f"{bot_label} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
                     show_alert=True,
                 )
         try:
-            chat_id = CallbackQuery.message.chat.id if CallbackQuery.message else 0
+            chat_id = (
+                CallbackQuery.message.chat.id
+                if CallbackQuery.message and CallbackQuery.message.chat
+                else (CallbackQuery.from_user.id if CallbackQuery.from_user else 0)
+            )
             language = await get_lang(chat_id)
             language = get_string(language)
         except Exception:

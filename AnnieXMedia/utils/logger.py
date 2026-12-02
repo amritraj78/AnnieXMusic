@@ -3,6 +3,7 @@ import html
 from pyrogram.enums import ParseMode
 
 from AnnieXMedia import app
+from AnnieXMedia.core.security import redact_secrets
 from AnnieXMedia.utils.database import is_on_off
 from config import LOGGER_ID
 
@@ -44,7 +45,7 @@ async def play_logs(message, streamtype, query: str = None):
 <b>ɴᴀᴍᴇ :</b> {user_mention}
 <b>ᴜsᴇʀɴᴀᴍᴇ :</b> {user_username}
 
-<b>ǫᴜᴇʀʏ :</b> {html.escape(str(query)[:500])}
+<b>ǫᴜᴇʀʏ :</b> {html.escape(redact_secrets(str(query))[:500])}
 <b>sᴛʀᴇᴀᴍᴛʏᴘᴇ :</b> {html.escape(str(streamtype))}"""
         if message.chat.id != LOGGER_ID:
             try:

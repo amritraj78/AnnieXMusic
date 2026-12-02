@@ -1,12 +1,15 @@
 # Authored By Certified Coders © 2025
 import asyncio
 import contextlib
+import html
+import re
 import time
 from typing import Dict, Tuple
 
-from pyrogram.enums import ChatMemberStatus
+from pyrogram.enums import ChatMemberStatus, ParseMode
 from pyrogram.errors import (
     ChatAdminRequired,
+    FloodWait,
     InviteHashExpired,
     InviteRequestSent,
     PeerIdInvalid,
@@ -28,6 +31,7 @@ from AnnieXMedia.utils.database import (
     is_active_chat,
     is_maintenance,
 )
+from AnnieXMedia.utils.decorators.admins import _ensure_adminlist
 from AnnieXMedia.utils.inline import botplaylist_markup
 
 # Cache for invite links per chat and lightweight per-user cooldown
@@ -66,7 +70,8 @@ def PlayWrapper(command):
         if await is_maintenance() is False:
             if not message.from_user or message.from_user.id not in SUDOERS:
                 return await message.reply_text(
-                    text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={SUPPORT_CHAT}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
+                    text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={html.escape(SUPPORT_CHAT)}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
+                    parse_mode=ParseMode.HTML,
                     link_preview_options=LinkPreviewOptions(is_disabled=True),
                 )
 
@@ -138,7 +143,7 @@ def PlayWrapper(command):
         if playty != "Everyone":
             uid = message.from_user.id if message.from_user else 0
             if uid not in SUDOERS:
-                admins = adminlist.get(message.chat.id)
+                admins = await _ensure_adminlist(message.chat.id)
                 if not admins:
                     return await message.reply_text(_["admin_13"])
                 elif uid not in admins:
@@ -149,7 +154,7 @@ def PlayWrapper(command):
         if cmd_name[0] == "v":
             video = True
         else:
-            if "-v" in msg_raw:
+            if re.search(r"(?:^|\s)-v(?:\s|$)", msg_raw):
                 video = True
             else:
                 video = True if len(cmd_name) > 1 and cmd_name[1] == "v" else None
@@ -163,25 +168,36 @@ def PlayWrapper(command):
 
         if not await is_active_chat(chat_id):
             userbot = await get_assistant(chat_id)
-            if not userbot or not getattr(userbot, "id", None):
+            if not userbot:
                 return await message.reply_text(_["call_1"])
-            if not getattr(userbot, "is_connected", True):
+            if not getattr(userbot, "is_connected", True) or not getattr(userbot, "id", None):
                 with contextlib.suppress(Exception):
-                    await asyncio.wait_for(userbot.connect(), timeout=10.0)
+                    if not getattr(userbot, "is_initialized", False):
+                        await asyncio.wait_for(userbot.start(), timeout=15.0)
+                    else:
+                        await asyncio.wait_for(userbot.connect(), timeout=10.0)
+            if not getattr(userbot, "id", None):
+                return await message.reply_text(_["call_1"])
             try:
                 try:
                     member = await app.get_chat_member(chat_id, userbot.id)
                 except ChatAdminRequired:
                     return await message.reply_text(_["call_1"])
 
+                if member.status == ChatMemberStatus.LEFT or (
+                    member.status == ChatMemberStatus.RESTRICTED
+                    and getattr(member, "is_member", True) is False
+                ):
+                    raise UserNotParticipant
                 if member.status in (
                     ChatMemberStatus.BANNED,
                     ChatMemberStatus.RESTRICTED,
                 ):
                     return await message.reply_text(
                         _["call_2"].format(
-                            app.mention, userbot.id, userbot.name, userbot.username
+                            app.mention, userbot.id, html.escape(str(userbot.name or "")), userbot.username
                         ),
+                        parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(
                             [
                                 [
@@ -224,11 +240,19 @@ def PlayWrapper(command):
                     invitelink = invitelink.replace(
                         "https://t.me/+", "https://t.me/joinchat/"
                     )
+                if not invitelink:
+                    return await message.reply_text(_["call_1"])
 
                 myu = await message.reply_text(_["call_4"].format(app.mention))
                 try:
                     await asyncio.sleep(1)
                     await userbot.join_chat(invitelink)
+                except FloodWait as fw:
+                    with contextlib.suppress(Exception):
+                        await myu.delete()
+                    return await message.reply_text(
+                        _["call_3"].format(app.mention, f"FloodWait ({getattr(fw, 'value', '?')}s)")
+                    )
                 except InviteHashExpired:
                     if chat_id in links:
                         del links[chat_id]

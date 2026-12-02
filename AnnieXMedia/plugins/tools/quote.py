@@ -1,12 +1,16 @@
 # Authored By Certified Coders © 2025
 import asyncio
 import contextlib
+import html
 from io import BytesIO
 import aiohttp
 from pyrogram import Client, filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 from AnnieXMedia import app
 from AnnieXMedia.utils.downloader import get_http_session
+from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 _QUOTE_HEADERS = {
     "Accept-Language": "id-ID",
@@ -250,8 +254,11 @@ def isArgInt(txt) -> list:
         return [False, 0]
 
 # ---------------------------------------------------------------------------------------------------
-@app.on_message(filters.command("q") & filters.reply)
+@app.on_message(filters.command("q") & filters.reply & ~BANNED_USERS)
+@capture_err
 async def msg_quotly_cmd(self: Client, ctx: Message):
+    if not ctx.reply_to_message or getattr(ctx.reply_to_message, "forum_topic_created", None):
+        return await ctx.reply_text("❌ Reply to a message to quote it.")
     args = (ctx.text or ctx.caption or "").split()[1:]
 
     is_reply = False
@@ -288,22 +295,29 @@ async def msg_quotly_cmd(self: Client, ctx: Message):
                     message_ids=message_ids,
                     replies=-1,
                 )
-                if not i.empty and not i.media
+                if i and not getattr(i, "empty", False) and not getattr(i, "media", None)
             ]
         if not messages:
             await processing_msg.delete()
             return await ctx.reply_text("❌ No text messages found to quote.")
     except Exception:
-        await processing_msg.delete()
+        with contextlib.suppress(Exception):
+            await processing_msg.delete()
         return await ctx.reply_text("🤷🏻‍♂️")
+    bio_sticker = None
     try:
         make_quotly = await pyrogram_to_quotly(messages, is_reply=is_reply)
         bio_sticker = BytesIO(make_quotly)
         bio_sticker.name = "misskatyquote_sticker.webp"
         await ctx.reply_sticker(bio_sticker)
     except Exception as e:
-        await ctx.reply_text(f"ERROR: {e}")
+        await ctx.reply_text(
+            f"ERROR: <code>{html.escape(str(e))}</code>",
+            parse_mode=ParseMode.HTML,
+        )
     finally:
+        if bio_sticker is not None:
+            bio_sticker.close()
         with contextlib.suppress(Exception):
             await processing_msg.delete()
 # ---------------------------------------------------------------------------------

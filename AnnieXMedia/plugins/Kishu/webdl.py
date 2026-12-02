@@ -5,9 +5,12 @@ import html
 import os
 import aiofiles
 from pyrogram import Client, filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 from AnnieXMedia import app
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.security import fetch_url_limited, redact_secrets
+from config import BANNED_USERS
 
 MAX_BODY_BYTES = 5 * 1024 * 1024  # 5 MB limit for 512MB RAM container safety
 
@@ -38,11 +41,13 @@ async def download_website(url: str) -> str:
         return f"❌ An error occurred: {redact_secrets(str(e))}"
 
 
-@app.on_message(filters.command("webdl"))
+@app.on_message(filters.command("webdl") & ~BANNED_USERS)
+@capture_err
 async def web_download(client: Client, message: Message):
     if len(message.command) < 2:
         return await message.reply_text(
             "❌ Please enter a valid URL.\n\nExample: <code>/webdl https://example.com</code>",
+            parse_mode=ParseMode.HTML,
         )
 
     url = message.command[1].strip()
@@ -54,7 +59,11 @@ async def web_download(client: Client, message: Message):
 
     if source_code.startswith("❌"):
         with contextlib.suppress(Exception):
-            return await status_msg.edit_text(html.escape(source_code))
+            return await status_msg.edit_text(html.escape(source_code), parse_mode=ParseMode.HTML)
+        return
+    if not source_code.strip():
+        with contextlib.suppress(Exception):
+            return await status_msg.edit_text("⚠️ Website returned an empty response body.")
         return
 
     os.makedirs("cache", exist_ok=True)
@@ -67,11 +76,15 @@ async def web_download(client: Client, message: Message):
         await message.reply_document(
             document=file_path,
             caption=f"📄 Source code of: <code>{safe_url}</code>",
+            parse_mode=ParseMode.HTML,
         )
     except Exception as e:
         safe_err = html.escape(redact_secrets(str(e)))
         with contextlib.suppress(Exception):
-            await message.reply_text(f"❌ Failed to send the file: <code>{safe_err}</code>")
+            await message.reply_text(
+                f"❌ Failed to send the file: <code>{safe_err}</code>",
+                parse_mode=ParseMode.HTML,
+            )
     finally:
         if os.path.exists(file_path):
             try:

@@ -46,13 +46,13 @@ class RessoAPI:
             data = await asyncio.wait_for(VideosSearch(title, limit=1).next(), timeout=10.0)
         except Exception:
             return None, None
-        search_res = data.get("result") or []
+        search_res = (data or {}).get("result") or [] if isinstance(data, dict) else []
         if not search_res:
             return None, None
 
         result = search_res[0]
         thumbs = result.get("thumbnails") or []
-        thumb_url = thumbs[0].get("url", "").split("?")[0] if thumbs else ""
+        thumb_url = (thumbs[0].get("url", "") if thumbs and isinstance(thumbs[0], dict) else "").split("?")[0]
         track_details = {
             "title": result.get("title", ""),
             "link": result.get("link", ""),

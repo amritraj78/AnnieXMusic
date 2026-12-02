@@ -5,10 +5,12 @@ import html
 import sys
 import traceback
 import os
+import uuid
 from functools import wraps
 from datetime import datetime
 
 import aiofiles
+from pyrogram.enums import ParseMode
 from pyrogram.errors import FloodWait, MessageNotModified
 from pyrogram.errors.exceptions.forbidden_403 import ChatWriteForbidden
 
@@ -30,18 +32,27 @@ async def send_large_error(text: str, caption: str, filename: str):
     try:
         paste_url = await ANNIEBIN(clean_text)
         if paste_url:
-            await app.send_message(LOGGER_ID, f"{caption}\n\n🔗 Paste: {paste_url}")
+            await app.send_message(
+                LOGGER_ID,
+                f"{caption}\n\n🔗 Paste: {html.escape(paste_url)}",
+                parse_mode=ParseMode.HTML,
+            )
             return
     except Exception:
         pass
 
     safe_name = os.path.basename(filename or "error_log")
-    path = os.path.join("cache", f"{safe_name}.txt")
+    path = os.path.join("cache", f"{safe_name}_{uuid.uuid4().hex[:6]}.txt")
     try:
         await asyncio.to_thread(os.makedirs, "cache", exist_ok=True)
         async with aiofiles.open(path, "w", encoding="utf-8") as f:
             await f.write(clean_text)
-        await app.send_document(LOGGER_ID, path, caption="❌ Error Log (Fallback)")
+        await app.send_document(
+            LOGGER_ID,
+            path,
+            caption=caption[:1024] or "❌ Error Log (Fallback)",
+            parse_mode=ParseMode.HTML,
+        )
     except Exception:
         pass
     finally:
@@ -92,7 +103,7 @@ async def handle_trace(err, tb, label, filename, extras=None):
         await send_large_error(clean_tb, caption.split("\n\n")[0], filename)
     else:
         try:
-            await app.send_message(LOGGER_ID, caption)
+            await app.send_message(LOGGER_ID, caption, parse_mode=ParseMode.HTML)
         except Exception:
             pass
 
@@ -110,7 +121,10 @@ async def log_ignored_error(err, tb, label, extras=None):
         "------------------------------------------\n"
     ]
     try:
-        mode = "w" if (os.path.exists(DEBUG_LOG_FILE) and os.path.getsize(DEBUG_LOG_FILE) > MAX_DEBUG_LOG_BYTES) else "a"
+        def _is_oversized() -> bool:
+            return os.path.exists(DEBUG_LOG_FILE) and os.path.getsize(DEBUG_LOG_FILE) > MAX_DEBUG_LOG_BYTES
+
+        mode = "w" if await asyncio.to_thread(_is_oversized) else "a"
         async with aiofiles.open(DEBUG_LOG_FILE, mode, encoding="utf-8") as log:
             await log.write("\n".join(lines))
     except OSError:
@@ -211,6 +225,14 @@ def capture_internal_err(func):
         except Exception as err:
             tb = "".join(traceback.format_exception(*sys.exc_info()))
             extras = {"Function": func.__name__}
+            cid = kwargs.get("chat_id")
+            if cid is None:
+                for a in args:
+                    if isinstance(a, int) and not isinstance(a, bool) and a < 0:
+                        cid = a
+                        break
+            if isinstance(cid, int):
+                extras["Chat ID"] = cid
             filename = f"internal_error_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
             await handle_trace(err, tb, "Internal Error", filename, extras)
             raise err

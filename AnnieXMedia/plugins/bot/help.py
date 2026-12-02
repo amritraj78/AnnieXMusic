@@ -3,6 +3,7 @@ import re
 from typing import Union
 
 from pyrogram import Client, filters, types
+from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardMarkup, LinkPreviewOptions, Message
 
 from AnnieXMedia import app
@@ -30,18 +31,29 @@ async def _safe_help_edit(cb: types.CallbackQuery, text: str, reply_markup=None)
     msg = cb.message
     if msg and (msg.photo or msg.video):
         try:
-            return await cb.edit_message_caption(caption=text[:1024], reply_markup=reply_markup)
+            cap_txt = text if len(text) <= 1024 else text[:1000].rsplit("\n", 1)[0]
+            return await cb.edit_message_caption(
+                caption=cap_txt,
+                parse_mode=ParseMode.HTML,
+                reply_markup=reply_markup,
+            )
         except Exception:
             pass
     try:
         return await cb.edit_message_text(
             text=text[:4096],
+            parse_mode=ParseMode.HTML,
             reply_markup=reply_markup,
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
     except Exception:
         try:
-            return await cb.edit_message_caption(caption=text[:1024], reply_markup=reply_markup)
+            cap_txt = text if len(text) <= 1024 else text[:1000].rsplit("\n", 1)[0]
+            return await cb.edit_message_caption(
+                caption=cap_txt,
+                parse_mode=ParseMode.HTML,
+                reply_markup=reply_markup,
+            )
         except Exception:
             pass
 

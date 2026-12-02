@@ -28,7 +28,9 @@ _SECRET_PATTERNS = (
     re.compile(r"(mongodb(?:\+srv)?://[^:\s]+:)([^@\s]+)(@)", re.I),
     re.compile(r"(https?://[^:\s/]+:)([^@\s]+)(@)", re.I),
     re.compile(r"\b(\d{8,12}:[A-Za-z0-9_-]{30,50})\b"),
-    re.compile(r"([?&](?:api|api_key|token|access_key|key|secret)=)([^&\s]+)", re.I),
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,255}\b"),
+    re.compile(r"(Authorization:\s*(?:Bearer|Basic)\s+)(\S+)", re.I),
+    re.compile(r"([?&](?:api|api_key|apiKey|token|access_key|key|secret)=)([^&\s]+)", re.I),
 )
 
 
@@ -54,7 +56,7 @@ def _resolve_safe_host(url: str) -> Tuple[bool, Optional[str], Optional[str]]:
     except Exception:
         return False, None, None
 
-    if parsed.scheme not in ("http", "https"):
+    if parsed.scheme not in ("http", "https") or parsed.username or parsed.password:
         return False, None, None
     host = parsed.hostname
     if not host:
@@ -112,6 +114,7 @@ async def fetch_url_limited(
     Returns (ok, status_or_0, final_url_or_err, body_bytes).
     """
     current_url = (url or "").strip()
+    initial_netloc = urlparse(current_url).netloc.lower()
     req_headers = dict(headers or {})
     import httpx
 
@@ -124,16 +127,20 @@ async def fetch_url_limited(
                 return False, 0, "Invalid or restricted URL (private/internal address blocked).", b""
 
             # Pin HTTP connection IP directly for HTTP to neutralize DNS rebinding TOCTOU;
-            # HTTPS keeps SNI hostname while closing immediately on redirect.
+            # HTTPS keeps SNI hostname while stripping auth headers on cross-origin redirects.
             parsed = urlparse(current_url)
             target_url = current_url
             hop_headers = dict(req_headers)
+            if parsed.netloc.lower() != initial_netloc:
+                for h in list(hop_headers.keys()):
+                    if h.lower() in ("authorization", "cookie", "x-api-key"):
+                        hop_headers.pop(h, None)
             if parsed.scheme == "http":
                 ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
                 port_part = f":{parsed.port}" if parsed.port else ""
                 netloc = f"{ip_host}{port_part}"
                 target_url = parsed._replace(netloc=netloc).geturl()
-                hop_headers["Host"] = parsed.netloc
+                hop_headers["Host"] = f"{parsed.hostname}{port_part}"
 
             try:
                 method = "HEAD" if head_only_redirects else "GET"

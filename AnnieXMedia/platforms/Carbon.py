@@ -78,7 +78,7 @@ class CarbonAPI:
             raise UnableToFetchCarbon("Invalid cache destination.")
 
         last_exc = None
-        for _ in range(2):
+        for attempt in range(2):
             try:
                 async with session.post(
                     url,
@@ -87,8 +87,13 @@ class CarbonAPI:
                     headers={"Content-Type": "application/json", "User-Agent": "AnnieXMusic/CarbonClient"},
                 ) as resp:
                     if resp.status != 200:
-                        body = await resp.text()
-                        raise UnableToFetchCarbon(f"Carbon API error {resp.status}: {body[:200]}")
+                        raw_err = await resp.content.read(1024)
+                        err_txt = raw_err.decode("utf-8", errors="ignore")
+                        if resp.status in (429, 500, 502, 503, 504) and attempt == 0:
+                            last_exc = UnableToFetchCarbon(f"Carbon API error {resp.status}: {err_txt[:200]}")
+                            await asyncio.sleep(1.0)
+                            continue
+                        raise UnableToFetchCarbon(f"Carbon API error {resp.status}: {err_txt[:200]}")
                     chunks = []
                     total = 0
                     async for chunk in resp.content.iter_chunked(65536):
@@ -97,7 +102,13 @@ class CarbonAPI:
                             raise UnableToFetchCarbon("Carbon image exceeded safety size limit.")
                         chunks.append(chunk)
                     data = b"".join(chunks)
-                    await asyncio.to_thread(out.write_bytes, data)
+
+                    def _atomic_write():
+                        tmp = out.with_suffix(".tmp")
+                        tmp.write_bytes(data)
+                        tmp.replace(out)
+
+                    await asyncio.to_thread(_atomic_write)
                     return str(out)
             except (client_exceptions.ClientError, asyncio.TimeoutError, OSError) as e:
                 last_exc = e

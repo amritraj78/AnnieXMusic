@@ -1,6 +1,7 @@
 # Authored By Certified Coders © 2025
 import asyncio
 import html
+from pyrogram.enums import ParseMode
 from pyrogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -26,7 +27,7 @@ async def inline_query_handler(client, query):
         try:
             a = VideosSearch(text, limit=20)
             data = await asyncio.wait_for(a.next(), timeout=10.0)
-            result = data.get("result", [])
+            result = (data or {}).get("result", []) if isinstance(data, dict) else []
         except Exception:
             result = []
 
@@ -51,9 +52,15 @@ async def inline_query_handler(client, query):
             channel_info = item.get("channel")
             if not isinstance(channel_info, dict):
                 channel_info = {}
-            channellink = channel_info.get("link") or "https://youtube.com"
+            channellink = str(channel_info.get("link") or "https://youtube.com")
+            if not channellink.startswith(("http://", "https://")):
+                channellink = "https://youtube.com"
             channel = channel_info.get("name") or "YouTube"
-            link = item.get("link") or "https://youtube.com"
+            link = str(item.get("link") or "https://youtube.com")
+            if not link.startswith(("http://", "https://")):
+                link = "https://youtube.com"
+            if not thumbnail.startswith(("http://", "https://")):
+                thumbnail = "https://telegra.ph/file/58afe55fee5ae99d6901b.jpg"
             published = item.get("publishedTime") or "Unknown"
             description = f"{views} | {duration} ᴍɪɴᴜᴛᴇs | {channel}  | {published}"
             buttons = InlineKeyboardMarkup(
@@ -83,6 +90,7 @@ async def inline_query_handler(client, query):
                     thumb_url=thumbnail,
                     description=description,
                     caption=searched_text,
+                    parse_mode=ParseMode.HTML,
                     reply_markup=buttons,
                 )
             )

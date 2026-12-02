@@ -5,9 +5,11 @@ import os
 import uuid
 from collections import OrderedDict
 from pyrogram import filters, enums
+from pyrogram.enums import ParseMode
 from pyrogram.types import Message, ChatMemberUpdated, InlineKeyboardMarkup, InlineKeyboardButton
 from AnnieXMedia import app
 from AnnieXMedia.mongo.welcomedb import is_on, set_state, bump, cool, auto_on
+from AnnieXMedia.utils.errors import capture_err
 
 BG_PATH = "AnnieXMedia/assets/annie/welcome.png"
 FALLBACK_PIC = "AnnieXMedia/assets/upic.png"
@@ -17,15 +19,15 @@ BTN_VIEW = "๏ ᴠɪᴇᴡ ɴᴇᴡ ᴍᴇᴍʙᴇʀ ๏"
 BTN_ADD = "๏ ᴋɪᴅɴᴀᴘ ᴍᴇ ๏"
 
 CAPTION_TXT = """
-**❅────✦ ᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ✦────❅
+<b>❅────✦ ᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ✦────❅
 {chat_title}
 ▰▰▰▰▰▰▰▰▰▰▰▰▰
 ➻ Nᴀᴍᴇ ✧ {mention}
-➻ Iᴅ ✧ `{uid}`
+➻ Iᴅ ✧ <code>{uid}</code>
 ➻ Usᴇʀɴᴀᴍᴇ ✧ @{uname}
 ➻ Tᴏᴛᴀʟ Mᴇᴍʙᴇʀs ✧ {count}
-▰▰▰▰▰▰▰▰▰▰▰▰▰**
-**❅─────✧❅✦❅✧─────❅**
+▰▰▰▰▰▰▰▰▰▰▰▰▰
+❅─────✧❅✦❅✧─────❅</b>
 """
 
 JOIN_THRESHOLD = 20
@@ -87,19 +89,22 @@ async def safe_send(func, *args, **kwargs):
     except Exception:
         return None
 
-@app.on_message(filters.command("welcome") & filters.group)
+@app.on_message(filters.command("welcome") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 async def toggle(client, m: Message):
     if len(m.command) != 2:
         return await m.reply_text("**Usage:**\n⦿/welcome [on|off]\n➤ Annie Special Welcome.....")
-    user_id = m.from_user.id if m.from_user else (m.sender_chat.id if m.sender_chat else None)
-    if not user_id:
-        return
-    try:
-        u = await client.get_chat_member(m.chat.id, user_id)
-    except Exception:
-        return
-    if u.status not in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
-        return await m.reply_text("**sᴏʀʀʏ ᴏɴʟʏ ᴀᴅᴍɪɴs ᴄᴀɴ ᴄʜᴀɴɢᴇ ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪғɪᴄᴀᴛɪᴏɴ sᴛᴀᴛᴜs!**")
+    is_anon = bool(m.sender_chat and m.chat and m.sender_chat.id == m.chat.id)
+    if not is_anon:
+        user_id = m.from_user.id if m.from_user else None
+        if not user_id:
+            return
+        try:
+            u = await client.get_chat_member(m.chat.id, user_id)
+        except Exception:
+            return
+        if u.status not in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
+            return await m.reply_text("**sᴏʀʀʏ ᴏɴʟʏ ᴀᴅᴍɪɴs ᴄᴀɴ ᴄʜᴀɴɢᴇ ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪғɪᴄᴀᴛɪᴏɴ sᴛᴀᴛᴜs!**")
     flag = m.command[1].lower()
     if flag not in ("on", "off"):
         return await m.reply_text("**Usage:**\n⦿/welcome [on|off]\n➤ Annie Special Welcome.....")
@@ -109,17 +114,37 @@ async def toggle(client, m: Message):
     if flag == "on" and cur:
         return await m.reply_text("**ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪғɪᴄᴀᴛɪᴏɴ ᴀʟʀᴇᴀᴅʏ ᴇɴᴀʙʟᴇᴅ!**")
     await set_state(m.chat.id, flag)
-    await m.reply_text(f"**{'ᴇɴᴀʙʟᴇᴅ' if flag == 'on' else 'ᴅɪsᴀʙʟᴇᴅ'} ᴡᴇʟᴄᴏᴍᴇ ɪɴ {html.escape(m.chat.title or 'Chat')}**")
+    await m.reply_text(
+        f"<b>{'ᴇɴᴀʙʟᴇᴅ' if flag == 'on' else 'ᴅɪsᴀʙʟᴇᴅ'} ᴡᴇʟᴄᴏᴍᴇ ɪɴ {html.escape(m.chat.title or 'Chat')}</b>",
+        parse_mode=ParseMode.HTML,
+    )
 
 @app.on_chat_member_updated(filters.group, group=-3)
+@capture_err
 async def welcome(client, update: ChatMemberUpdated):
     new = update.new_chat_member
     old = update.old_chat_member
     cid = update.chat.id
 
-    if not new or new.status != enums.ChatMemberStatus.MEMBER:
+    was_member = bool(
+        old
+        and (
+            old.status in (enums.ChatMemberStatus.MEMBER, enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
+            or (old.status == enums.ChatMemberStatus.RESTRICTED and getattr(old, "is_member", True))
+        )
+    )
+    is_now_member = bool(
+        new
+        and (
+            new.status == enums.ChatMemberStatus.MEMBER
+            or (new.status == enums.ChatMemberStatus.RESTRICTED and getattr(new, "is_member", True))
+        )
+    )
+    if not is_now_member or was_member:
         return
-    if old and old.status == enums.ChatMemberStatus.MEMBER:
+
+    user = new.user
+    if not user or user.is_bot:
         return
 
     if not hasattr(client, "cached_me"):
@@ -128,6 +153,8 @@ async def welcome(client, update: ChatMemberUpdated):
         except Exception:
             return
     me = client.cached_me
+    if user.id == me.id:
+        return
 
     try:
         await client.get_chat_member(cid, me.id)
@@ -147,9 +174,6 @@ async def welcome(client, update: ChatMemberUpdated):
         await safe_send(client.send_message, cid, f"**ᴍᴀssɪᴠᴇ ᴊᴏɪɴ ᴅᴇᴛᴇᴄᴛᴇᴅ (x{burst}). ᴡᴇʟᴄᴏᴍᴇ ᴍᴇssᴀɢᴇs ᴅɪsᴀʙʟᴇᴅ ғᴏʀ {minutes} ᴍɪɴᴜᴛᴇs.**")
         return
 
-    user = new.user
-    if not user or user.is_bot:
-        return
     file_id = None
     if user.photo and hasattr(user.photo, "big_file_id"):
         file_id = user.photo.big_file_id
@@ -161,9 +185,12 @@ async def welcome(client, update: ChatMemberUpdated):
 
     img = None
     try:
-        img = await asyncio.to_thread(
-            build_pic, avatar, user.first_name or "User", user.id, user.username or "No Username"
-        )
+        try:
+            img = await asyncio.to_thread(
+                build_pic, avatar, user.first_name or "User", user.id, user.username or "No Username"
+            )
+        except Exception:
+            img = FALLBACK_PIC if os.path.isfile(FALLBACK_PIC) else None
 
         members = await safe_send(client.get_chat_members_count, cid) or "?"
 
@@ -174,26 +201,36 @@ async def welcome(client, update: ChatMemberUpdated):
             uname=html.escape(user.username or "No Username"),
             count=members
         )
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton(BTN_VIEW, url=f"tg://openmessage?user_id={user.id}")],
+            [InlineKeyboardButton(BTN_ADD, url=f"https://t.me/{me.username}?startgroup=true")],
+        ])
 
-        sent = await safe_send(
-            client.send_photo,
-            cid,
-            img,
-            caption=caption,
-            reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton(BTN_VIEW, url=f"tg://openmessage?user_id={user.id}")],
-                [InlineKeyboardButton(BTN_ADD, url=f"https://t.me/{me.username}?startgroup=true")],
-            ])
-        )
+        if img:
+            sent = await safe_send(
+                client.send_photo,
+                cid,
+                img,
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+                reply_markup=kb,
+            )
+        else:
+            sent = await safe_send(
+                client.send_message,
+                cid,
+                caption,
+                parse_mode=ParseMode.HTML,
+                reply_markup=kb,
+            )
 
         if sent:
             msgs = last_messages.setdefault(cid, [])
-            msgs.append(sent)
+            msgs.append((cid, sent.id))
             last_messages.move_to_end(cid)
             if len(msgs) > WELCOME_LIMIT:
-                old_msg = msgs.pop(0)
-                if old_msg:
-                    await safe_send(old_msg.delete)
+                old_cid, old_mid = msgs.pop(0)
+                await safe_send(client.delete_messages, old_cid, old_mid)
             while len(last_messages) > MAX_TRACKED_CHATS:
                 last_messages.popitem(last=False)
     finally:

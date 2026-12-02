@@ -1,32 +1,33 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 import os
 import shutil
-import socket
 import sys
 from datetime import datetime
 
 from pyrogram import filters
+from pyrogram.enums import ParseMode
 from pyrogram.types import LinkPreviewOptions
 
 import config
 from AnnieXMedia import app
-from AnnieXMedia.misc import HAPP, SUDOERS
+from AnnieXMedia.misc import HAPP, SUDOERS, is_heroku as _misc_is_heroku
 from AnnieXMedia.utils.database import (
     get_active_chats,
     remove_active_chat,
     remove_active_video_chat,
 )
 from AnnieXMedia.utils.decorators.language import language
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.pastebin import ANNIEBIN
 from AnnieXMedia.utils.security import redact_secrets
 from AnnieXMedia.utils.sys import graceful_shutdown_for_exec
 
 
 async def is_heroku():
-    fqdn = await asyncio.to_thread(socket.getfqdn)
-    return "heroku" in fqdn
+    return _misc_is_heroku()
 
 
 def cleanup_storage():
@@ -55,16 +56,25 @@ def _git_collect_updates(branch: str):
     return remote_url, commits
 
 
-@app.on_message(filters.command(["getlog", "logs", "getlogs"]) & SUDOERS)
+@app.on_message(filters.command(["getlog", "logs", "getlogs"]) & SUDOERS & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @language
 async def log_(client, message, _):
     try:
-        await message.reply_document(document="log.txt")
+        target_chat = (
+            message.chat.id
+            if str(getattr(message.chat, "type", "")).endswith("PRIVATE") or message.chat.id == config.LOGGER_ID
+            else config.OWNER_ID
+        )
+        await app.send_document(chat_id=target_chat, document="log.txt")
+        if target_chat != message.chat.id:
+            await message.reply_text("✅ Logs sent securely to the owner's DM.")
     except Exception:
         await message.reply_text(_["server_1"])
 
 
-@app.on_message(filters.command(["update", "gitpull"]) & SUDOERS)
+@app.on_message(filters.command(["update", "gitpull"]) & SUDOERS & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @language
 async def update_(client, message, _):
     if await is_heroku() and HAPP is None:
@@ -83,10 +93,13 @@ async def update_(client, message, _):
 
     fetch_proc = await asyncio.create_subprocess_exec(
         "git", "fetch", "origin", config.UPSTREAM_BRANCH,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
-    await fetch_proc.communicate()
+    _, fetch_err = await fetch_proc.communicate()
+    if fetch_proc.returncode != 0:
+        err_txt = html.escape(redact_secrets((fetch_err or b"").decode("utf-8", "ignore"))[:250])
+        return await response.edit(f"❌ Git fetch failed:\n<code>{err_txt}</code>", parse_mode=ParseMode.HTML)
 
     repo_url, commits = await asyncio.to_thread(_git_collect_updates, config.UPSTREAM_BRANCH)
     if not commits:
@@ -117,32 +130,50 @@ async def update_(client, message, _):
 
     if len(_final_updates_) > 4096:
         url = await ANNIEBIN(updates)
+        link_html = f"<a href=\"{html.escape(url, quote=True)}\">ᴄʜᴇᴄᴋ ᴜᴩᴅᴀᴛᴇs</a>" if url else "Check git log"
         nrs = await response.edit(
             f"<b>ᴀ ɴᴇᴡ ᴜᴩᴅᴀᴛᴇ ɪs ᴀᴠᴀɪʟᴀʙʟᴇ ғᴏʀ ᴛʜᴇ ʙᴏᴛ !</b>\n\n"
             f"\u2793 ᴩᴜsʜɪɴɢ ᴜᴩᴅᴀᴛᴇs ɴᴏᴡ\n\n"
-            f"<u><b>ᴜᴩᴅᴀᴛᴇs :</b></u>\n\n<a href={url}>ᴄʜᴇᴄᴋ ᴜᴩᴅᴀᴛᴇs</a>"
+            f"<u><b>ᴜᴩᴅᴀᴛᴇs :</b></u>\n\n{link_html}",
+            parse_mode=ParseMode.HTML,
         )
     else:
         nrs = await response.edit(
-            _final_updates_, link_preview_options=LinkPreviewOptions(is_disabled=True)
+            _final_updates_,
+            parse_mode=ParseMode.HTML,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
 
     pull_proc = await asyncio.create_subprocess_exec(
-        "git", "pull",
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
+        "git", "pull", "--ff-only",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
-    await pull_proc.communicate()
+    _, pull_err = await pull_proc.communicate()
+    if pull_proc.returncode != 0:
+        err_txt = html.escape(redact_secrets((pull_err or b"").decode("utf-8", "ignore"))[:300])
+        return await response.edit(f"❌ Git pull failed:\n<code>{err_txt}</code>", parse_mode=ParseMode.HTML)
+
+    comp_proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "compileall", "-q", "AnnieXMedia", "strings", "config.py",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, comp_err = await comp_proc.communicate()
+    if comp_proc.returncode != 0:
+        err_txt = html.escape((comp_err or b"").decode("utf-8", "ignore")[:300])
+        return await response.edit(
+            f"❌ Update aborted (syntax verification failed):\n<code>{err_txt}</code>",
+            parse_mode=ParseMode.HTML,
+        )
 
     try:
         served_chats = await get_active_chats()
         for x in served_chats:
-            try:
-                await app.send_message(chat_id=int(x), text=_["server_8"].format(app.mention))
+            with contextlib.suppress(Exception):
+                await app.send_message(chat_id=int(x), text=_["server_8"].format(app.mention), parse_mode=ParseMode.HTML)
                 await remove_active_chat(x)
                 await remove_active_video_chat(x)
-            except Exception:
-                pass
         await response.edit(f"{nrs.text}\n\n{_['server_7']}")
     except Exception:
         pass
@@ -158,12 +189,14 @@ async def update_(client, message, _):
             return await app.send_message(
                 chat_id=config.LOGGER_ID,
                 text=_["server_10"].format(html.escape(redact_secrets(str(err)))),
+                parse_mode=ParseMode.HTML,
             )
     await graceful_shutdown_for_exec()
     os.execv(sys.executable, [sys.executable, "-m", "AnnieXMedia"])
 
 
-@app.on_message(filters.command(["restart"]) & SUDOERS)
+@app.on_message(filters.command(["restart"]) & SUDOERS & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 async def restart_(_, message):
     response = await message.reply_text("ʀᴇsᴛᴀʀᴛɪɴɢ...")
     ac_chats = await get_active_chats()

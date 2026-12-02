@@ -1,6 +1,7 @@
 # Authored By Certified Coders © 2025
 import asyncio
 import contextlib
+import hashlib
 import html
 import os
 import time
@@ -31,7 +32,9 @@ from AnnieXMedia.utils.database import (
     is_autoend,
     is_autoplay,
     is_music_playing,
+    music_off,
     music_on,
+    mute,
     remove_active_chat,
     remove_active_video_chat,
     set_calls_assistant,
@@ -176,8 +179,10 @@ async def _clear_(chat_id: int) -> None:
         await auto_clean(popped)
     db[chat_id] = []
     autoend.pop(chat_id, None)
+    mute.pop(chat_id, None)
     chat_audio_fx.pop(chat_id, None)
     clear_sleep_timer(chat_id)
+    await music_off(chat_id)
     await remove_active_video_chat(chat_id)
     await remove_active_chat(chat_id)
     await set_loop(chat_id, 0)
@@ -368,33 +373,72 @@ class Call:
         spawn_task(self.play(client, chat_id), name=f"retry_play_{chat_id}")
 
 
+    async def _handle_transition_play_error(
+        self,
+        client,
+        chat_id: int,
+        exc: BaseException,
+        notify_chat_id: int,
+        err_text: str,
+        mystic=None,
+    ) -> None:
+        from AnnieXMedia.core.self_heal import (
+            is_permanent_auth_error,
+            mark_assistant_revoked,
+            report_and_heal_error,
+        )
+
+        LOGGER(__name__).warning(
+            f"Stream transition error in {chat_id}: {_format_call_error(exc)}"
+        )
+        if is_permanent_auth_error(exc):
+            await mark_assistant_revoked(
+                self._slot_index_for(client), exc, source="play_transition"
+            )
+        else:
+            report_and_heal_error(exc, source="play_transition", chat_id=chat_id)
+        if mystic is not None:
+            with contextlib.suppress(Exception):
+                await mystic.edit_text(
+                    err_text,
+                    link_preview_options=LinkPreviewOptions(is_disabled=True),
+                )
+        else:
+            with contextlib.suppress(Exception):
+                await app.send_message(notify_chat_id, text=err_text)
+        return await self._abort_failed_track(client, chat_id)
+
     @capture_internal_err
     async def pause_stream(self, chat_id: int) -> None:
-        assistant = await group_assistant(self, chat_id)
-        if assistant is None:
-            return
-        await assistant.pause(chat_id)
+        async with self._lock_for(chat_id):
+            assistant = await group_assistant(self, chat_id)
+            if assistant is None:
+                return
+            await assistant.pause(chat_id)
 
     @capture_internal_err
     async def resume_stream(self, chat_id: int) -> None:
-        assistant = await group_assistant(self, chat_id)
-        if assistant is None:
-            return
-        await assistant.resume(chat_id)
+        async with self._lock_for(chat_id):
+            assistant = await group_assistant(self, chat_id)
+            if assistant is None:
+                return
+            await assistant.resume(chat_id)
 
     @capture_internal_err
     async def mute_stream(self, chat_id: int) -> None:
-        assistant = await group_assistant(self, chat_id)
-        if assistant is None:
-            return
-        await assistant.mute(chat_id)
+        async with self._lock_for(chat_id):
+            assistant = await group_assistant(self, chat_id)
+            if assistant is None:
+                return
+            await assistant.mute(chat_id)
 
     @capture_internal_err
     async def unmute_stream(self, chat_id: int) -> None:
-        assistant = await group_assistant(self, chat_id)
-        if assistant is None:
-            return
-        await assistant.unmute(chat_id)
+        async with self._lock_for(chat_id):
+            assistant = await group_assistant(self, chat_id)
+            if assistant is None:
+                return
+            await assistant.unmute(chat_id)
 
     @capture_internal_err
     async def stop_stream(self, chat_id: int) -> None:
@@ -448,7 +492,7 @@ class Call:
         assistant = await group_assistant(self, chat_id)
         if assistant is None:
             return []
-        participants = await assistant.get_participants(chat_id)
+        participants = await assistant.get_participants(chat_id) or []
         return [
             p.user_id
             for p in participants
@@ -457,12 +501,16 @@ class Call:
 
     @capture_internal_err
     async def seek_stream(self, chat_id: int, file_path: str, to_seek: str, duration: str, mode: str) -> None:
+        to_s = str(to_seek).strip()
+        dur_s = str(duration).strip()
+        if not to_s or to_s.startswith("-") or not dur_s or dur_s.startswith("-"):
+            raise AssistantErr("Invalid seek bounds.")
         async with self._lock_for(chat_id):
             assistant = await group_assistant(self, chat_id)
             if assistant is None:
                 return
             self._mark_transition(chat_id)
-            ffmpeg_params = f"-ss {to_seek} -to {duration}"
+            ffmpeg_params = f"-ss {to_s} -to {dur_s}"
             is_video = mode == "video"
             stream = dynamic_media_stream(
                 path=file_path,
@@ -485,6 +533,7 @@ class Call:
     ) -> dict[str, Union[str, int, float]]:
         async with self._lock_for(chat_id):
             cur = get_audio_settings(chat_id)
+            prev_cfg = dict(cur)
             new_fx = str(cur["fx"])
             new_vol = int(cur["volume"])
             new_spd = float(cur.get("speed") or 1.0)
@@ -510,12 +559,13 @@ class Call:
                 return {"fx": new_fx, "volume": new_vol, "speed": new_spd}
 
             track = playing[0]
-            file_path = str(track.get("speed_path") or track.get("file") or "")
+            file_path = str(track.get("file") or track.get("speed_path") or "")
             vidid = str(track.get("vidid") or "")
             is_video = str(track.get("streamtype") or "audio") == "video"
             if "live_" in file_path and vidid:
                 n, live_link = await YouTube.video(vidid, True)
                 if n == 0 or not live_link:
+                    chat_audio_fx[chat_id] = prev_cfg
                     raise AssistantErr("Could not reload live stream for audio settings.")
                 file_path = live_link
             elif "vid_" in file_path and is_valid_vidid(vidid):
@@ -523,6 +573,7 @@ class Call:
                     vidid, None, video=is_video, videoid=vidid, title=str(track.get("title") or "")
                 )
                 if not dl_path:
+                    chat_audio_fx[chat_id] = prev_cfg
                     raise AssistantErr("Could not reload stream for audio settings.")
                 file_path = dl_path
                 track["file"] = dl_path
@@ -533,6 +584,14 @@ class Call:
                 return {"fx": new_fx, "volume": new_vol, "speed": new_spd}
 
             played = max(0, int(track.get("played") or 0))
+            if track.get("speed_path") and abs(float(track.get("speed") or 1.0) - 1.0) >= 0.01:
+                played = max(0, int(played * float(track.get("speed") or 1.0)))
+                if track.get("old_dur"):
+                    track["dur"] = track["old_dur"]
+                    track["seconds"] = track.get("old_second", track.get("seconds"))
+                track["speed_path"] = None
+                track["speed"] = 1.0
+
             dur_sec = max(0, int(track.get("seconds") or 0))
             base_params = None
             if 2 < played < max(dur_sec - 4, 0):
@@ -548,8 +607,14 @@ class Call:
                 chat_id=chat_id,
             )
             self._mark_transition(chat_id)
-            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+            try:
+                await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+            except Exception:
+                chat_audio_fx[chat_id] = prev_cfg
+                raise
             self._mark_transition(chat_id)
+            track["played"] = played
+            track["played_started_at"] = time.time()
             if not await is_music_playing(chat_id):
                 await music_on(chat_id)
             schedule_snapshot_save(chat_id, force=True)
@@ -571,7 +636,13 @@ class Call:
             assistant = await group_assistant(self, chat_id)
             if assistant is None:
                 raise AssistantErr("No assistant connected.")
-            base = os.path.basename(file_path)
+            raw_base = os.path.basename(file_path.split("?", 1)[0])
+            stem_b, ext_b = os.path.splitext(raw_base)
+            if file_path.startswith(("http://", "https://")) or len(raw_base) > 80 or not stem_b:
+                safe_ext = ext_b if (ext_b and len(ext_b) <= 10 and ext_b[1:].isalnum()) else ".mp3"
+                base = f"{hashlib.sha256(file_path.encode('utf-8', 'ignore')).hexdigest()[:24]}{safe_ext}"
+            else:
+                base = raw_base
             chatdir = os.path.join("playback", str(spd))
             await asyncio.to_thread(os.makedirs, chatdir, exist_ok=True)
             out = os.path.join(chatdir, base)
@@ -708,11 +779,10 @@ class Call:
                     )
 
                     if is_permanent_auth_error(e):
-                        await mark_assistant_revoked(
-                            self._slot_index_for(assistant), e, source="join_call"
-                        )
+                        bad_slot = self._slot_index_for(assistant)
+                        await mark_assistant_revoked(bad_slot, e, source="join_call")
                         if attempt == 0:
-                            await set_calls_assistant(chat_id)
+                            await set_calls_assistant(chat_id, exclude_slot=bad_slot)
                             failover = await group_assistant(self, chat_id)
                             if failover is not None and failover is not assistant:
                                 LOGGER(__name__).warning(
@@ -852,10 +922,10 @@ class Call:
                     if chat_id in db and db[chat_id]:
                         db[chat_id][0]["played_started_at"] = time.time()
                     self._fail_streaks.pop(chat_id, None)
-                except Exception:
-                    with contextlib.suppress(Exception):
-                        await app.send_message(original_chat_id, text=_["call_6"])
-                    return await self._abort_failed_track(client, chat_id)
+                except Exception as exc:
+                    return await self._handle_transition_play_error(
+                        client, chat_id, exc, original_chat_id, _["call_6"]
+                    )
 
                 img = await get_thumb(videoid)
                 button = stream_markup(_, chat_id)
@@ -918,14 +988,15 @@ class Call:
                     if chat_id in db and db[chat_id]:
                         db[chat_id][0]["played_started_at"] = time.time()
                     self._fail_streaks.pop(chat_id, None)
-                except Exception:
-                    if mystic:
-                        with contextlib.suppress(Exception):
-                            await mystic.edit_text(_["call_6"])
-                    return await self._abort_failed_track(client, chat_id)
+                except Exception as exc:
+                    return await self._handle_transition_play_error(
+                        client, chat_id, exc, original_chat_id, _["call_6"], mystic=mystic
+                    )
 
                 if direct and chat_id in db and db[chat_id]:
                     db[chat_id][0]["file"] = file_path
+                    if not str(file_path).startswith(("http://", "https://")) and file_path not in config.autoclean:
+                        config.autoclean.append(file_path)
 
                 img = await get_thumb(videoid)
                 button = stream_markup(_, chat_id)
@@ -970,10 +1041,10 @@ class Call:
                     if chat_id in db and db[chat_id]:
                         db[chat_id][0]["played_started_at"] = time.time()
                     self._fail_streaks.pop(chat_id, None)
-                except Exception:
-                    with contextlib.suppress(Exception):
-                        await app.send_message(original_chat_id, text=_["call_6"])
-                    return await self._abort_failed_track(client, chat_id)
+                except Exception as exc:
+                    return await self._handle_transition_play_error(
+                        client, chat_id, exc, original_chat_id, _["call_6"]
+                    )
 
                 button = stream_markup(_, chat_id)
                 run = None
@@ -1010,6 +1081,8 @@ class Call:
                     if fb_path:
                         queued = fb_path
                         check[0]["file"] = fb_path
+                        if not str(fb_path).startswith(("http://", "https://")) and fb_path not in config.autoclean:
+                            config.autoclean.append(fb_path)
                 stream = dynamic_media_stream(path=queued, video=video, chat_id=chat_id)
                 try:
                     self._mark_transition(chat_id)
@@ -1018,10 +1091,10 @@ class Call:
                     if chat_id in db and db[chat_id]:
                         db[chat_id][0]["played_started_at"] = time.time()
                     self._fail_streaks.pop(chat_id, None)
-                except Exception:
-                    with contextlib.suppress(Exception):
-                        await app.send_message(original_chat_id, text=_["call_6"])
-                    return await self._abort_failed_track(client, chat_id)
+                except Exception as exc:
+                    return await self._handle_transition_play_error(
+                        client, chat_id, exc, original_chat_id, _["call_6"]
+                    )
 
                 if videoid == "telegram":
                     button = stream_markup(_, chat_id)
@@ -1094,7 +1167,7 @@ class Call:
                             reply_markup=InlineKeyboardMarkup(button),
                         )
                     except FloodWait as e:
-                        wait_s = min(int(e.value), 60)
+                        wait_s = min(int(getattr(e, "value", 1) or 1), 5)
                         LOGGER(__name__).warning(f"FloodWait: Sleeping for {wait_s}s (raw={e.value})")
                         await asyncio.sleep(wait_s)
                         try:
@@ -1161,6 +1234,7 @@ class Call:
                     await client.stop()
                 except Exception:
                     pass
+        self.active_calls.clear()
 
     @capture_internal_err
     async def ping(self) -> str:

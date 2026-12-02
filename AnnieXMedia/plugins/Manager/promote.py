@@ -13,17 +13,24 @@ All commands accept reply, @username, or user‑ID, with graceful usage hints.
 """
 
 import asyncio
+import contextlib
 import html
+import time
 from typing import Optional
 
 from pyrogram import filters, enums
+from pyrogram.enums import ParseMode
 from pyrogram.errors import ChatAdminRequired, UserAdminInvalid, UserNotParticipant, RPCError
 from pyrogram.types import ChatAdministratorRights, Message
 
 from AnnieXMedia import app
+from AnnieXMedia.core.mongo import mongodb
 from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.utils.decorator import admin_required
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.permissions import extract_user_and_title, mention, parse_time
+
+_tempadmins_col = mongodb.tempadmins
 
 
 # ────────────────────────────────────────────────────────────
@@ -102,7 +109,8 @@ def _format_success(action: str, chat: Message, uid: int, name: str, title: Opti
 # ────────────────────────────────────────────────────────────
 # /promote
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("promote"))
+@app.on_message(filters.command("promote") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_promote_members")
 async def promote_command(client, message: Message):
     if len(message.command) == 1 and not message.reply_to_message:
@@ -117,7 +125,7 @@ async def promote_command(client, message: Message):
     except UserNotParticipant:
         return await _info(message, "User is not a member of this chat.")
     except RPCError as e:
-        return await _info(message, f"Failed to check user: {e}")
+        return await _info(message, f"Failed to check user: {html.escape(str(e))}")
 
     if member.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
         return await _info(message, "User is already an admin or owner.")
@@ -133,18 +141,19 @@ async def promote_command(client, message: Message):
                 await client.set_administrator_title(message.chat.id, uid, title)
             except (ValueError, RPCError):
                 title = "⚠️ Couldn’t set custom title (not a supergroup)"
-        await message.reply_text(_format_success("Promoted", message, uid, name, title))
+        await message.reply_text(_format_success("Promoted", message, uid, name, title), parse_mode=ParseMode.HTML)
     except ChatAdminRequired:
         await message.reply_text("I need promote permissions.")
     except UserAdminInvalid:
         await message.reply_text("I cannot promote that user.")
     except RPCError as e:
-        await message.reply_text(f"Failed to promote user: {e}")
+        await message.reply_text(f"Failed to promote user: {html.escape(str(e))}")
 
 # ────────────────────────────────────────────────────────────
 # /fullpromote
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("fullpromote"))
+@app.on_message(filters.command("fullpromote") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_promote_members")
 async def fullpromote_command(client, message: Message):
     if len(message.command) == 1 and not message.reply_to_message:
@@ -159,7 +168,7 @@ async def fullpromote_command(client, message: Message):
     except UserNotParticipant:
         return await _info(message, "User is not a member of this chat.")
     except RPCError as e:
-        return await _info(message, f"Failed to check user: {e}")
+        return await _info(message, f"Failed to check user: {html.escape(str(e))}")
 
     if member.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
         return await _info(message, "User is already an admin or owner.")
@@ -175,18 +184,19 @@ async def fullpromote_command(client, message: Message):
                 await client.set_administrator_title(message.chat.id, uid, title)
             except (ValueError, RPCError):
                 title = "⚠️ Couldn’t set custom title (not a supergroup)"
-        await message.reply_text(_format_success("Fully promoted", message, uid, name, title))
+        await message.reply_text(_format_success("Fully promoted", message, uid, name, title), parse_mode=ParseMode.HTML)
     except ChatAdminRequired:
         await message.reply_text("I need promote permissions.")
     except UserAdminInvalid:
         await message.reply_text("I cannot promote that user.")
     except RPCError as e:
-        await message.reply_text(f"Failed to promote user: {e}")
+        await message.reply_text(f"Failed to promote user: {html.escape(str(e))}")
 
 # ────────────────────────────────────────────────────────────
 # /demote
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("demote"))
+@app.on_message(filters.command("demote") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_promote_members")
 async def demote_command(client, message: Message):
     if len(message.command) == 1 and not message.reply_to_message:
@@ -201,7 +211,7 @@ async def demote_command(client, message: Message):
     except UserNotParticipant:
         return await _info(message, "User is not a member of this chat.")
     except RPCError as e:
-        return await _info(message, f"Failed to check user: {e}")
+        return await _info(message, f"Failed to check user: {html.escape(str(e))}")
 
     if member.status == enums.ChatMemberStatus.OWNER:
         return await _info(message, "I cannot demote the group owner.")
@@ -214,30 +224,84 @@ async def demote_command(client, message: Message):
             user_id=uid,
             privileges=_DEMOTE_PRIVS,
         )
-        await message.reply_text(_format_success("Demoted", message, uid, name))
+        with contextlib.suppress(Exception):
+            await _tempadmins_col.delete_one({"chat_id": message.chat.id, "user_id": uid})
+        await message.reply_text(_format_success("Demoted", message, uid, name), parse_mode=ParseMode.HTML)
     except ChatAdminRequired:
         await message.reply_text("I need promote permissions.")
     except UserAdminInvalid:
         await message.reply_text("I cannot demote that user.")
     except RPCError as e:
-        await message.reply_text(f"Failed to demote user: {e}")
+        await message.reply_text(f"Failed to demote user: {html.escape(str(e))}")
+
+
+async def _schedule_temp_demote(client, chat_id: int, uid: int, name: str, label: str, demote_at: float) -> None:
+    async def _worker():
+        delay = max(0.0, demote_at - time.time())
+        if delay > 0:
+            await asyncio.sleep(delay)
+        try:
+            await client.promote_chat_member(
+                chat_id=chat_id,
+                user_id=uid,
+                privileges=_DEMOTE_PRIVS,
+            )
+            await client.send_message(
+                chat_id,
+                f"Auto‑demoted {mention(uid, name)} after {html.escape(label)}.",
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception:
+            pass
+        finally:
+            with contextlib.suppress(Exception):
+                await _tempadmins_col.delete_one({"chat_id": chat_id, "user_id": uid})
+
+    spawn_task(_worker(), name=f"tempadmin_demote_{chat_id}_{uid}")
+
+
+async def restore_pending_tempadmins() -> int:
+    """Re-arm any persisted /tempadmin auto-demotions after a bot restart."""
+    restored = 0
+    try:
+        async for doc in _tempadmins_col.find({}):
+            cid = doc.get("chat_id")
+            uid = doc.get("user_id")
+            if cid is None or uid is None:
+                continue
+            await _schedule_temp_demote(
+                app,
+                int(cid),
+                int(uid),
+                str(doc.get("name") or "User"),
+                str(doc.get("label") or "timer"),
+                float(doc.get("demote_at") or 0.0),
+            )
+            restored += 1
+    except Exception:
+        pass
+    return restored
+
 
 # ────────────────────────────────────────────────────────────
 # /tempadmin
 # ────────────────────────────────────────────────────────────
-@app.on_message(filters.command("tempadmin"))
+@app.on_message(filters.command("tempadmin") & filters.group & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 @admin_required("can_promote_members")
 async def tempadmin_command(client, message: Message):
     if ((not message.reply_to_message and len(message.command) < 3) or
         (message.reply_to_message and len(message.command) < 2)):
         return await _info(message, _usage("tempadmin"))
 
+    raw_text = (message.text or message.caption or "").strip()
     if message.reply_to_message:
         user = message.reply_to_message.from_user
         if not user:
             return await message.reply_text("I cannot promote a channel or anonymous admin.")
         time_arg = message.command[1]
-        title    = (message.text or message.caption or "").partition(time_arg)[2].strip() or None
+        parts = raw_text.split(None, 2)
+        title = parts[2].strip() if len(parts) > 2 else None
     else:
         try:
             user = await client.get_users(message.command[1])
@@ -246,7 +310,8 @@ async def tempadmin_command(client, message: Message):
         if not user:
             return await message.reply_text("I can’t find that user.")
         time_arg = message.command[2]
-        title    = (message.text or message.caption or "").partition(time_arg)[2].strip() or None
+        parts = raw_text.split(None, 3)
+        title = parts[3].strip() if len(parts) > 3 else None
 
     delta = parse_time(time_arg)
     if not delta or delta.total_seconds() <= 0:
@@ -258,7 +323,7 @@ async def tempadmin_command(client, message: Message):
     except UserNotParticipant:
         return await _info(message, "User is not a member of this chat.")
     except RPCError as e:
-        return await _info(message, f"Failed to check user: {e}")
+        return await _info(message, f"Failed to check user: {html.escape(str(e))}")
 
     if member.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
         return await _info(message, "User is already an admin or owner.")
@@ -267,35 +332,29 @@ async def tempadmin_command(client, message: Message):
         await client.promote_chat_member(
             chat_id=message.chat.id,
             user_id=uid,
-            privileges=_FULL_PRIVS,
+            privileges=_LIMITED_PRIVS,
         )
         if title:
             try:
                 await client.set_administrator_title(message.chat.id, uid, title)
             except (ValueError, RPCError):
                 title = "⚠️ Couldn’t set custom title (not a supergroup)"
-        await message.reply_text(_format_success(f"Temp‑promoted for {time_arg}", message, uid, name, title))
+        await message.reply_text(
+            _format_success(f"Temp‑promoted for {time_arg}", message, uid, name, title),
+            parse_mode=ParseMode.HTML,
+        )
     except ChatAdminRequired:
         return await message.reply_text("I need promote permissions.")
     except UserAdminInvalid:
         return await message.reply_text("I cannot promote that user.")
     except RPCError as e:
-        return await message.reply_text(f"Failed to promote user: {e}")
+        return await message.reply_text(f"Failed to promote user: {html.escape(str(e))}")
 
-
-    async def _auto_demote():
-        await asyncio.sleep(delta.total_seconds())
-        try:
-            await client.promote_chat_member(
-                chat_id=message.chat.id,
-                user_id=uid,
-                privileges=_DEMOTE_PRIVS,
-            )
-            await client.send_message(
-                message.chat.id,
-                f"Auto‑demoted {mention(uid, name)} after {time_arg}."
-            )
-        except Exception:
-            pass
-
-    spawn_task(_auto_demote(), name="tempadmin_demote")
+    demote_at = time.time() + delta.total_seconds()
+    with contextlib.suppress(Exception):
+        await _tempadmins_col.update_one(
+            {"chat_id": message.chat.id, "user_id": uid},
+            {"$set": {"name": name, "label": time_arg, "demote_at": demote_at}},
+            upsert=True,
+        )
+    await _schedule_temp_demote(client, message.chat.id, uid, name, time_arg, demote_at)

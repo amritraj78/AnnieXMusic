@@ -9,6 +9,8 @@ from pyrogram.errors import FloodWait
 import config
 from AnnieXMedia import app
 from AnnieXMedia.core.call import StreamController, autoend
+from AnnieXMedia.core.self_heal import report_and_heal_error
+from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.utils.database import get_client, is_247, is_active_chat, is_autoend
 
 _leave_task: Optional[asyncio.Task] = None
@@ -18,7 +20,9 @@ _end_task: Optional[asyncio.Task] = None
 async def auto_leave():
     if not config.AUTO_LEAVING_ASSISTANT:
         return
-    while not await asyncio.sleep(config.AUTO_LEAVE_ASSISTANT_TIME):
+    interval = max(60, int(getattr(config, "AUTO_LEAVE_ASSISTANT_TIME", 600) or 600))
+    while True:
+        await asyncio.sleep(interval)
         try:
             from AnnieXMedia.core.userbot import assistants
 
@@ -29,19 +33,23 @@ async def auto_leave():
                 left = 0
                 try:
                     async for i in client.get_dialogs():
-                        if i.chat.type in (
+                        chat = getattr(i, "chat", None)
+                        if not chat:
+                            continue
+                        if chat.type in (
                             ChatType.SUPERGROUP,
                             ChatType.GROUP,
+                            ChatType.FORUM,
                             ChatType.CHANNEL,
                         ):
-                            if i.chat.id not in (config.LOGGER_ID, -1004478038866):
+                            if chat.id not in (config.LOGGER_ID, -1004478038866):
                                 if left >= 20:
                                     break
-                                if await is_247(i.chat.id):
+                                if await is_247(chat.id):
                                     continue
-                                if not await is_active_chat(i.chat.id):
+                                if not await is_active_chat(chat.id):
                                     try:
-                                        await client.leave_chat(i.chat.id)
+                                        await client.leave_chat(chat.id)
                                         left += 1
                                     except FloodWait as fw:
                                         wait_s = int(getattr(fw, "value", 0) or 0)
@@ -51,33 +59,35 @@ async def auto_leave():
                                         break
                                     except Exception:
                                         continue
-                except Exception:
-                    pass
+                except Exception as exc:
+                    LOGGER(__name__).debug("auto_leave dialog sweep failed for slot %s: %s", num, exc)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            report_and_heal_error(exc, source="autoleave.auto_leave")
 
 
 async def auto_end():
-    while not await asyncio.sleep(5):
+    while True:
+        await asyncio.sleep(5)
         try:
             ender = await is_autoend()
             if not ender:
                 continue
+            now = datetime.now()
             for chat_id in list(autoend.keys()):
                 timer = autoend.get(chat_id)
                 if not timer or not isinstance(timer, datetime):
                     autoend.pop(chat_id, None)
                     continue
-                if datetime.now() > timer:
+                if now > timer:
+                    autoend.pop(chat_id, None)
                     if not await is_active_chat(chat_id) or await is_247(chat_id):
-                        autoend.pop(chat_id, None)
                         continue
                     try:
                         await StreamController.stop_stream(chat_id)
-                        autoend.pop(chat_id, None)
-                    except Exception:
+                    except Exception as exc:
+                        LOGGER(__name__).debug("auto_end stop_stream failed for %s: %s", chat_id, exc)
                         continue
                     try:
                         await app.send_message(
@@ -88,8 +98,8 @@ async def auto_end():
                         continue
         except asyncio.CancelledError:
             raise
-        except Exception:
-            continue
+        except Exception as exc:
+            report_and_heal_error(exc, source="autoleave.auto_end")
 
 
 def ensure_autoleave_tasks() -> bool:

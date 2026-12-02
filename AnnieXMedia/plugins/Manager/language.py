@@ -12,6 +12,7 @@ from pyrogram.types import (
 from AnnieXMedia import app
 from AnnieXMedia.utils.database import get_lang, set_lang
 from AnnieXMedia.utils.decorators import ActualAdminCB, language, languageCB
+from AnnieXMedia.utils.errors import capture_err
 from config import BANNED_USERS
 from strings import get_string, languages_present
 
@@ -44,6 +45,7 @@ def languages_keyboard(_):
 
 
 @app.on_message(filters.command(["lang", "setlang", "language"]) & ~BANNED_USERS)
+@capture_err
 @language
 async def langs_command(client, message: Message, _):
     keyboard = languages_keyboard(_)
@@ -58,6 +60,7 @@ async def langs_command(client, message: Message, _):
 
 
 @app.on_callback_query(filters.regex(r"^(?:LG|LANGUAGE_SETTINGS)$") & ~BANNED_USERS)
+@capture_err
 @languageCB
 async def languagecb(client, CallbackQuery: CallbackQuery, _):
     try:
@@ -80,6 +83,7 @@ async def languagecb(client, CallbackQuery: CallbackQuery, _):
 
 
 @app.on_callback_query(filters.regex(r"^languages:(.+)$") & ~BANNED_USERS)
+@capture_err
 @ActualAdminCB
 async def language_markup(client, CallbackQuery: CallbackQuery, _):
     if not CallbackQuery.message:
@@ -92,14 +96,18 @@ async def language_markup(client, CallbackQuery: CallbackQuery, _):
         return await CallbackQuery.answer(_["lang_4"], show_alert=True)
 
     try:
-        _ = get_string(lang_code)
-        await CallbackQuery.answer(_["lang_2"], show_alert=True)
+        _new = get_string(lang_code)
     except Exception:
-        _ = get_string(old_lang)
+        _fallback = get_string(old_lang)
+        return await CallbackQuery.answer(_fallback["lang_3"], show_alert=True)
+
+    try:
+        await set_lang(CallbackQuery.message.chat.id, lang_code)
+    except Exception:
         return await CallbackQuery.answer(_["lang_3"], show_alert=True)
 
-    await set_lang(CallbackQuery.message.chat.id, lang_code)
-    keyboard = languages_keyboard(_)
+    await CallbackQuery.answer(_new["lang_2"], show_alert=True)
+    keyboard = languages_keyboard(_new)
     try:
         await CallbackQuery.edit_message_reply_markup(reply_markup=keyboard)
     except FloodWait as e:

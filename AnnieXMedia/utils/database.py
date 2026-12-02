@@ -79,11 +79,15 @@ async def get_client(assistant: int):
 
 async def set_assistant_new(chat_id, number):
     number = int(number)
-    await assdb.update_one(
-        {"chat_id": chat_id},
-        {"$set": {"assistant": number}},
-        upsert=True,
-    )
+    assistantdict[chat_id] = number
+    try:
+        await assdb.update_one(
+            {"chat_id": chat_id},
+            {"$set": {"assistant": number}},
+            upsert=True,
+        )
+    except Exception as exc:
+        _db_heal(exc, "set_assistant_new")
 
 
 async def set_assistant(chat_id):
@@ -132,13 +136,15 @@ async def get_assistant(chat_id: int) -> str:
     return await set_assistant(chat_id)
 
 
-def _healthy_assistant_slots() -> list[int]:
+def _healthy_assistant_slots(exclude_slot: Optional[int] = None) -> list[int]:
     """Return usable assistant slot numbers, skipping revoked sessions and preferring connected ones."""
     from AnnieXMedia import userbot
     from AnnieXMedia.core.self_heal import _revoked_assistants
     from AnnieXMedia.core.userbot import assistants
 
-    active = [idx for idx in assistants if idx not in _revoked_assistants]
+    active = [idx for idx in assistants if idx not in _revoked_assistants and idx != exclude_slot]
+    if not active and exclude_slot is not None:
+        active = [idx for idx in assistants if idx not in _revoked_assistants]
     if not active:
         return []
     slot_map = {1: userbot.one, 2: userbot.two, 3: userbot.three, 4: userbot.four, 5: userbot.five}
@@ -150,12 +156,14 @@ def _healthy_assistant_slots() -> list[int]:
     return connected or active
 
 
-async def set_calls_assistant(chat_id):
+async def set_calls_assistant(chat_id, exclude_slot: Optional[int] = None):
     from AnnieXMedia.core.userbot import assistants
 
     if not assistants:
         return 1
-    candidates = _healthy_assistant_slots() or list(assistants)
+    candidates = _healthy_assistant_slots(exclude_slot=exclude_slot) or [
+        idx for idx in assistants if idx != exclude_slot
+    ] or list(assistants)
     ran_assistant = random.choice(candidates)
     assistantdict[chat_id] = ran_assistant
     try:
@@ -257,9 +265,12 @@ async def get_upvote_count(chat_id: int) -> int:
 
 async def set_upvotes(chat_id: int, mode: int):
     count[chat_id] = mode
-    await countdb.update_one(
-        {"chat_id": chat_id}, {"$set": {"mode": mode}}, upsert=True
-    )
+    try:
+        await countdb.update_one(
+            {"chat_id": chat_id}, {"$set": {"mode": mode}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "set_upvotes")
 
 
 async def is_autoend() -> bool:
@@ -316,17 +327,23 @@ async def is_autoupdate() -> bool:
 async def autoupdate_on() -> None:
     global _autoupdate_cache
     _autoupdate_cache = True
-    await autoenddb.update_one(
-        {"chat_id": _AUTOUPDATE_KEY}, {"$set": {"enabled": True}}, upsert=True
-    )
+    try:
+        await autoenddb.update_one(
+            {"chat_id": _AUTOUPDATE_KEY}, {"$set": {"enabled": True}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "autoupdate_on")
 
 
 async def autoupdate_off() -> None:
     global _autoupdate_cache
     _autoupdate_cache = False
-    await autoenddb.update_one(
-        {"chat_id": _AUTOUPDATE_KEY}, {"$set": {"enabled": False}}, upsert=True
-    )
+    try:
+        await autoenddb.update_one(
+            {"chat_id": _AUTOUPDATE_KEY}, {"$set": {"enabled": False}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "autoupdate_off")
 
 
 async def is_autoplay(chat_id: int) -> bool:
@@ -350,16 +367,22 @@ async def is_autoplay(chat_id: int) -> bool:
 
 async def autoplay_on(chat_id: int):
     autoplay[chat_id] = True
-    await autoplaydb.update_one(
-        {"chat_id": chat_id}, {"$set": {"enabled": True}}, upsert=True
-    )
+    try:
+        await autoplaydb.update_one(
+            {"chat_id": chat_id}, {"$set": {"enabled": True}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "autoplay_on")
 
 
 async def autoplay_off(chat_id: int):
     autoplay[chat_id] = False
-    await autoplaydb.update_one(
-        {"chat_id": chat_id}, {"$set": {"enabled": False}}, upsert=True
-    )
+    try:
+        await autoplaydb.update_one(
+            {"chat_id": chat_id}, {"$set": {"enabled": False}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "autoplay_off")
 
 
 async def is_247(chat_id: int) -> bool:
@@ -379,16 +402,22 @@ async def is_247(chat_id: int) -> bool:
 
 async def enable_247(chat_id: int) -> None:
     mode_247[chat_id] = True
-    await mode_247db.update_one(
-        {"chat_id": chat_id}, {"$set": {"enabled": True}}, upsert=True
-    )
+    try:
+        await mode_247db.update_one(
+            {"chat_id": chat_id}, {"$set": {"enabled": True}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "enable_247")
 
 
 async def disable_247(chat_id: int) -> None:
     mode_247[chat_id] = False
-    await mode_247db.update_one(
-        {"chat_id": chat_id}, {"$set": {"enabled": False}}, upsert=True
-    )
+    try:
+        await mode_247db.update_one(
+            {"chat_id": chat_id}, {"$set": {"enabled": False}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "disable_247")
 
 
 async def get_247_count() -> int:
@@ -424,9 +453,12 @@ async def get_cmode(chat_id: int) -> int:
 
 async def set_cmode(chat_id: int, mode: int):
     channelconnect[chat_id] = mode
-    await channeldb.update_one(
-        {"chat_id": chat_id}, {"$set": {"mode": mode}}, upsert=True
-    )
+    try:
+        await channeldb.update_one(
+            {"chat_id": chat_id}, {"$set": {"mode": mode}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "set_cmode")
 
 
 async def get_playtype(chat_id: int) -> str:
@@ -447,9 +479,12 @@ async def get_playtype(chat_id: int) -> str:
 
 async def set_playtype(chat_id: int, mode: str):
     playtype[chat_id] = mode
-    await playtypedb.update_one(
-        {"chat_id": chat_id}, {"$set": {"mode": mode}}, upsert=True
-    )
+    try:
+        await playtypedb.update_one(
+            {"chat_id": chat_id}, {"$set": {"mode": mode}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "set_playtype")
 
 
 async def get_playmode(chat_id: int) -> str:
@@ -470,9 +505,12 @@ async def get_playmode(chat_id: int) -> str:
 
 async def set_playmode(chat_id: int, mode: str):
     playmode[chat_id] = mode
-    await playmodedb.update_one(
-        {"chat_id": chat_id}, {"$set": {"mode": mode}}, upsert=True
-    )
+    try:
+        await playmodedb.update_one(
+            {"chat_id": chat_id}, {"$set": {"mode": mode}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "set_playmode")
 
 
 async def get_lang(chat_id: int) -> str:
@@ -493,7 +531,10 @@ async def get_lang(chat_id: int) -> str:
 
 async def set_lang(chat_id: int, lang: str):
     langm[chat_id] = lang
-    await langdb.update_one({"chat_id": chat_id}, {"$set": {"lang": lang}}, upsert=True)
+    try:
+        await langdb.update_one({"chat_id": chat_id}, {"$set": {"lang": lang}}, upsert=True)
+    except Exception as exc:
+        _db_heal(exc, "set_lang")
 
 
 async def is_music_playing(chat_id: int) -> bool:
@@ -631,12 +672,15 @@ async def add_off(on_off: int):
         _db_heal(exc, "add_off")
 
 
+_MAINT_KEY = "maintenance"
+
+
 async def is_maintenance():
     if not maintenance:
         async with _maint_lock:
             if not maintenance:
                 try:
-                    get = await onoffdb.find_one({"on_off": 1})
+                    get = await onoffdb.find_one({"on_off": _MAINT_KEY})
                 except Exception as exc:
                     _db_heal(exc, "is_maintenance")
                     return True
@@ -650,7 +694,7 @@ async def maintenance_off():
         maintenance.clear()
         maintenance.append(2)
         try:
-            return await onoffdb.delete_many({"on_off": 1})
+            return await onoffdb.delete_many({"on_off": _MAINT_KEY})
         except Exception as exc:
             _db_heal(exc, "maintenance_off")
 
@@ -661,26 +705,37 @@ async def maintenance_on():
         maintenance.append(1)
         try:
             return await onoffdb.update_one(
-                {"on_off": 1}, {"$set": {"on_off": 1}}, upsert=True
+                {"on_off": _MAINT_KEY}, {"$set": {"on_off": _MAINT_KEY}}, upsert=True
             )
         except Exception as exc:
             _db_heal(exc, "maintenance_on")
 
 
 async def is_served_user(user_id: int) -> bool:
-    user = await usersdb.find_one({"user_id": user_id})
-    return bool(user)
+    try:
+        user = await usersdb.find_one({"user_id": user_id})
+        return bool(user)
+    except Exception as exc:
+        _db_heal(exc, "is_served_user")
+        return False
 
 
 async def get_served_users() -> list:
     users_list = []
-    async for user in usersdb.find({"user_id": {"$gt": 0}}):
-        users_list.append(user)
+    try:
+        async for user in usersdb.find({"user_id": {"$gt": 0}}):
+            users_list.append(user)
+    except Exception as exc:
+        _db_heal(exc, "get_served_users")
     return users_list
 
 
 async def get_served_users_count() -> int:
-    return await usersdb.count_documents({"user_id": {"$gt": 0}})
+    try:
+        return await usersdb.count_documents({"user_id": {"$gt": 0}})
+    except Exception as exc:
+        _db_heal(exc, "get_served_users_count")
+        return 0
 
 
 async def add_served_user(user_id: int):
@@ -694,18 +749,29 @@ async def add_served_user(user_id: int):
 
 async def get_served_chats() -> list:
     chats_list = []
-    async for chat in chatsdb.find({"chat_id": {"$lt": 0}}):
-        chats_list.append(chat)
+    try:
+        async for chat in chatsdb.find({"chat_id": {"$lt": 0}}):
+            chats_list.append(chat)
+    except Exception as exc:
+        _db_heal(exc, "get_served_chats")
     return chats_list
 
 
 async def get_served_chats_count() -> int:
-    return await chatsdb.count_documents({"chat_id": {"$lt": 0}})
+    try:
+        return await chatsdb.count_documents({"chat_id": {"$lt": 0}})
+    except Exception as exc:
+        _db_heal(exc, "get_served_chats_count")
+        return 0
 
 
 async def is_served_chat(chat_id: int) -> bool:
-    chat = await chatsdb.find_one({"chat_id": chat_id})
-    return bool(chat)
+    try:
+        chat = await chatsdb.find_one({"chat_id": chat_id})
+        return bool(chat)
+    except Exception as exc:
+        _db_heal(exc, "is_served_chat")
+        return False
 
 
 async def add_served_chat(chat_id: int):
@@ -726,26 +792,41 @@ async def remove_served_chat(chat_id: int):
 
 async def blacklisted_chats() -> list:
     chats_list = []
-    async for chat in blacklist_chatdb.find({"chat_id": {"$lt": 0}}):
-        if chat.get("chat_id") is not None:
-            chats_list.append(chat["chat_id"])
+    try:
+        async for chat in blacklist_chatdb.find({"chat_id": {"$lt": 0}}):
+            if chat.get("chat_id") is not None:
+                chats_list.append(chat["chat_id"])
+    except Exception as exc:
+        _db_heal(exc, "blacklisted_chats")
     return chats_list
 
 
 async def blacklist_chat(chat_id: int) -> bool:
-    res = await blacklist_chatdb.update_one(
-        {"chat_id": chat_id}, {"$set": {"chat_id": chat_id}}, upsert=True
-    )
-    return bool(res.upserted_id)
+    try:
+        res = await blacklist_chatdb.update_one(
+            {"chat_id": chat_id}, {"$set": {"chat_id": chat_id}}, upsert=True
+        )
+        return bool(res.upserted_id)
+    except Exception as exc:
+        _db_heal(exc, "blacklist_chat")
+        return False
 
 
 async def whitelist_chat(chat_id: int) -> bool:
-    res = await blacklist_chatdb.delete_many({"chat_id": chat_id})
-    return res.deleted_count > 0
+    try:
+        res = await blacklist_chatdb.delete_many({"chat_id": chat_id})
+        return res.deleted_count > 0
+    except Exception as exc:
+        _db_heal(exc, "whitelist_chat")
+        return False
 
 
 async def _get_authusers(chat_id: int) -> Dict[str, int]:
-    _notes = await authuserdb.find_one({"chat_id": chat_id})
+    try:
+        _notes = await authuserdb.find_one({"chat_id": chat_id})
+    except Exception as exc:
+        _db_heal(exc, "_get_authusers")
+        return {}
     if not isinstance(_notes, dict):
         return {}
     return _notes.get("notes") or {}
@@ -763,25 +844,35 @@ async def get_authuser(chat_id: int, name: str) -> Union[bool, dict]:
 
 async def save_authuser(chat_id: int, name: str, note: dict):
     safe_name = str(name).replace(".", "")
-    await authuserdb.update_one(
-        {"chat_id": chat_id}, {"$set": {f"notes.{safe_name}": note}}, upsert=True
-    )
+    try:
+        await authuserdb.update_one(
+            {"chat_id": chat_id}, {"$set": {f"notes.{safe_name}": note}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "save_authuser")
 
 
 async def delete_authuser(chat_id: int, name: str) -> bool:
     safe_name = str(name).replace(".", "")
-    res = await authuserdb.update_one(
-        {"chat_id": chat_id, f"notes.{safe_name}": {"$exists": True}},
-        {"$unset": {f"notes.{safe_name}": ""}},
-    )
-    return res.modified_count > 0
+    try:
+        res = await authuserdb.update_one(
+            {"chat_id": chat_id, f"notes.{safe_name}": {"$exists": True}},
+            {"$unset": {f"notes.{safe_name}": ""}},
+        )
+        return res.modified_count > 0
+    except Exception as exc:
+        _db_heal(exc, "delete_authuser")
+        return False
 
 
 async def get_gbanned() -> list:
     results = []
-    async for user in gbansdb.find({"user_id": {"$gt": 0}}):
-        if user.get("user_id") is not None:
-            results.append(user["user_id"])
+    try:
+        async for user in gbansdb.find({"user_id": {"$gt": 0}}):
+            if user.get("user_id") is not None:
+                results.append(user["user_id"])
+    except Exception as exc:
+        _db_heal(exc, "get_gbanned")
     return results
 
 
@@ -795,47 +886,72 @@ async def is_gbanned_user(user_id: int) -> bool:
 
 
 async def add_gban_user(user_id: int):
-    return await gbansdb.update_one(
-        {"user_id": user_id}, {"$set": {"user_id": user_id}}, upsert=True
-    )
+    try:
+        return await gbansdb.update_one(
+            {"user_id": user_id}, {"$set": {"user_id": user_id}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "add_gban_user")
 
 
 async def remove_gban_user(user_id: int):
-    return await gbansdb.delete_many({"user_id": user_id})
+    try:
+        return await gbansdb.delete_many({"user_id": user_id})
+    except Exception as exc:
+        _db_heal(exc, "remove_gban_user")
 
 
 async def get_sudoers() -> list:
-    sudoers = await sudoersdb.find_one({"sudo": "sudo"})
+    try:
+        sudoers = await sudoersdb.find_one({"sudo": "sudo"})
+    except Exception as exc:
+        _db_heal(exc, "get_sudoers")
+        return []
     if not sudoers:
         return []
     return list(sudoers.get("sudoers") or [])
 
 
 async def add_sudo(user_id: int) -> bool:
-    await sudoersdb.update_one(
-        {"sudo": "sudo"}, {"$addToSet": {"sudoers": int(user_id)}}, upsert=True
-    )
-    return True
+    try:
+        await sudoersdb.update_one(
+            {"sudo": "sudo"}, {"$addToSet": {"sudoers": int(user_id)}}, upsert=True
+        )
+        return True
+    except Exception as exc:
+        _db_heal(exc, "add_sudo")
+        return False
 
 
 async def remove_sudo(user_id: int) -> bool:
-    await sudoersdb.update_one(
-        {"sudo": "sudo"}, {"$pull": {"sudoers": int(user_id)}}
-    )
-    return True
+    try:
+        await sudoersdb.update_one(
+            {"sudo": "sudo"}, {"$pull": {"sudoers": int(user_id)}}
+        )
+        return True
+    except Exception as exc:
+        _db_heal(exc, "remove_sudo")
+        return False
 
 
 async def get_banned_users() -> list:
     results = []
-    async for user in blockeddb.find({"user_id": {"$gt": 0}}):
-        user_id = user.get("user_id")
-        if user_id is not None:
-            results.append(user_id)
+    try:
+        async for user in blockeddb.find({"user_id": {"$gt": 0}}):
+            user_id = user.get("user_id")
+            if user_id is not None:
+                results.append(user_id)
+    except Exception as exc:
+        _db_heal(exc, "get_banned_users")
     return results
 
 
 async def get_banned_count() -> int:
-    return await blockeddb.count_documents({"user_id": {"$gt": 0}})
+    try:
+        return await blockeddb.count_documents({"user_id": {"$gt": 0}})
+    except Exception as exc:
+        _db_heal(exc, "get_banned_count")
+        return 0
 
 
 async def is_banned_user(user_id: int) -> bool:
@@ -848,10 +964,16 @@ async def is_banned_user(user_id: int) -> bool:
 
 
 async def add_banned_user(user_id: int):
-    return await blockeddb.update_one(
-        {"user_id": user_id}, {"$set": {"user_id": user_id}}, upsert=True
-    )
+    try:
+        return await blockeddb.update_one(
+            {"user_id": user_id}, {"$set": {"user_id": user_id}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "add_banned_user")
 
 
 async def remove_banned_user(user_id: int):
-    return await blockeddb.delete_many({"user_id": user_id})
+    try:
+        return await blockeddb.delete_many({"user_id": user_id})
+    except Exception as exc:
+        _db_heal(exc, "remove_banned_user")
