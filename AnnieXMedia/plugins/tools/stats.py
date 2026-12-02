@@ -193,3 +193,16 @@ async def handle_show_bot_stats(client, callback_query, _):
         objects,
     )
     await _edit_media_or_reply_with_video(callback_query, caption, back_keyboard)
+
+
+@app.on_callback_query(filters.regex(f"^{StatsCallbacks.CLOSE}$") & ~BANNED_USERS)
+async def handle_close_stats(client, callback_query):
+    try:
+        await callback_query.answer()
+    except Exception:
+        pass
+    if callback_query.message:
+        try:
+            await callback_query.message.delete()
+        except Exception:
+            pass

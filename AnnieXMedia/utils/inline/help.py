@@ -1,9 +1,10 @@
 # Authored By Certified Coders © 2025
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+import config
 from AnnieXMedia import app
 
 
-TOTAL_SECTIONS = 29
+TOTAL_SECTIONS = 30
 
 
 def generate_help_buttons(_, start: int, end: int, current_page: int):
@@ -84,11 +85,12 @@ def help_back_markup(_, current_page: int):
 
 
 def private_help_panel(_):
+    bot_user = getattr(app, "username", None) or config.BOT_USERNAME
     return [
         [
             InlineKeyboardButton(
                 text=_["S_B_3"],
-                url=f"https://t.me/{app.username}?start=help"
+                url=f"https://t.me/{bot_user}?start=help"
             ),
         ],
     ]
