@@ -57,8 +57,11 @@ _revoked_assistants: set[int] = set()
 
 _INSTANCE_ID = uuid.uuid4().hex
 _LEASE_DOC_ID = "telegram_session_lease"
-_LEASE_TTL_SEC = 20.0
-_LEASE_WAIT_SEC = 24.0
+_LEASE_TTL_SEC = 18.0
+_LEASE_HEARTBEAT_SEC = 4.0
+_LEASE_WAIT_SEC = 90.0
+_yielded_session = False
+_yield_lock: Optional[asyncio.Lock] = None
 _PERMANENT_AUTH_ERRORS = (
     "AuthKeyDuplicated",
     "AuthKeyUnregistered",
@@ -123,6 +126,7 @@ async def mark_assistant_revoked(
 
 _watchdog_task: Optional[asyncio.Task] = None
 _keepalive_task: Optional[asyncio.Task] = None
+_lease_task: Optional[asyncio.Task] = None
 _running = False
 
 health_state: Dict[str, Any] = {
@@ -342,6 +346,8 @@ def install_loop_exception_handler(loop: Optional[asyncio.AbstractEventLoop] = N
 
 async def _check_and_heal_bot() -> bool:
     global _bot_down_streak
+    if _yielded_session:
+        return False
     from AnnieXMedia import app
 
     try:
@@ -370,20 +376,67 @@ async def _check_and_heal_bot() -> bool:
         return False
 
 
+def has_yielded_session() -> bool:
+    """Return True once this container has handed off its Telegram session to an incoming instance."""
+    return _yielded_session
+
+
+async def _yield_telegram_session(reason: str = "handover", settle_sec: float = 2.5) -> None:
+    """Disconnect Telegram bot and assistants cleanly before releasing the shared session lock."""
+    global _yielded_session, _yield_lock
+    if _yield_lock is None:
+        _yield_lock = asyncio.Lock()
+    async with _yield_lock:
+        if _yielded_session:
+            return
+        _yielded_session = True
+        log.info(f"🔄 Handing over Telegram session cleanly ({reason})...")
+        health_state["bot_connected"] = False
+        health_state["assistants_online"] = 0
+
+        from AnnieXMedia import app, userbot
+        from AnnieXMedia.core.call import StreamController
+
+        for step in (StreamController.stop, userbot.stop, app.stop):
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(step(), timeout=6.0)
+        if settle_sec > 0:
+            await asyncio.sleep(settle_sec)
+        await release_instance_lease()
+        log.info("🤝 Telegram session released cleanly; waiting for container termination.")
+
+
 async def acquire_instance_lease(max_wait_sec: float = _LEASE_WAIT_SEC) -> None:
-    """Wait briefly for an outgoing container to release its Telegram session before starting."""
+    """Signal any active instance to step down and wait until the shared Telegram lease is free."""
+    global _yielded_session
+    _yielded_session = False
     col = _mongo_async_.Annie.runtime_locks
     deadline = time.monotonic() + max(0.0, float(max_wait_sec))
     wait_logged = False
-    while time.monotonic() < deadline:
+    handover_sent_to = ""
+
+    while True:
+        now = time.time()
         try:
             doc = await asyncio.wait_for(col.find_one({"_id": _LEASE_DOC_ID}), timeout=4.0)
             if not isinstance(doc, dict):
                 break
             owner = str(doc.get("owner") or "")
             updated_at = float(doc.get("updated_at") or 0.0)
-            if not owner or owner == _INSTANCE_ID or (time.time() - updated_at) >= _LEASE_TTL_SEC:
+            if not owner or owner == _INSTANCE_ID or (now - updated_at) >= _LEASE_TTL_SEC:
                 break
+            if time.monotonic() >= deadline:
+                break
+            if handover_sent_to != owner:
+                handover_sent_to = owner
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(
+                        col.update_one(
+                            {"_id": _LEASE_DOC_ID, "owner": owner},
+                            {"$set": {"handover_to": _INSTANCE_ID, "handover_at": now}},
+                        ),
+                        timeout=3.0,
+                    )
             if not wait_logged:
                 wait_logged = True
                 log.info("⏳ Waiting for previous container to release Telegram session lock...")
@@ -391,29 +444,47 @@ async def acquire_instance_lease(max_wait_sec: float = _LEASE_WAIT_SEC) -> None:
             break
         await asyncio.sleep(1.0)
 
+    claim = {
+        "owner": _INSTANCE_ID,
+        "updated_at": time.time(),
+        "handover_to": "",
+        "handover_at": 0.0,
+    }
     with contextlib.suppress(Exception):
         await asyncio.wait_for(
-            col.update_one(
-                {"_id": _LEASE_DOC_ID},
-                {"$set": {"owner": _INSTANCE_ID, "updated_at": time.time()}},
-                upsert=True,
-            ),
+            col.update_one({"_id": _LEASE_DOC_ID}, {"$set": claim}, upsert=True),
             timeout=4.0,
         )
 
 
-async def renew_instance_lease() -> None:
-    """Refresh container lease heartbeat while this instance owns the active session."""
-    with contextlib.suppress(Exception):
+async def renew_instance_lease() -> bool:
+    """Refresh container lease heartbeat and yield immediately if a newer instance requests handover."""
+    if _yielded_session:
+        return False
+    try:
         col = _mongo_async_.Annie.runtime_locks
+        doc = await asyncio.wait_for(col.find_one({"_id": _LEASE_DOC_ID}), timeout=4.0)
+        now = time.time()
+        if isinstance(doc, dict):
+            owner = str(doc.get("owner") or "")
+            if owner and owner != _INSTANCE_ID:
+                return False
+            handover_to = str(doc.get("handover_to") or "")
+            handover_at = float(doc.get("handover_at") or 0.0)
+            if handover_to and handover_to != _INSTANCE_ID and (now - handover_at) < 120.0:
+                await _yield_telegram_session(reason=f"incoming {handover_to[:8]}")
+                return False
         await asyncio.wait_for(
             col.update_one(
-                {"_id": _LEASE_DOC_ID},
-                {"$set": {"owner": _INSTANCE_ID, "updated_at": time.time()}},
-                upsert=True,
+                {"_id": _LEASE_DOC_ID, "owner": _INSTANCE_ID},
+                {"$set": {"updated_at": time.time()}},
+                upsert=doc is None,
             ),
             timeout=4.0,
         )
+        return True
+    except Exception:
+        return False
 
 
 async def release_instance_lease() -> None:
@@ -426,7 +497,39 @@ async def release_instance_lease() -> None:
         )
 
 
+async def _lease_heartbeat_loop() -> None:
+    while not _yielded_session:
+        await renew_instance_lease()
+        if _yielded_session:
+            break
+        await asyncio.sleep(_LEASE_HEARTBEAT_SEC)
+
+
+def start_lease_heartbeat() -> None:
+    """Start rapid MongoDB lease heartbeat right after acquire_instance_lease succeeds."""
+    global _lease_task
+    if _yielded_session:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    if _lease_task is None or _lease_task.done():
+        _lease_task = loop.create_task(_lease_heartbeat_loop(), name="session-lease-heartbeat")
+
+
+async def stop_lease_heartbeat() -> None:
+    global _lease_task
+    if _lease_task is not None and not _lease_task.done():
+        _lease_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await _lease_task
+    _lease_task = None
+
+
 async def _check_and_heal_assistants() -> int:
+    if _yielded_session:
+        return 0
     from AnnieXMedia import userbot
     from AnnieXMedia.core import userbot as userbot_mod
     from AnnieXMedia.core.call import StreamController
@@ -1006,6 +1109,9 @@ async def run_heal_cycle() -> None:
     global _last_prune_ts
     health_state["last_check_at"] = int(time.time())
 
+    if _yielded_session:
+        return
+
     try:
         await asyncio.wait_for(_mongo_async_.admin.command("ping"), timeout=6.0)
         health_state["db_ok"] = True
@@ -1014,6 +1120,9 @@ async def run_heal_cycle() -> None:
         health_state["db_ok"] = False
         health_state["last_error"] = redact_secrets(str(exc))[:200]
         log.warning(f"🛡️ MongoDB health check failed: {health_state['last_error']}")
+
+    if _yielded_session:
+        return
 
     await _check_and_heal_bot()
     await _check_and_heal_assistants()
@@ -1116,12 +1225,14 @@ def start_self_heal() -> None:
     loop = asyncio.get_running_loop()
     install_loop_exception_handler(loop)
     _ensure_watchdog_and_keepalive()
+    start_lease_heartbeat()
     log.info("🛡️ Self-Healing Watchdog & Keep-Alive Engine started.")
 
 
 async def stop_self_heal() -> None:
     global _running, _watchdog_task, _keepalive_task
     _running = False
+    await stop_lease_heartbeat()
     for t in (_watchdog_task, _keepalive_task):
         if t is not None and not t.done():
             t.cancel()

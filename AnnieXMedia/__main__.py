@@ -14,7 +14,9 @@ from AnnieXMedia.core.dir import prune_storage_cache
 from AnnieXMedia.core.mongo import ensure_indexes
 from AnnieXMedia.core.self_heal import (
     acquire_instance_lease,
+    has_yielded_session,
     release_instance_lease,
+    start_lease_heartbeat,
     start_self_heal,
     stop_self_heal,
 )
@@ -82,6 +84,7 @@ async def init():
     cleanup_task = None
     try:
         await acquire_instance_lease()
+        start_lease_heartbeat()
         await app.start()
         for all_module in ALL_MODULES:
             importlib.import_module("AnnieXMedia.plugins" + all_module)
@@ -118,14 +121,16 @@ async def init():
             await asyncio.wait_for(stop_self_heal(), timeout=5.0)
         for step in (
             StreamController.stop,
-            app.stop,
             userbot.stop,
+            app.stop,
             Carbon.close,
             close_http_session,
             stop_web_server,
         ):
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(step(), timeout=6.0)
+        if not has_yielded_session():
+            await asyncio.sleep(2.0)
         await release_instance_lease()
         LOGGER("AnnieXMedia").info("sᴛᴏᴘᴘɪɴɢ ᴀɴɴɪᴇ ᴍᴜsɪᴄ ʙᴏᴛ ...")
 
