@@ -3,6 +3,7 @@ import asyncio
 import html
 import json
 import platform
+import random
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -18,11 +19,11 @@ from AnnieXMedia.core.assistant_helper import ensure_assistant_in_chat
 from AnnieXMedia.core.call import AUDIO_FX_FILTERS, StreamController, get_audio_settings
 from AnnieXMedia.core.dir import prune_storage_cache
 from AnnieXMedia.core.mongo import mongodb
-from AnnieXMedia.core.prefetch import clean_song_title
+from AnnieXMedia.core.prefetch import clean_song_title, schedule_prefetch_next
 from AnnieXMedia.core.self_heal import get_health_snapshot, report_and_heal_error, run_heal_cycle
 from AnnieXMedia.core.tasks import active_task_count
 from AnnieXMedia.core.track_cache import stats as cache_stats, track_cachedb
-from AnnieXMedia.core.vc_state import get_sleep_remaining, set_sleep_timer
+from AnnieXMedia.core.vc_state import get_sleep_remaining, schedule_snapshot_save, set_sleep_timer
 from AnnieXMedia.core.webapp_auth import verify_game_launch, verify_telegram_init_data
 from AnnieXMedia.misc import SUDOERS, _boot_, db
 from AnnieXMedia.platforms.Youtube import clear_youtube_caches
@@ -723,6 +724,26 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
             await music_on(chat_id)
             return 200, {"ok": True, "action": "seek", "played_sec": target_sec}
 
+        if action == "shuffle":
+            q_list = db.get(chat_id) or []
+            if len(q_list) > 2:
+                head = q_list.pop(0)
+                random.shuffle(q_list)
+                q_list.insert(0, head)
+                schedule_snapshot_save(chat_id, force=True)
+                schedule_prefetch_next(chat_id)
+            return 200, {"ok": True, "action": "shuffled"}
+
+        if action == "clear_queue":
+            q_list = db.get(chat_id) or []
+            if len(q_list) > 1:
+                removed_items = q_list[1:]
+                db[chat_id] = [q_list[0]]
+                for item in removed_items:
+                    await auto_clean(item)
+                schedule_snapshot_save(chat_id, force=True)
+            return 200, {"ok": True, "action": "cleared"}
+
         if action in ("remove", "move_top"):
             q_list = db.get(chat_id) or []
             try:
@@ -734,10 +755,14 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
             if action == "remove":
                 removed = q_list.pop(q_idx)
                 await auto_clean(removed)
+                schedule_snapshot_save(chat_id, force=True)
+                schedule_prefetch_next(chat_id)
                 return 200, {"ok": True, "action": "removed"}
             if q_idx > 1:
                 moved = q_list.pop(q_idx)
                 q_list.insert(1, moved)
+                schedule_snapshot_save(chat_id, force=True)
+                schedule_prefetch_next(chat_id)
             return 200, {"ok": True, "action": "moved_top"}
 
         return 400, {"error": "Unsupported action."}

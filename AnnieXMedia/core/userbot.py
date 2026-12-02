@@ -26,6 +26,11 @@ def _make_assistant(name: str, session_str: Optional[str]) -> Optional[Client]:
         session_string=s,
         no_updates=False,
         workers=4,
+        max_message_cache_size=40,
+        max_topic_cache_size=16,
+        max_sticker_set_name_cache_size=16,
+        fetch_stories=False,
+        fetch_stickers=False,
     )
 
 

@@ -2,6 +2,7 @@
 """Self-healing watchdog, idle optimization, error auto-recovery, and keep-alive persistence engine."""
 import asyncio
 import contextlib
+import ctypes
 import gc
 import os
 import sys
@@ -29,9 +30,9 @@ _COOKIE_REFRESH_SEC = 21600.0
 _COOKIE_ERR_COOLDOWN = 900.0
 _IDLE_MAINT_SEC = 300.0
 _IDLE_GC_SEC = 900.0
-_PRESSURE_CLEAN_SEC = 120.0
-_RAM_PRESSURE_PCT = 75.0
-_MIN_FREE_RAM_MB = 95.0
+_PRESSURE_CLEAN_SEC = 180.0
+_RAM_PRESSURE_PCT = 84.0
+_MIN_FREE_RAM_MB = 64.0
 _DISK_PRESSURE_PCT = 82.0
 _MAX_CACHE_KEYS = 4096
 _ERROR_HEAL_COOLDOWN_SEC = 15.0
@@ -943,6 +944,23 @@ def _trim_all_runtime_caches(now: float) -> int:
     return trimmed
 
 
+_LIBC_HANDLE = None
+
+
+def _release_os_memory() -> None:
+    """Run Python cyclic GC and ask glibc to return unused heap arenas back to Linux."""
+    global _LIBC_HANDLE
+    with contextlib.suppress(Exception):
+        gc.collect()
+    try:
+        if _LIBC_HANDLE is None and sys.platform.startswith("linux"):
+            _LIBC_HANDLE = ctypes.CDLL("libc.so.6")
+        if _LIBC_HANDLE is not None and hasattr(_LIBC_HANDLE, "malloc_trim"):
+            _LIBC_HANDLE.malloc_trim(0)
+    except Exception:
+        pass
+
+
 async def _run_pressure_cleanup(now: float) -> None:
     """Proactively free RAM and prune stale cache files whenever resource pressure spikes."""
     global _last_pressure_prune_ts
@@ -962,14 +980,20 @@ async def _run_pressure_cleanup(now: float) -> None:
     with contextlib.suppress(Exception):
         await asyncio.to_thread(prune_storage_cache, 900)
         await asyncio.to_thread(_prune_runtime_artifacts, now)
-        await asyncio.to_thread(gc.collect)
+        await asyncio.to_thread(_release_os_memory)
 
+    ram_after, free_after, _ = await asyncio.to_thread(_read_system_pressure)
+    health_state["last_ram_pct"] = round(ram_after or ram_pct, 1)
+    reclaimed_mb = max(0.0, free_after - free_mb)
     health_state["pressure_cleanups"] += 1
-    health_state["recoveries"] += 1
-    log.info(
-        f"⚡ Pressure self-heal reclaimed RAM/disk (RAM={ram_pct:.1f}%, free={free_mb:.0f}MB, "
-        f"disk={disk_pct:.1f}%, trimmed={trimmed})."
+    msg = (
+        f"⚡ Pressure self-heal reclaimed RAM/disk (RAM={health_state['last_ram_pct']:.1f}%, "
+        f"free={free_after:.0f}MB, +{reclaimed_mb:.1f}MB, disk={disk_pct:.1f}%, trimmed={trimmed})."
     )
+    if trimmed > 0 or reclaimed_mb >= 2.0:
+        log.info(msg)
+    else:
+        log.debug(msg)
 
 
 async def _run_git_cmd(*args: str, timeout: float = 25.0) -> tuple[int, str, str]:
@@ -1093,7 +1117,7 @@ async def _run_idle_maintenance(now: float) -> None:
     if (now - _last_gc_ts) >= _IDLE_GC_SEC:
         _last_gc_ts = now
         with contextlib.suppress(Exception):
-            await asyncio.to_thread(gc.collect)
+            await asyncio.to_thread(_release_os_memory)
 
     health_state["idle_cleanups"] += 1
     health_state["last_idle_cleanup_at"] = int(now)

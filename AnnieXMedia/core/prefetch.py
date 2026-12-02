@@ -27,11 +27,26 @@ _CLEAN_TITLE_RE = re.compile(
     r"\b(?:official\s*(?:music)?\s*video|lyrical\s*video|full\s*song|hd|4k)\b)",
     re.IGNORECASE,
 )
-_NOISE_WORDS = ("reaction", "teaser", "trailer", "shorts", "whatsapp status", "ringtone")
+_NOISE_WORDS = (
+    "reaction",
+    "teaser",
+    "trailer",
+    "shorts",
+    "whatsapp status",
+    "ringtone",
+    "karaoke",
+    "instrumental",
+    "tutorial",
+    "unboxing",
+    "prank",
+    "meme",
+    "compilation",
+)
 _HISTORY_MAX = 30
 _MAX_AUTOPLAY_CHATS = 1024
 
 _recent_vidids: Dict[int, Deque[str]] = {}
+_recent_titles: Dict[int, Deque[str]] = {}
 _last_tracks: Dict[int, Dict[str, Any]] = {}
 _prefetch_inflight: set[tuple[int, str]] = set()
 _prefetch_tasks: set[asyncio.Task] = set()
@@ -46,10 +61,23 @@ def _autoplay_lock(chat_id: int) -> asyncio.Lock:
                 if not _autoplay_locks[cid].locked():
                     _autoplay_locks.pop(cid, None)
                     _recent_vidids.pop(cid, None)
+                    _recent_titles.pop(cid, None)
                     _last_tracks.pop(cid, None)
         lock = asyncio.Lock()
         _autoplay_locks[chat_id] = lock
     return lock
+
+
+_FP_STRIP_RE = re.compile(
+    r"\b(?:official|music|video|audio|lyrical|lyrics|lyric|full|song|hd|4k)\b",
+    re.IGNORECASE,
+)
+
+
+def _title_fingerprint(raw_title: str) -> str:
+    cleaned = clean_song_title(raw_title)
+    cleaned = _FP_STRIP_RE.sub(" ", cleaned).lower()
+    return re.sub(r"[^a-z0-9]+", "", cleaned)[:48]
 
 
 def record_played_track(chat_id: int, track: Optional[Dict[str, Any]]) -> None:
@@ -57,14 +85,22 @@ def record_played_track(chat_id: int, track: Optional[Dict[str, Any]]) -> None:
     if not chat_id or not isinstance(track, dict):
         return
     vid = str(track.get("vidid") or "").strip()
+    raw_title = str(track.get("title") or "")
     if len(_recent_vidids) >= _MAX_AUTOPLAY_CHATS and chat_id not in _recent_vidids:
-        _recent_vidids.pop(next(iter(_recent_vidids)), None)
+        evicted = next(iter(_recent_vidids))
+        _recent_vidids.pop(evicted, None)
+        _recent_titles.pop(evicted, None)
     hist = _recent_vidids.setdefault(chat_id, deque(maxlen=_HISTORY_MAX))
     if is_valid_vidid(vid) and vid not in hist:
         hist.append(vid)
+    fp = _title_fingerprint(raw_title)
+    if fp:
+        t_hist = _recent_titles.setdefault(chat_id, deque(maxlen=_HISTORY_MAX))
+        if fp not in t_hist:
+            t_hist.append(fp)
     _last_tracks[chat_id] = {
         "vidid": vid,
-        "title": str(track.get("title") or ""),
+        "title": raw_title,
         "streamtype": str(track.get("streamtype") or "audio"),
         "chat_id": int(track.get("chat_id") or chat_id),
     }
@@ -139,7 +175,7 @@ def schedule_prefetch_next(chat_id: int) -> None:
         _prefetch_inflight.discard(key)
 
 
-def _pick_autoplay_queries(title: str) -> list[str]:
+def _pick_autoplay_queries(title: str, step: int = 0) -> list[str]:
     base = clean_song_title(title)
     if not base:
         return []
@@ -153,7 +189,11 @@ def _pick_autoplay_queries(title: str) -> list[str]:
         if len(head) >= 3:
             queries.append(f"{head} related songs")
     queries.append(f"{base} similar songs mix")
+    queries.append(f"{base} radio playlist audio")
     queries.append(f"{base} song")
+    if len(queries) > 1 and step > 0:
+        rot = step % len(queries)
+        queries = queries[rot:] + queries[:rot]
     return queries
 
 
@@ -184,11 +224,16 @@ async def queue_smart_autoplay_track(
             return None
 
         recent = set(_recent_vidids.get(chat_id) or ())
+        recent_titles = set(_recent_titles.get(chat_id) or ())
+        seed_low = last_title.lower()
+        seed_fp = _title_fingerprint(last_title)
+        if seed_fp:
+            recent_titles.add(seed_fp)
         if is_valid_vidid(last_vid):
             recent.add(last_vid)
 
         chosen = None
-        for q in _pick_autoplay_queries(last_title):
+        for q in _pick_autoplay_queries(last_title, step=len(recent)):
             try:
                 res = await asyncio.wait_for(VideosSearch(q, limit=10).next(), timeout=10.0)
                 items = res.get("result") or []
@@ -199,8 +244,11 @@ async def queue_smart_autoplay_track(
                 if not is_valid_vidid(vid) or vid in recent:
                     continue
                 cand_title = str(item.get("title") or "").strip()
+                cand_fp = _title_fingerprint(cand_title)
+                if cand_fp and cand_fp in recent_titles:
+                    continue
                 low_t = cand_title.lower()
-                if any(w in low_t for w in _NOISE_WORDS):
+                if any(w in low_t and w not in seed_low for w in _NOISE_WORDS):
                     continue
                 dur_str = str(item.get("duration") or "").strip()
                 if not dur_str or dur_str.lower() == "none":
@@ -231,6 +279,9 @@ async def queue_smart_autoplay_track(
 
         hist = _recent_vidids.setdefault(chat_id, deque(maxlen=_HISTORY_MAX))
         hist.append(cand_vid)
+        cand_fp = _title_fingerprint(cand_title)
+        if cand_fp:
+            _recent_titles.setdefault(chat_id, deque(maxlen=_HISTORY_MAX)).append(cand_fp)
 
         resolved_path = find_local_media(cand_vid, is_video=is_video)
         if not resolved_path:

@@ -407,12 +407,15 @@ async function fetchLB() {
       rows.innerHTML = '<p style="color:var(--sub);font-size:13px">No scores yet. Play a round to claim #1!</p>';
       return;
     }
-    rows.innerHTML = list.map((e, i) => `
-      <div class="lb-row">
+    rows.innerHTML = list.map((e, i) => {
+      const isMe = tgUser && tgUser.id && Number(e.user_id) === Number(tgUser.id);
+      return `
+      <div class="lb-row" style="${isMe ? "background:rgba(0,245,212,.1);border-radius:8px;padding:7px 8px;" : ""}">
         <span class="lb-rank">#${e.rank || (i + 1)}</span>
-        <span class="lb-name">${esc(e.name || "Player")}</span>
+        <span class="lb-name">${esc(e.name || "Player")}${isMe ? " (You)" : ""}</span>
         <span class="lb-score">${e.score}</span>
-      </div>`).join("");
+      </div>`;
+    }).join("");
   } catch (e) {
     rows.innerHTML = '<p style="color:var(--sub);font-size:13px">Leaderboard unavailable offline.</p>';
   }

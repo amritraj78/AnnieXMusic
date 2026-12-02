@@ -270,7 +270,13 @@
       <div id="lyricsBody" class="lyrics-box"><div class="empty">Loading lyrics…</div></div>
     </div>
     <div class="card">
-      <div class="sec-title">Up Next Queue</div>
+      <div class="sec-head">
+        <div class="sec-title">Up Next Queue</div>
+        <div class="q-acts" id="qHeadActs" style="display:none;">
+          <button class="q-mini" onclick="sendControl('shuffle')">🔀 Shuffle</button>
+          <button class="q-mini" onclick="sendControl('clear_queue')">🗑 Clear</button>
+        </div>
+      </div>
       <div id="queueList"><div class="empty">Queue is empty. Search a song in the Search tab!</div></div>
     </div>
   </section>
@@ -731,6 +737,8 @@ function renderOverview(data) {
   syncLyricsHighlight();
 
   const qEl = document.getElementById("queueList");
+  const qHeadActs = document.getElementById("qHeadActs");
+  if (qHeadActs) qHeadActs.style.display = (cur.queue && cur.queue.length && cur.can_control) ? "flex" : "none";
   if (!cur.queue || !cur.queue.length) {
     qEl.innerHTML = `<div class="empty">${cur.autoplay ? "Queue empty — Smart Autoplay Radio will pick the next song!" : "No upcoming tracks queued."}</div>`;
   } else {
@@ -906,7 +914,7 @@ async function loadLyrics(title) {
     metaEl.textContent = (data.artist ? data.artist + " — " : "") + (data.title || title);
     if (data.synced && data.lines && data.lines.length) {
       bodyEl.innerHTML = data.lines.map((ln, idx) =>
-        `<div class="lyr-line" id="lyr-${idx}" data-t="${ln.time_sec}">${esc(ln.text)}</div>`
+        `<div class="lyr-line" id="lyr-${idx}" data-t="${ln.time_sec}" style="cursor:pointer;" title="Tap to seek" onclick="commitSeek(${Math.max(1, Math.round(Number(ln.time_sec) || 0))})">${esc(ln.text)}</div>`
       ).join("");
       syncLyricsHighlight();
     } else {

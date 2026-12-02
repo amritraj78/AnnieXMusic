@@ -67,13 +67,21 @@ def generate_progress_bar(played_sec, duration_sec):
 
 
 def control_buttons(_, chat_id):
-    return [[
-        InlineKeyboardButton(text="▷", callback_data=f"stream_admin Resume|{chat_id}"),
-        InlineKeyboardButton(text="II", callback_data=f"stream_admin Pause|{chat_id}"),
-        InlineKeyboardButton(text="↻", callback_data=f"stream_admin Replay|{chat_id}"),
-        InlineKeyboardButton(text="‣‣I", callback_data=f"stream_admin Skip|{chat_id}"),
-        InlineKeyboardButton(text="▢", callback_data=f"stream_admin Stop|{chat_id}"),
-    ]]
+    return [
+        [
+            InlineKeyboardButton(text="▷", callback_data=f"stream_admin Resume|{chat_id}"),
+            InlineKeyboardButton(text="II", callback_data=f"stream_admin Pause|{chat_id}"),
+            InlineKeyboardButton(text="↻", callback_data=f"stream_admin Replay|{chat_id}"),
+            InlineKeyboardButton(text="‣‣I", callback_data=f"stream_admin Skip|{chat_id}"),
+            InlineKeyboardButton(text="▢", callback_data=f"stream_admin Stop|{chat_id}"),
+        ],
+        [
+            InlineKeyboardButton(text="🔁 Loop", callback_data=f"stream_admin Loop|{chat_id}"),
+            InlineKeyboardButton(text="🔀 Shuffle", callback_data=f"stream_admin Shuffle|{chat_id}"),
+            InlineKeyboardButton(text="📻 Radio", callback_data=f"stream_admin Autoplay|{chat_id}"),
+            InlineKeyboardButton(text="🎛️ FX", callback_data=f"stream_admin FXCycle|{chat_id}"),
+        ],
+    ]
 
 
 def stream_markup_timer(_, chat_id, played, dur):

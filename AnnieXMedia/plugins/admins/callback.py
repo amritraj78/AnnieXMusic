@@ -5,6 +5,7 @@ import html
 import random
 import time
 from pyrogram import filters
+from pyrogram.enums import ChatType
 from pyrogram.errors import MessageIdInvalid
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 from config import (
@@ -20,7 +21,7 @@ from config import (
 )
 from strings import get_string
 from AnnieXMedia import YouTube, app
-from AnnieXMedia.core.call import StreamController
+from AnnieXMedia.core.call import AUDIO_FX_FILTERS, StreamController, get_audio_settings
 from AnnieXMedia.core.prefetch import (
     queue_smart_autoplay_track,
     record_played_track,
@@ -29,6 +30,8 @@ from AnnieXMedia.core.prefetch import (
 from AnnieXMedia.core.vc_state import schedule_snapshot_save
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils.database import (
+    autoplay_off,
+    autoplay_on,
     get_active_chats,
     get_assistant,
     get_cmode,
@@ -136,7 +139,26 @@ async def _execute_admin_action(
         await callback.answer()
         random.shuffle(playlist)
         playlist.insert(0, popped)
+        schedule_snapshot_save(chat_id, force=True)
+        schedule_prefetch_next(chat_id)
         await callback.message.reply_text(_["admin_44"].format(user_mention))
+
+    elif command == "Autoplay":
+        cur_ap = await is_autoplay(chat_id)
+        if cur_ap:
+            await autoplay_off(chat_id)
+            await callback.answer("📻 Smart Autoplay Radio: OFF", show_alert=True)
+        else:
+            await autoplay_on(chat_id)
+            await callback.answer("📻 Smart Autoplay Radio: ON", show_alert=True)
+
+    elif command == "FXCycle":
+        fx_keys = tuple(AUDIO_FX_FILTERS.keys())
+        cur_fx = str(get_audio_settings(chat_id).get("fx") or "normal")
+        next_idx = (fx_keys.index(cur_fx) + 1) % len(fx_keys) if cur_fx in fx_keys else 0
+        next_fx = fx_keys[next_idx]
+        await StreamController.apply_audio_settings(chat_id, fx=next_fx)
+        await callback.answer(f"🎛️ Audio FX: {next_fx.upper()}", show_alert=True)
 
     elif command in ["Skip", "Replay"]:
         await handle_skip_replay(callback, _, chat_id, command, user_mention)
@@ -590,10 +612,11 @@ async def close_menu(_, query: CallbackQuery):
             return
         chat = query.message.chat
         await query.message.delete()
-        user_mention = query.from_user.mention if query.from_user else "Admin"
-        msg = await app.send_message(chat.id, f"✅ ᴄʟᴏꜱᴇᴅ ʙʏ : {user_mention}")
-        await asyncio.sleep(2)
-        await msg.delete()
+        if chat.type != ChatType.PRIVATE:
+            user_mention = query.from_user.mention if query.from_user else "Admin"
+            msg = await app.send_message(chat.id, f"✅ ᴄʟᴏꜱᴇᴅ ʙʏ : {user_mention}")
+            await asyncio.sleep(2)
+            await msg.delete()
     except Exception:
         pass
 

@@ -13,6 +13,7 @@ from AnnieXMedia.utils.inline.help import (
     first_page,
     help_back_markup,
     private_help_panel,
+    role_page,
     second_page,
 )
 from AnnieXMedia.utils.inline.start import private_panel
@@ -94,22 +95,23 @@ async def help_com_group(client: Client, message: Message, _):
 
 # ────────────────────────────────────────────────  main help buttons ──
 
-@app.on_callback_query(filters.regex(r"^help_callback hb(\d+)_p(\d+)$") & ~BANNED_USERS)
+@app.on_callback_query(filters.regex(r"^help_callback hb(\d+)_(p\d+|r(?:members|admins|owner))$") & ~BANNED_USERS)
 @languageCB
 async def helper_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
-    match = re.match(r"^help_callback hb(\d+)_p(\d+)$", CallbackQuery.data)
+    match = re.match(r"^help_callback hb(\d+)_(p\d+|r(?:members|admins|owner))$", CallbackQuery.data)
     if not match:
         return await CallbackQuery.answer("Invalid callback.", show_alert=True)
 
     number = int(match.group(1))
-    current_page = int(match.group(2))
+    origin_tok = match.group(2)
+    origin = origin_tok[1:] if origin_tok.startswith("p") else origin_tok
 
     #── Action (1) gets its own sub-menu
     if number == 1:
         await _safe_help_edit(
             CallbackQuery,
             _["S_B_M"],
-            reply_markup=action_sub_menu(_, current_page),
+            reply_markup=action_sub_menu(_, origin),
         )
         return
 
@@ -121,10 +123,25 @@ async def helper_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     await _safe_help_edit(
         CallbackQuery,
         help_text,
-        reply_markup=help_back_markup(_, current_page),
+        reply_markup=help_back_markup(_, origin),
     )
 
 # ─────────────────────────────────────────  pagination callbacks ─────
+
+@app.on_callback_query(filters.regex(r"^help_role:(members|admins|owner)$") & ~BANNED_USERS)
+@languageCB
+async def help_role_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
+    role_key = CallbackQuery.data.split(":", 1)[1]
+    role_titles = {
+        "members": "👥 <b>Member Commands</b> — Music, Mini App, Games & Fun Tools",
+        "admins": "🛡️ <b>Admin Commands</b> — Moderation, Voice Chat Controls & Group Tools",
+        "owner": "👑 <b>Owner & Sudo Commands</b> — Global Controls, Logs & Self-Heal",
+    }
+    await _safe_help_edit(
+        CallbackQuery,
+        role_titles.get(role_key, _["help_1"].format(SUPPORT_CHAT)),
+        reply_markup=role_page(_, role_key),
+    )
 
 @app.on_callback_query(filters.regex(r"^help_next_(\d+)$") & ~BANNED_USERS)
 @languageCB
@@ -150,41 +167,53 @@ async def help_prev_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     else:
         await CallbackQuery.answer("No previous page.", show_alert=True)
 
-@app.on_callback_query(filters.regex(r"^help_back_(\d+)$") & ~BANNED_USERS)
+@app.on_callback_query(filters.regex(r"^help_back_(.+)$") & ~BANNED_USERS)
 @languageCB
 async def help_back_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
-    page = CallbackQuery.data.split("_")[-1]
-    if page == "1":
+    page = CallbackQuery.data.split("help_back_", 1)[-1]
+    caption = _["help_1"].format(SUPPORT_CHAT)
+    if page in ("1", "p1"):
         keyboard = first_page(_)
-    elif page == "2":
+    elif page in ("2", "p2"):
         keyboard = second_page(_)
+    elif page in ("rmembers", "radmins", "rowner"):
+        role_key = page[1:]
+        role_titles = {
+            "members": "👥 <b>Member Commands</b> — Music, Mini App, Games & Fun Tools",
+            "admins": "🛡️ <b>Admin Commands</b> — Moderation, Voice Chat Controls & Group Tools",
+            "owner": "👑 <b>Owner & Sudo Commands</b> — Global Controls, Logs & Self-Heal",
+        }
+        caption = role_titles.get(role_key, caption)
+        keyboard = role_page(_, role_key)
     else:
         return await CallbackQuery.answer("Invalid page.", show_alert=True)
 
     await _safe_help_edit(
         CallbackQuery,
-        _["help_1"].format(SUPPORT_CHAT),
+        caption,
         reply_markup=keyboard,
     )
 
 # ────────────────────────────────────────  sub-topic buttons (Action) ─
 
-@app.on_callback_query(filters.regex(r"^action_prom_1$") & ~BANNED_USERS)
+@app.on_callback_query(filters.regex(r"^action_prom_(.+)$") & ~BANNED_USERS)
 @languageCB
 async def action_prom_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
+    origin = CallbackQuery.data.split("action_prom_", 1)[-1] or "1"
     await _safe_help_edit(
         CallbackQuery,
         helpers.HELP_1_PROMO,
-        reply_markup=help_back_markup(_, 1),
+        reply_markup=help_back_markup(_, origin),
     )
 
-@app.on_callback_query(filters.regex(r"^action_pun_1$") & ~BANNED_USERS)
+@app.on_callback_query(filters.regex(r"^action_pun_(.+)$") & ~BANNED_USERS)
 @languageCB
 async def action_pun_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
+    origin = CallbackQuery.data.split("action_pun_", 1)[-1] or "1"
     await _safe_help_edit(
         CallbackQuery,
         helpers.HELP_1_PUNISH,
-        reply_markup=help_back_markup(_, 1),
+        reply_markup=help_back_markup(_, origin),
     )
 
 # ────────────────────────────────────────────────  back to start panel ─

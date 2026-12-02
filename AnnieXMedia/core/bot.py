@@ -58,6 +58,10 @@ class MusicBotClient(Client):
             bot_token=config.BOT_TOKEN,
             workers=8,
             max_concurrent_transmissions=4,
+            max_message_cache_size=120,
+            max_topic_cache_size=64,
+            max_sticker_set_name_cache_size=64,
+            fetch_stories=False,
         )
         self.id = 0
         self.username = None
