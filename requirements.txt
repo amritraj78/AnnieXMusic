@@ -5,7 +5,7 @@ edge-tts
 gitpython
 gpytranslate
 heroku3
-httpx[http2]>=0.28.1
+httpx[http2]>=0.29.0
 kurigram>=2.2.14
 motor
 nekosbest
