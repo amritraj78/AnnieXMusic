@@ -61,8 +61,8 @@ def private_panel(_):
     if webapp_url:
         buttons.append(
             [
-                InlineKeyboardButton("🎵 Mini App", web_app=WebAppInfo(url=f"{webapp_url}/app")),
-                InlineKeyboardButton("🕹️ Neon Arcade", web_app=WebAppInfo(url=f"{webapp_url}/game")),
+                InlineKeyboardButton("🎵 ᴍɪɴɪ ᴀᴘᴘ", web_app=WebAppInfo(url=f"{webapp_url}/app")),
+                InlineKeyboardButton("🕹️ ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ", web_app=WebAppInfo(url=f"{webapp_url}/game")),
             ]
         )
     buttons.append(

@@ -66,10 +66,10 @@ async def cmd_autoplay(_, message: Message, _lang):
             await autoplay_on(message.chat.id)
             new_state = True
 
-    status_lbl = "✅ <b>Enabled</b>" if new_state else "⛔ <b>Disabled</b>"
+    status_lbl = "✅ <b>ᴇɴᴀʙʟᴇᴅ</b>" if new_state else "⛔ <b>ᴅɪsᴀʙʟᴇᴅ</b>"
     await message.reply_text(
-        f"📻 <b>Smart Autoplay Radio:</b> {status_lbl}\n\n"
-        f"{'When the queue ends, similar songs will play automatically.' if new_state else 'Bot will leave the Voice Chat after the queue finishes.'}",
+        f"📻 <b>sᴍᴀʀᴛ ᴀᴜᴛᴏᴘʟᴀʏ ʀᴀᴅɪᴏ :</b> {status_lbl}\n\n"
+        f"{'ᴡʜᴇɴ ᴛʜᴇ ǫᴜᴇᴜᴇ ᴇɴᴅs, sɪᴍɪʟᴀʀ sᴏɴɢs ᴡɪʟʟ ᴘʟᴀʏ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ.' if new_state else 'ʙᴏᴛ ᴡɪʟʟ ʟᴇᴀᴠᴇ ᴛʜᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴀғᴛᴇʀ ᴛʜᴇ ǫᴜᴇᴜᴇ ғɪɴɪsʜᴇs.'}",
         parse_mode=ParseMode.HTML,
         reply_markup=close_markup(_lang),
     )
@@ -100,35 +100,35 @@ async def cmd_selfheal(_, message: Message):
 
     last_err = html.escape(str(snap.get("last_error") or ""))
     last_src = html.escape(str(snap.get("last_error_source") or "runtime"))
-    err_line = f"• <b>Last Error:</b> <code>{last_src}: {last_err}</code>\n" if last_err else ""
+    err_line = f"• <b>ʟᴀsᴛ ᴇʀʀᴏʀ :</b> <code>{last_src}: {last_err}</code>\n" if last_err else ""
     yt_cd = get_yt_bot_cooldown_sec()
-    yt_shield = f"Bypass Active (<code>{yt_cd}s</code> left)" if yt_cd > 0 else "Ready"
+    yt_shield = f"ʙʏᴘᴀss ᴀᴄᴛɪᴠᴇ (<code>{yt_cd}s</code> ʟᴇғᴛ)" if yt_cd > 0 else "ʀᴇᴀᴅʏ"
     rescues = int(waterfall_stats.get("rescues") or 0)
     src_map = waterfall_stats.get("sources") or {}
-    src_summary = html.escape(", ".join(f"{k}: {v}" for k, v in list(src_map.items())[:5]) or "None")
+    src_summary = html.escape(", ".join(f"{k}: {v}" for k, v in list(src_map.items())[:5]) or "ɴᴏɴᴇ")
 
     await message.reply_text(
-        "🛡️ <b>AnnieXMusic Self-Heal &amp; Automation Telemetry</b>\n\n"
-        f"• <b>Bot Connected:</b> <code>{'Yes' if snap['bot_connected'] else 'No'}</code>\n"
-        f"• <b>MongoDB Healthy:</b> <code>{'Yes' if snap['db_ok'] else 'No'}</code>\n"
-        f"• <b>Assistants Online:</b> <code>{snap['assistants_online']}</code>\n"
-        f"• <b>Keep-Alive Ping OK:</b> <code>{'Yes' if snap['last_keepalive_ok'] else 'No'}</code>\n"
-        f"• <b>Auto-Recoveries:</b> <code>{snap['recoveries']}</code> "
-        f"(Ghost: <code>{snap['ghost_calls_healed']}</code>, Stalled: <code>{snap['stalled_calls_healed']}</code>, "
-        f"Errors Healed: <code>{snap['auto_healed_errors']}</code>)\n"
-        f"• <b>Idle Cleanups:</b> <code>{snap['idle_cleanups']}</code> | <b>RAM/Disk Cleanups:</b> <code>{snap['pressure_cleanups']}</code> (Full clean: <code>{snap.get('storage_cleanups', 0)}</code>)\n"
-        f"• <b>Container Disk:</b> <code>{snap.get('last_disk_pct', 0.0):.1f}%</code> (Free: <code>{snap.get('last_disk_free_mb', 0.0):.0f}MB</code>, App Cache: <code>{snap.get('last_app_storage_mb', 0.0):.1f}MB</code>)\n"
-        f"• <b>Container RAM:</b> <code>{snap['last_ram_pct']:.1f}%</code> (Free: <code>{snap.get('last_free_mb', 0):.0f}MB</code>, Process RSS: <code>{snap.get('last_rss_mb', 0):.0f}MB</code>)\n"
-        f"• <b>Idle Auto-Update:</b> <code>{'On' if auto_upd else 'Off'}</code> (<code>{snap['auto_updates']}</code> applied)\n"
-        f"• <b>YouTube Fallback Shield:</b> {yt_shield} | <b>Rescues:</b> <code>{rescues}</code> (<code>{src_summary}</code>)\n"
-        f"• <b>Handled Async Errors:</b> <code>{snap['unhandled_errors']}</code>\n"
+        "🛡️ <b>ᴀɴɴɪᴇxᴍᴜsɪᴄ sᴇʟғ-ʜᴇᴀʟ &amp; ᴀᴜᴛᴏᴍᴀᴛɪᴏɴ ᴛᴇʟᴇᴍᴇᴛʀʏ</b>\n\n"
+        f"• <b>ʙᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ :</b> <code>{'ʏᴇs' if snap['bot_connected'] else 'ɴᴏ'}</code>\n"
+        f"• <b>ᴍᴏɴɢᴏᴅʙ ʜᴇᴀʟᴛʜʏ :</b> <code>{'ʏᴇs' if snap['db_ok'] else 'ɴᴏ'}</code>\n"
+        f"• <b>ᴀssɪsᴛᴀɴᴛs ᴏɴʟɪɴᴇ :</b> <code>{snap['assistants_online']}</code>\n"
+        f"• <b>ᴋᴇᴇᴘ-ᴀʟɪᴠᴇ ᴘɪɴɢ ᴏᴋ :</b> <code>{'ʏᴇs' if snap['last_keepalive_ok'] else 'ɴᴏ'}</code>\n"
+        f"• <b>ᴀᴜᴛᴏ-ʀᴇᴄᴏᴠᴇʀɪᴇs :</b> <code>{snap['recoveries']}</code> "
+        f"(ɢʜᴏsᴛ : <code>{snap['ghost_calls_healed']}</code>, sᴛᴀʟʟᴇᴅ : <code>{snap['stalled_calls_healed']}</code>, "
+        f"ᴇʀʀᴏʀs ʜᴇᴀʟᴇᴅ : <code>{snap['auto_healed_errors']}</code>)\n"
+        f"• <b>ɪᴅʟᴇ ᴄʟᴇᴀɴᴜᴘs :</b> <code>{snap['idle_cleanups']}</code> | <b>ʀᴀᴍ/ᴅɪsᴋ ᴄʟᴇᴀɴᴜᴘs :</b> <code>{snap['pressure_cleanups']}</code> (ғᴜʟʟ ᴄʟᴇᴀɴ : <code>{snap.get('storage_cleanups', 0)}</code>)\n"
+        f"• <b>ᴄᴏɴᴛᴀɪɴᴇʀ ᴅɪsᴋ :</b> <code>{snap.get('last_disk_pct', 0.0):.1f}%</code> (ғʀᴇᴇ : <code>{snap.get('last_disk_free_mb', 0.0):.0f}ᴍʙ</code>, ᴀᴘᴘ ᴄᴀᴄʜᴇ : <code>{snap.get('last_app_storage_mb', 0.0):.1f}ᴍʙ</code>)\n"
+        f"• <b>ᴄᴏɴᴛᴀɪɴᴇʀ ʀᴀᴍ :</b> <code>{snap['last_ram_pct']:.1f}%</code> (ғʀᴇᴇ : <code>{snap.get('last_free_mb', 0):.0f}ᴍʙ</code>, ᴘʀᴏᴄᴇss ʀss : <code>{snap.get('last_rss_mb', 0):.0f}ᴍʙ</code>)\n"
+        f"• <b>ɪᴅʟᴇ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ :</b> <code>{'ᴏɴ' if auto_upd else 'ᴏғғ'}</code> (<code>{snap['auto_updates']}</code> ᴀᴘᴘʟɪᴇᴅ)\n"
+        f"• <b>ʏᴏᴜᴛᴜʙᴇ ғᴀʟʟʙᴀᴄᴋ sʜɪᴇʟᴅ :</b> {yt_shield} | <b>ʀᴇsᴄᴜᴇs :</b> <code>{rescues}</code> (<code>{src_summary}</code>)\n"
+        f"• <b>ʜᴀɴᴅʟᴇᴅ ᴀsʏɴᴄ ᴇʀʀᴏʀs :</b> <code>{snap['unhandled_errors']}</code>\n"
         f"{err_line}\n"
-        "💾 <b>Telegram Track Cache (Sub-1s Play)</b>\n"
-        f"• <b>Cached Mongo Tracks:</b> <code>{cached_total}</code>\n"
-        f"• <b>Telegram CDN Hits:</b> <code>{cache_stats['tg_hits']}</code>\n"
-        f"• <b>Local Disk Hits:</b> <code>{cache_stats['disk_hits']}</code>\n"
-        f"• <b>Background Uploads:</b> <code>{cache_stats['uploads']}</code>\n\n"
-        "<i>Tip: Run /selfheal now, /storage, or /cleanstorage now.</i>",
+        "💾 <b>ᴛᴇʟᴇɢʀᴀᴍ ᴛʀᴀᴄᴋ ᴄᴀᴄʜᴇ (sᴜʙ-1s ᴘʟᴀʏ)</b>\n"
+        f"• <b>ᴄᴀᴄʜᴇᴅ ᴍᴏɴɢᴏ ᴛʀᴀᴄᴋs :</b> <code>{cached_total}</code>\n"
+        f"• <b>ᴛᴇʟᴇɢʀᴀᴍ ᴄᴅɴ ʜɪᴛs :</b> <code>{cache_stats['tg_hits']}</code>\n"
+        f"• <b>ʟᴏᴄᴀʟ ᴅɪsᴋ ʜɪᴛs :</b> <code>{cache_stats['disk_hits']}</code>\n"
+        f"• <b>ʙᴀᴄᴋɢʀᴏᴜɴᴅ ᴜᴘʟᴏᴀᴅs :</b> <code>{cache_stats['uploads']}</code>\n\n"
+        "<i>ᴛɪᴘ : ʀᴜɴ /selfheal now, /storage, ᴏʀ /cleanstorage now.</i>",
         parse_mode=ParseMode.HTML,
         reply_markup=storage_alert_markup(),
     )
@@ -145,22 +145,22 @@ def _format_clean_done_html(res: dict) -> str:
     bef = res.get("before") or {}
     aft = res.get("after") or {}
     bkp_line = (
-        f"✅ Uploaded to Group (<code>{bkp.get('collections', 0)}</code> DB collections, "
-        f"<code>{off.get('uploaded', 0)}</code> new tracks cached to TG+Mongo)"
+        f"✅ ᴜᴘʟᴏᴀᴅᴇᴅ ᴛᴏ ɢʀᴏᴜᴘ (<code>{bkp.get('collections', 0)}</code> ᴅʙ ᴄᴏʟʟᴇᴄᴛɪᴏɴs, "
+        f"<code>{off.get('uploaded', 0)}</code> ɴᴇᴡ ᴛʀᴀᴄᴋs ᴄᴀᴄʜᴇᴅ ᴛᴏ ᴛɢ+ᴍᴏɴɢᴏ)"
         if bkp.get("ok")
-        else f"⚠️ Backup warning: <code>{html.escape(str(bkp.get('error') or 'skipped'))}</code>"
+        else f"⚠️ ʙᴀᴄᴋᴜᴘ ᴡᴀʀɴɪɴɢ : <code>{html.escape(str(bkp.get('error') or 'sᴋɪᴘᴘᴇᴅ'))}</code>"
     )
     return (
-        "✅ <b>Backup &amp; Storage Cleanup Completed</b>\n\n"
-        f"• <b>Group + MongoDB Backup:</b> {bkp_line}\n"
-        f"• <b>Local Files Cleaned:</b> <code>{cln.get('removed_files', 0)}</code> "
-        f"(Active kept: <code>{cln.get('skipped_protected', 0)}</code>)\n"
-        f"• <b>Freed Space:</b> <code>{res.get('freed_mb', 0.0):.2f}MB</code> | "
-        f"<b>RAM Caches Trimmed:</b> <code>{res.get('trimmed_caches', 0)}</code>\n"
-        f"• <b>Disk (ROM):</b> <code>{float(bef.get('disk_pct', 0.0)):.1f}%</code> → "
-        f"<code>{float(aft.get('disk_pct', 0.0)):.1f}%</code> (<code>{float(aft.get('disk_free_mb', 0.0)):.0f}MB</code> free)\n"
-        f"• <b>RAM:</b> <code>{float(bef.get('ram_pct', 0.0)):.1f}%</code> → "
-        f"<code>{float(aft.get('ram_pct', 0.0)):.1f}%</code> (RSS: <code>{float(aft.get('rss_mb', 0.0)):.0f}MB</code>)"
+        "✅ <b>ʙᴀᴄᴋᴜᴘ &amp; sᴛᴏʀᴀɢᴇ ᴄʟᴇᴀɴᴜᴘ ᴄᴏᴍᴘʟᴇᴛᴇᴅ</b>\n\n"
+        f"• <b>ɢʀᴏᴜᴘ + ᴍᴏɴɢᴏᴅʙ ʙᴀᴄᴋᴜᴘ :</b> {bkp_line}\n"
+        f"• <b>ʟᴏᴄᴀʟ ғɪʟᴇs ᴄʟᴇᴀɴᴇᴅ :</b> <code>{cln.get('removed_files', 0)}</code> "
+        f"(ᴀᴄᴛɪᴠᴇ ᴋᴇᴘᴛ : <code>{cln.get('skipped_protected', 0)}</code>)\n"
+        f"• <b>ғʀᴇᴇᴅ sᴘᴀᴄᴇ :</b> <code>{res.get('freed_mb', 0.0):.2f}ᴍʙ</code> | "
+        f"<b>ʀᴀᴍ ᴄᴀᴄʜᴇs ᴛʀɪᴍᴍᴇᴅ :</b> <code>{res.get('trimmed_caches', 0)}</code>\n"
+        f"• <b>ᴅɪsᴋ (ʀᴏᴍ) :</b> <code>{float(bef.get('disk_pct', 0.0)):.1f}%</code> → "
+        f"<code>{float(aft.get('disk_pct', 0.0)):.1f}%</code> (<code>{float(aft.get('disk_free_mb', 0.0)):.0f}ᴍʙ</code> ғʀᴇᴇ)\n"
+        f"• <b>ʀᴀᴍ :</b> <code>{float(bef.get('ram_pct', 0.0)):.1f}%</code> → "
+        f"<code>{float(aft.get('ram_pct', 0.0)):.1f}%</code> (ʀss : <code>{float(aft.get('rss_mb', 0.0)):.0f}ᴍʙ</code>)"
     )
 
 
@@ -178,8 +178,8 @@ async def cmd_storage(_, message: Message):
     cmd_name = (message.command[0] or "").lower()
     if arg in ("now", "clean", "run") or cmd_name == "cleanstorage":
         wait = await message.reply_text(
-            "💾 <b>Step 1/3: Backing up MongoDB &amp; offloading media caches to Telegram Group...</b>\n"
-            "<i>Local storage will be cleaned automatically once backup finishes.</i>",
+            "💾 <b>sᴛᴇᴘ 1/3 : ʙᴀᴄᴋɪɴɢ ᴜᴘ ᴍᴏɴɢᴏᴅʙ &amp; ᴏғғʟᴏᴀᴅɪɴɢ ᴍᴇᴅɪᴀ ᴄᴀᴄʜᴇs ᴛᴏ ᴛᴇʟᴇɢʀᴀᴍ ɢʀᴏᴜᴘ...</b>\n"
+            "<i>ʟᴏᴄᴀʟ sᴛᴏʀᴀɢᴇ ᴡɪʟʟ ʙᴇ ᴄʟᴇᴀɴᴇᴅ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ ᴏɴᴄᴇ ʙᴀᴄᴋᴜᴘ ғɪɴɪsʜᴇs.</i>",
             parse_mode=ParseMode.HTML,
         )
         res = await backup_and_clean_storage(reason="manual_cmd", trigger_user_id=uid)
@@ -189,8 +189,8 @@ async def cmd_storage(_, message: Message):
             reply_markup=InlineKeyboardMarkup(
                 [
                     [
-                        InlineKeyboardButton("🔄 Refresh Status", callback_data="sh_storage_stats"),
-                        InlineKeyboardButton("❌ Close", callback_data="close"),
+                        InlineKeyboardButton("🔄 ʀᴇғʀᴇsʜ sᴛᴀᴛᴜs", callback_data="sh_storage_stats"),
+                        InlineKeyboardButton("❌ ᴄʟᴏsᴇ", callback_data="close"),
                     ]
                 ]
             ),
@@ -209,13 +209,13 @@ async def cmd_storage(_, message: Message):
 async def cb_backup_and_clean(_, callback: CallbackQuery):
     uid = callback.from_user.id if callback.from_user else 0
     if not _is_owner_or_sudo(uid):
-        return await callback.answer("🚫 Only Owner or Sudoers can run storage backup & cleanup.", show_alert=True)
+        return await callback.answer("🚫 ᴏɴʟʏ ᴏᴡɴᴇʀ ᴏʀ sᴜᴅᴏᴇʀs ᴄᴀɴ ʀᴜɴ sᴛᴏʀᴀɢᴇ ʙᴀᴄᴋᴜᴘ & ᴄʟᴇᴀɴᴜᴘ.", show_alert=True)
     with contextlib.suppress(Exception):
-        await callback.answer("💾 Backing up to Group & cleaning storage...")
+        await callback.answer("💾 ʙᴀᴄᴋɪɴɢ ᴜᴘ ᴛᴏ ɢʀᴏᴜᴘ & ᴄʟᴇᴀɴɪɴɢ sᴛᴏʀᴀɢᴇ...")
     with contextlib.suppress(Exception):
         await callback.edit_message_text(
-            "💾 <b>Step 1/3: Backing up MongoDB &amp; uploading uncached media to Telegram Group...</b>\n"
-            "<i>Please wait — local Koyeb storage will be cleaned right after backup completes.</i>",
+            "💾 <b>sᴛᴇᴘ 1/3 : ʙᴀᴄᴋɪɴɢ ᴜᴘ ᴍᴏɴɢᴏᴅʙ &amp; ᴜᴘʟᴏᴀᴅɪɴɢ ᴜɴᴄᴀᴄʜᴇᴅ ᴍᴇᴅɪᴀ ᴛᴏ ᴛᴇʟᴇɢʀᴀᴍ ɢʀᴏᴜᴘ...</b>\n"
+            "<i>ᴘʟᴇᴀsᴇ ᴡᴀɪᴛ — ʟᴏᴄᴀʟ ᴋᴏʏᴇʙ sᴛᴏʀᴀɢᴇ ᴡɪʟʟ ʙᴇ ᴄʟᴇᴀɴᴇᴅ ʀɪɢʜᴛ ᴀғᴛᴇʀ ʙᴀᴄᴋᴜᴘ ᴄᴏᴍᴘʟᴇᴛᴇs.</i>",
             parse_mode=ParseMode.HTML,
         )
     res = await backup_and_clean_storage(reason="owner_button", trigger_user_id=uid)
@@ -225,8 +225,8 @@ async def cb_backup_and_clean(_, callback: CallbackQuery):
         reply_markup=InlineKeyboardMarkup(
             [
                 [
-                    InlineKeyboardButton("🔄 Refresh Status", callback_data="sh_storage_stats"),
-                    InlineKeyboardButton("❌ Close", callback_data="close"),
+                    InlineKeyboardButton("🔄 ʀᴇғʀᴇsʜ sᴛᴀᴛᴜs", callback_data="sh_storage_stats"),
+                    InlineKeyboardButton("❌ ᴄʟᴏsᴇ", callback_data="close"),
                 ]
             ]
         ),
@@ -238,9 +238,9 @@ async def cb_backup_and_clean(_, callback: CallbackQuery):
 async def cb_storage_stats(_, callback: CallbackQuery):
     uid = callback.from_user.id if callback.from_user else 0
     if not _is_owner_or_sudo(uid):
-        return await callback.answer("🚫 Only Owner or Sudoers can inspect container telemetry.", show_alert=True)
+        return await callback.answer("🚫 ᴏɴʟʏ ᴏᴡɴᴇʀ ᴏʀ sᴜᴅᴏᴇʀs ᴄᴀɴ ɪɴsᴘᴇᴄᴛ ᴄᴏɴᴛᴀɪɴᴇʀ ᴛᴇʟᴇᴍᴇᴛʀʏ.", show_alert=True)
     with contextlib.suppress(Exception):
-        await callback.answer("🔄 Refreshed")
+        await callback.answer("🔄 ʀᴇғʀᴇsʜᴇᴅ")
     txt = await format_storage_report()
     await callback.edit_message_text(
         txt,
@@ -262,25 +262,25 @@ async def cmd_autoupdate(_, message: Message):
     if arg in ("on", "enable", "1", "yes"):
         await autoupdate_on()
         return await message.reply_text(
-            "🔄 <b>Idle Auto-Update:</b> ✅ <b>Enabled</b>\n\n"
-            "When zero voice chats are active, the bot will safely pull upstream updates, "
-            "verify syntax, and cleanly restart itself.",
+            "🔄 <b>ɪᴅʟᴇ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ :</b> ✅ <b>ᴇɴᴀʙʟᴇᴅ</b>\n\n"
+            "ᴡʜᴇɴ ᴢᴇʀᴏ ᴠᴏɪᴄᴇ ᴄʜᴀᴛs ᴀʀᴇ ᴀᴄᴛɪᴠᴇ, ᴛʜᴇ ʙᴏᴛ ᴡɪʟʟ sᴀғᴇʟʏ ᴘᴜʟʟ ᴜᴘsᴛʀᴇᴀᴍ ᴜᴘᴅᴀᴛᴇs, "
+            "ᴠᴇʀɪғʏ sʏɴᴛᴀx, ᴀɴᴅ ᴄʟᴇᴀɴʟʏ ʀᴇsᴛᴀʀᴛ ɪᴛsᴇʟғ.",
             parse_mode=ParseMode.HTML,
         )
     if arg in ("off", "disable", "0", "no"):
         await autoupdate_off()
         return await message.reply_text(
-            "🔄 <b>Idle Auto-Update:</b> ⛔ <b>Disabled</b>",
+            "🔄 <b>ɪᴅʟᴇ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ :</b> ⛔ <b>ᴅɪsᴀʙʟᴇᴅ</b>",
             parse_mode=ParseMode.HTML,
         )
     if arg in ("now", "run", "check"):
-        wait = await message.reply_text("🔍 Checking upstream repository for updates...")
+        wait = await message.reply_text("🔍 ᴄʜᴇᴄᴋɪɴɢ ᴜᴘsᴛʀᴇᴀᴍ ʀᴇᴘᴏsɪᴛᴏʀʏ ғᴏʀ ᴜᴘᴅᴀᴛᴇs...")
         status = await check_and_run_auto_update_now()
         return await wait.edit_text(html.escape(str(status)), parse_mode=ParseMode.HTML)
 
     current = await is_autoupdate()
     return await message.reply_text(
-        f"🔄 <b>Idle Auto-Update:</b> <code>{'Enabled' if current else 'Disabled'}</code>\n\n"
-        "Usage: <code>/autoupdate on</code>, <code>/autoupdate off</code>, or <code>/autoupdate now</code>",
+        f"🔄 <b>ɪᴅʟᴇ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ :</b> <code>{'ᴇɴᴀʙʟᴇᴅ' if current else 'ᴅɪsᴀʙʟᴇᴅ'}</code>\n\n"
+        "ᴜsᴀɢᴇ : <code>/autoupdate on</code>, <code>/autoupdate off</code>, ᴏʀ <code>/autoupdate now</code>",
         parse_mode=ParseMode.HTML,
     )

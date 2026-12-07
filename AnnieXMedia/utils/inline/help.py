@@ -15,9 +15,9 @@ ROLE_SECTIONS = {
 
 def _role_filter_row(active_role: str = "") -> list[InlineKeyboardButton]:
     labels = (
-        ("members", "👥 Members"),
-        ("admins", "🛡️ Admins"),
-        ("owner", "👑 Owner"),
+        ("members", "👥 ᴍᴇᴍʙᴇʀs"),
+        ("admins", "🛡️ ᴀᴅᴍɪɴs"),
+        ("owner", "👑 ᴏᴡɴᴇʀ"),
     )
     return [
         InlineKeyboardButton(
@@ -83,7 +83,7 @@ def role_page(_, role_key: str):
         )
     buttons.append(
         [
-            InlineKeyboardButton(text=f"📋 All ({TOTAL_SECTIONS})", callback_data="help_back_1"),
+            InlineKeyboardButton(text=f"📋 ᴀʟʟ ({TOTAL_SECTIONS})", callback_data="help_back_1"),
             InlineKeyboardButton(text="๏ ᴍᴇɴᴜ ๏", callback_data="back_to_main"),
         ]
     )

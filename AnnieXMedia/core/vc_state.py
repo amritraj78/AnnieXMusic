@@ -73,7 +73,7 @@ async def _expire_sleep_chat(chat_id: int) -> None:
         try:
             await app.send_message(
                 chat_id,
-                "🌙 **Sleep Timer Ended** — Playback stopped automatically.",
+                "🌙 **sʟᴇᴇᴘ ᴛɪᴍᴇʀ ᴇɴᴅᴇᴅ** — ᴘʟᴀʏʙᴀᴄᴋ sᴛᴏᴘᴘᴇᴅ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ.",
             )
         except Exception:
             pass
@@ -292,7 +292,7 @@ async def restore_vc_sessions() -> int:
                 safe_title = html.escape(str(cur.get("title") or "Track")[:48])
                 await app.send_message(
                     original_chat_id,
-                    f"♻️ <b>Auto-Resumed Playback:</b> <code>{safe_title}</code>",
+                    f"♻️ <b>ᴀᴜᴛᴏ-ʀᴇsᴜᴍᴇᴅ ᴘʟᴀʏʙᴀᴄᴋ :</b> <code>{safe_title}</code>",
                     parse_mode=ParseMode.HTML,
                 )
             except Exception:

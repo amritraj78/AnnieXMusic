@@ -91,10 +91,10 @@ def control_buttons(_, chat_id):
             InlineKeyboardButton(text="▢", callback_data=f"stream_admin Stop|{chat_id}"),
         ],
         [
-            InlineKeyboardButton(text="🔁 Loop", callback_data=f"stream_admin Loop|{chat_id}"),
-            InlineKeyboardButton(text="🔀 Shuffle", callback_data=f"stream_admin Shuffle|{chat_id}"),
-            InlineKeyboardButton(text="📻 Radio", callback_data=f"stream_admin Autoplay|{chat_id}"),
-            InlineKeyboardButton(text="🎛️ FX", callback_data=f"stream_admin FXCycle|{chat_id}"),
+            InlineKeyboardButton(text="🔁 ʟᴏᴏᴘ", callback_data=f"stream_admin Loop|{chat_id}"),
+            InlineKeyboardButton(text="🔀 sʜᴜғғʟᴇ", callback_data=f"stream_admin Shuffle|{chat_id}"),
+            InlineKeyboardButton(text="📻 ʀᴀᴅɪᴏ", callback_data=f"stream_admin Autoplay|{chat_id}"),
+            InlineKeyboardButton(text="🎛️ ғx", callback_data=f"stream_admin FXCycle|{chat_id}"),
         ],
     ]
 

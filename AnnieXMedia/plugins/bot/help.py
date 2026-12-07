@@ -148,9 +148,9 @@ async def helper_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
 async def help_role_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     role_key = CallbackQuery.data.split(":", 1)[1]
     role_titles = {
-        "members": "👥 <b>Member Commands</b> — Music, Mini App, Games & Fun Tools",
-        "admins": "🛡️ <b>Admin Commands</b> — Moderation, Voice Chat Controls & Group Tools",
-        "owner": "👑 <b>Owner & Sudo Commands</b> — Global Controls, Logs & Self-Heal",
+        "members": "👥 <b>ᴍᴇᴍʙᴇʀ ᴄᴏᴍᴍᴀɴᴅs</b> — ᴍᴜsɪᴄ, ᴍɪɴɪ ᴀᴘᴘ, ɢᴀᴍᴇs &amp; ғᴜɴ ᴛᴏᴏʟs",
+        "admins": "🛡️ <b>ᴀᴅᴍɪɴ ᴄᴏᴍᴍᴀɴᴅs</b> — ᴍᴏᴅᴇʀᴀᴛɪᴏɴ, ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴄᴏɴᴛʀᴏʟs &amp; ɢʀᴏᴜᴘ ᴛᴏᴏʟs",
+        "owner": "👑 <b>ᴏᴡɴᴇʀ &amp; sᴜᴅᴏ ᴄᴏᴍᴍᴀɴᴅs</b> — ɢʟᴏʙᴀʟ ᴄᴏɴᴛʀᴏʟs, ʟᴏɢs &amp; sᴇʟғ-ʜᴇᴀʟ",
     }
     await _safe_help_edit(
         CallbackQuery,
@@ -194,9 +194,9 @@ async def help_back_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     elif page in ("rmembers", "radmins", "rowner"):
         role_key = page[1:]
         role_titles = {
-            "members": "👥 <b>Member Commands</b> — Music, Mini App, Games & Fun Tools",
-            "admins": "🛡️ <b>Admin Commands</b> — Moderation, Voice Chat Controls & Group Tools",
-            "owner": "👑 <b>Owner & Sudo Commands</b> — Global Controls, Logs & Self-Heal",
+            "members": "👥 <b>ᴍᴇᴍʙᴇʀ ᴄᴏᴍᴍᴀɴᴅs</b> — ᴍᴜsɪᴄ, ᴍɪɴɪ ᴀᴘᴘ, ɢᴀᴍᴇs &amp; ғᴜɴ ᴛᴏᴏʟs",
+            "admins": "🛡️ <b>ᴀᴅᴍɪɴ ᴄᴏᴍᴍᴀɴᴅs</b> — ᴍᴏᴅᴇʀᴀᴛɪᴏɴ, ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴄᴏɴᴛʀᴏʟs &amp; ɢʀᴏᴜᴘ ᴛᴏᴏʟs",
+            "owner": "👑 <b>ᴏᴡɴᴇʀ &amp; sᴜᴅᴏ ᴄᴏᴍᴍᴀɴᴅs</b> — ɢʟᴏʙᴀʟ ᴄᴏɴᴛʀᴏʟs, ʟᴏɢs &amp; sᴇʟғ-ʜᴇᴀʟ",
         }
         caption = role_titles.get(role_key, caption)
         keyboard = role_page(_, role_key)

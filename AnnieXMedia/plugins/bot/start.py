@@ -61,34 +61,34 @@ async def start_pm(client, message: Message, _):
 
         if name == "webapp":
             if not has_https_webapp:
-                return await message.reply_text("Mini App URL is not configured over HTTPS.")
+                return await message.reply_text("ᴍɪɴɪ ᴀᴘᴘ ᴜʀʟ ɪs ɴᴏᴛ ᴄᴏɴғɪɢᴜʀᴇᴅ ᴏᴠᴇʀ ʜᴛᴛᴘs.")
             from AnnieXMedia.plugins.tools.webapp import build_private_webapp_markup
             return await message.reply_text(
-                "🎵 **AnnieXMusic Mini App**\n\nTap below to open the Music Mini App & Neon Arcade!",
+                "🎵 **ᴀɴɴɪᴇxᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ**\n\nᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴏᴘᴇɴ ᴛʜᴇ ᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ & ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ!",
                 reply_markup=build_private_webapp_markup(),
             )
 
         if name == "game":
             if not has_https_webapp:
-                return await message.reply_text("Mini App URL is not configured over HTTPS.")
+                return await message.reply_text("ᴍɪɴɪ ᴀᴘᴘ ᴜʀʟ ɪs ɴᴏᴛ ᴄᴏɴғɪɢᴜʀᴇᴅ ᴏᴠᴇʀ ʜᴛᴛᴘs.")
             from AnnieXMedia.plugins.tools.webapp import build_private_arcade_markup
             return await message.reply_text(
-                "🕹️ **Neon Arcade (13 Games)**\n\nChoose a game below to play and set high scores!",
+                "🕹️ **ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ (13 ɢᴀᴍᴇs)**\n\nᴄʜᴏᴏsᴇ ᴀ ɢᴀᴍᴇ ʙᴇʟᴏᴡ ᴛᴏ ᴘʟᴀʏ ᴀɴᴅ sᴇᴛ ʜɪɢʜ sᴄᴏʀᴇs!",
                 reply_markup=build_private_arcade_markup(),
             )
 
         if name.startswith("game_"):
             if not has_https_webapp:
-                return await message.reply_text("Mini App URL is not configured over HTTPS.")
+                return await message.reply_text("ᴍɪɴɪ ᴀᴘᴘ ᴜʀʟ ɪs ɴᴏᴛ ᴄᴏɴғɪɢᴜʀᴇᴅ ᴏᴠᴇʀ ʜᴛᴛᴘs.")
             from AnnieXMedia.core.webapp_api import GAME_LABELS
             from AnnieXMedia.plugins.tools.webapp import _GAME_KEY_ALIASES
             req_key = _GAME_KEY_ALIASES.get(name.split("_", 1)[1].lower(), "beats")
             label = html.escape(GAME_LABELS.get(req_key, "Neon Arcade"))
             return await message.reply_text(
-                f"🕹️ <b>Launching {label}</b>",
+                f"🕹️ <b>ʟᴀᴜɴᴄʜɪɴɢ {label}</b>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(
-                    [[InlineKeyboardButton(f"▶ Play {label}", web_app=WebAppInfo(url=f"{config.WEBAPP_URL}/game?game={req_key}"))]]
+                    [[InlineKeyboardButton("▶ ᴘʟᴀʏ ɴᴏᴡ", web_app=WebAppInfo(url=f"{config.WEBAPP_URL}/game?game={req_key}"))]]
                 ),
             )
 

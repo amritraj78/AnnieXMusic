@@ -212,12 +212,12 @@ async def run_full_backup_to_group(
         size_bytes = await asyncio.to_thread(lambda p: os.path.getsize(p) if os.path.isfile(p) else 0, zip_path)
         off = result["offloaded"]
         caption = (
-            "💾 <b>Full Database &amp; Cache Backup — Uploaded</b>\n\n"
-            f"• <b>Reason:</b> <code>{reason}</code>\n"
-            f"• <b>Collections Exported:</b> <code>{coll_count}</code>\n"
-            f"• <b>Tracks Offloaded to TG+Mongo:</b> <code>{off.get('uploaded', 0)}</code> "
-            f"(Already cached: <code>{off.get('already_cached', 0)}</code>)\n"
-            f"• <b>Archive:</b> <code>{zip_name}</code> (<code>{size_bytes / 1024:.1f} KB</code>)"
+            "💾 <b>ғᴜʟʟ ᴅᴀᴛᴀʙᴀsᴇ &amp; ᴄᴀᴄʜᴇ ʙᴀᴄᴋᴜᴘ — ᴜᴘʟᴏᴀᴅᴇᴅ</b>\n\n"
+            f"• <b>ʀᴇᴀsᴏɴ :</b> <code>{reason}</code>\n"
+            f"• <b>ᴄᴏʟʟᴇᴄᴛɪᴏɴs ᴇxᴘᴏʀᴛᴇᴅ :</b> <code>{coll_count}</code>\n"
+            f"• <b>ᴛʀᴀᴄᴋs ᴏғғʟᴏᴀᴅᴇᴅ ᴛᴏ ᴛɢ+ᴍᴏɴɢᴏ :</b> <code>{off.get('uploaded', 0)}</code> "
+            f"(ᴀʟʀᴇᴀᴅʏ ᴄᴀᴄʜᴇᴅ : <code>{off.get('already_cached', 0)}</code>)\n"
+            f"• <b>ᴀʀᴄʜɪᴠᴇ :</b> <code>{zip_name}</code> (<code>{size_bytes / 1024:.1f} ᴋʙ</code>)"
         )
         if extra_caption:
             caption += f"\n\n{extra_caption}"
@@ -273,8 +273,8 @@ async def run_full_backup_to_group(
 @app.on_message(filters.command("backup") & filters.user(OWNER_ID) & ~filters.forwarded & ~filters.via_bot)
 async def manual_backup(_: Client, message: Message):
     processing = await message.reply_text(
-        "🔐 <b>Starting Backup…</b>\n"
-        "<i>Exporting MongoDB + offloading local media caches to Telegram Group.</i> 🚀",
+        "🔐 <b>sᴛᴀʀᴛɪɴɢ ʙᴀᴄᴋᴜᴘ…</b>\n"
+        "<i>ᴇxᴘᴏʀᴛɪɴɢ ᴍᴏɴɢᴏᴅʙ + ᴏғғʟᴏᴀᴅɪɴɢ ʟᴏᴄᴀʟ ᴍᴇᴅɪᴀ ᴄᴀᴄʜᴇs ᴛᴏ ᴛᴇʟᴇɢʀᴀᴍ ɢʀᴏᴜᴘ.</i> 🚀",
         parse_mode=ParseMode.HTML,
     )
     is_private = str(getattr(getattr(message, "chat", None), "type", "")).endswith("PRIVATE")
@@ -287,10 +287,10 @@ async def manual_backup(_: Client, message: Message):
     if res["ok"]:
         if res["chat_id"] != message.chat.id:
             await processing.edit_text(
-                "✅ <b>Backup Uploaded to Telegram Group &amp; Logged in MongoDB!</b>\n"
-                f"• <b>Collections:</b> <code>{res['collections']}</code>\n"
-                f"• <b>Media Offloaded:</b> <code>{res['offloaded'].get('uploaded', 0)}</code>\n"
-                f"• <b>Archive:</b> <code>{res['zip_name']}</code>",
+                "✅ <b>ʙᴀᴄᴋᴜᴘ ᴜᴘʟᴏᴀᴅᴇᴅ ᴛᴏ ᴛᴇʟᴇɢʀᴀᴍ ɢʀᴏᴜᴘ &amp; ʟᴏɢɢᴇᴅ ɪɴ ᴍᴏɴɢᴏᴅʙ!</b>\n"
+                f"• <b>ᴄᴏʟʟᴇᴄᴛɪᴏɴs :</b> <code>{res['collections']}</code>\n"
+                f"• <b>ᴍᴇᴅɪᴀ ᴏғғʟᴏᴀᴅᴇᴅ :</b> <code>{res['offloaded'].get('uploaded', 0)}</code>\n"
+                f"• <b>ᴀʀᴄʜɪᴠᴇ :</b> <code>{res['zip_name']}</code>",
                 parse_mode=ParseMode.HTML,
             )
         else:
@@ -298,8 +298,8 @@ async def manual_backup(_: Client, message: Message):
                 await processing.delete()
     else:
         await processing.edit_text(
-            "❌ <b>Backup Failed!</b>\n"
-            f"<b>Error:</b> <code>{res['error']}</code>",
+            "❌ <b>ʙᴀᴄᴋᴜᴘ ғᴀɪʟᴇᴅ!</b>\n"
+            f"<b>ᴇʀʀᴏʀ :</b> <code>{res['error']}</code>",
             parse_mode=ParseMode.HTML,
         )
         LOGGER(__name__).error(f"Manual backup failed: {res['error']}")

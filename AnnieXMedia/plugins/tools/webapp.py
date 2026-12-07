@@ -65,10 +65,10 @@ def build_private_webapp_markup() -> InlineKeyboardMarkup:
     """Return private-chat WebApp buttons (Telegram only allows web_app buttons in private chats)."""
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("🎵 Open Music Mini App", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app"))],
+            [InlineKeyboardButton("🎵 ᴏᴘᴇɴ ᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app"))],
             [
-                InlineKeyboardButton("🔍 Search & Play", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app?tab=search")),
-                InlineKeyboardButton("🕹️ Neon Arcade (13)", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game")),
+                InlineKeyboardButton("🔍 sᴇᴀʀᴄʜ & ᴘʟᴀʏ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app?tab=search")),
+                InlineKeyboardButton("🕹️ ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ (13)", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game")),
             ],
         ]
     )
@@ -79,27 +79,27 @@ def build_private_arcade_markup() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("🎹 Beat Tiles", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=beats")),
-                InlineKeyboardButton("🐍 Snake", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=snake")),
-                InlineKeyboardButton("⚡ Flappy", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=flappy")),
+                InlineKeyboardButton("🎹 ʙᴇᴀᴛ ᴛɪʟᴇs", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=beats")),
+                InlineKeyboardButton("🐍 sɴᴀᴋᴇ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=snake")),
+                InlineKeyboardButton("⚡ ғʟᴀᴘᴘʏ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=flappy")),
             ],
             [
-                InlineKeyboardButton("🧱 Breaker", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=breaker")),
+                InlineKeyboardButton("🧱 ʙʀᴇᴀᴋᴇʀ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=breaker")),
                 InlineKeyboardButton("🔢 2048", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=g2048")),
-                InlineKeyboardButton("🧠 Memory", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=memory")),
+                InlineKeyboardButton("🧠 ᴍᴇᴍᴏʀʏ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=memory")),
             ],
             [
-                InlineKeyboardButton("⭕ TicTacToe", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=tictactoe")),
-                InlineKeyboardButton("🎲 Ludo", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=ludo")),
-                InlineKeyboardButton("♟️ Chess", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=chess")),
+                InlineKeyboardButton("⭕ ᴛɪᴄᴛᴀᴄᴛᴏᴇ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=tictactoe")),
+                InlineKeyboardButton("🎲 ʟᴜᴅᴏ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=ludo")),
+                InlineKeyboardButton("♟️ ᴄʜᴇss", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=chess")),
             ],
             [
-                InlineKeyboardButton("👾 Shooter", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=shooter")),
-                InlineKeyboardButton("🧩 Tetris", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=tetris")),
-                InlineKeyboardButton("🌀 Stack", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=stack")),
-                InlineKeyboardButton("🔤 Wordle", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=wordle")),
+                InlineKeyboardButton("👾 sʜᴏᴏᴛᴇʀ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=shooter")),
+                InlineKeyboardButton("🧩 ᴛᴇᴛʀɪs", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=tetris")),
+                InlineKeyboardButton("🌀 sᴛᴀᴄᴋ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=stack")),
+                InlineKeyboardButton("🔤 ᴡᴏʀᴅʟᴇ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=wordle")),
             ],
-            [InlineKeyboardButton("🎵 Back to Music Mini App", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app"))],
+            [InlineKeyboardButton("🎵 ʙᴀᴄᴋ ᴛᴏ ᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app"))],
         ]
     )
 
@@ -115,25 +115,25 @@ async def cmd_app(_, message: Message):
     if message.chat.type == ChatType.PRIVATE:
         if not _WEBAPP_URL.startswith("https://"):
             return await message.reply_text(
-                "⚠️ Music Mini App URL is not configured with HTTPS yet.",
+                "⚠️ ᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ ᴜʀʟ ɪs ɴᴏᴛ ᴄᴏɴғɪɢᴜʀᴇᴅ ᴡɪᴛʜ ʜᴛᴛᴘs ʏᴇᴛ.",
                 parse_mode=ParseMode.HTML,
             )
         return await message.reply_text(
-            "🎵 <b>AnnieXMusic Mini App</b>\n\n"
-            "• Live Voice Chat Player &amp; Queue Controls\n"
-            "• Instant Song Search &amp; Queue into Group VC\n"
-            "• Built-in 13-in-1 Velvet Aurora Arcade &amp; Leaderboards",
+            "🎵 <b>ᴀɴɴɪᴇxᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ</b>\n\n"
+            "• ʟɪᴠᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴘʟᴀʏᴇʀ &amp; ǫᴜᴇᴜᴇ ᴄᴏɴᴛʀᴏʟs\n"
+            "• ɪɴsᴛᴀɴᴛ sᴏɴɢ sᴇᴀʀᴄʜ &amp; ǫᴜᴇᴜᴇ ɪɴᴛᴏ ɢʀᴏᴜᴘ ᴠᴄ\n"
+            "• ʙᴜɪʟᴛ-ɪɴ 13-ɪɴ-1 ᴠᴇʟᴠᴇᴛ ᴀᴜʀᴏʀᴀ ᴀʀᴄᴀᴅᴇ &amp; ʟᴇᴀᴅᴇʀʙᴏᴀʀᴅs",
             parse_mode=ParseMode.HTML,
             reply_markup=build_private_webapp_markup(),
         )
 
     bot_user = _bot_username()
     return await message.reply_text(
-        "🎵 <b>AnnieXMusic Mini App</b>\n\n"
-        "Tap below to launch the Web App directly with this chat connected!",
+        "🎵 <b>ᴀɴɴɪᴇxᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ</b>\n\n"
+        "ᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ʟᴀᴜɴᴄʜ ᴛʜᴇ ᴡᴇʙ ᴀᴘᴘ ᴅɪʀᴇᴄᴛʟʏ ᴡɪᴛʜ ᴛʜɪs ᴄʜᴀᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ!",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(
-            [[InlineKeyboardButton("🎵 Open Music Mini App", url=f"https://t.me/{bot_user}?start=webapp")]]
+            [[InlineKeyboardButton("🎵 ᴏᴘᴇɴ ᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ", url=f"https://t.me/{bot_user}?start=webapp")]]
         ),
     )
 
@@ -157,22 +157,22 @@ async def cmd_game(_, message: Message):
 
     if message.chat.type == ChatType.PRIVATE:
         if not _WEBAPP_URL.startswith("https://"):
-            return await message.reply_text("⚠️ Neon Arcade URL is not configured with HTTPS yet.")
+            return await message.reply_text("⚠️ ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ ᴜʀʟ ɪs ɴᴏᴛ ᴄᴏɴғɪɢᴜʀᴇᴅ ᴡɪᴛʜ ʜᴛᴛᴘs ʏᴇᴛ.")
         if target_game:
             game_label = html.escape(GAME_LABELS.get(target_game, target_game.title()))
             return await message.reply_text(
-                f"🕹️ <b>Launching {game_label}</b>",
+                f"🕹️ <b>ʟᴀᴜɴᴄʜɪɴɢ {game_label}</b>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup(
-                    [[InlineKeyboardButton("▶ Play Now", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game={target_game}"))]]
+                    [[InlineKeyboardButton("▶ ᴘʟᴀʏ ɴᴏᴡ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game={target_game}"))]]
                 ),
             )
         return await message.reply_text(
-            "🕹️ <b>Neon Arcade (13 Games)</b>\n\n"
-            "Beat Tiles · Neon Snake · Flappy Beat · Brick Breaker\n"
-            "2048 Neon · Memory Beat · Tic-Tac-Toe · Ludo Neon\n"
-            "Chess Neon · Space Shooter · Neon Tetris · Stack Tower · Wordle Neon\n"
-            "Compete for #1 on the live leaderboard!",
+            "🕹️ <b>ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ (13 ɢᴀᴍᴇs)</b>\n\n"
+            "ʙᴇᴀᴛ ᴛɪʟᴇs · ɴᴇᴏɴ sɴᴀᴋᴇ · ғʟᴀᴘᴘʏ ʙᴇᴀᴛ · ʙʀɪᴄᴋ ʙʀᴇᴀᴋᴇʀ\n"
+            "2048 ɴᴇᴏɴ · ᴍᴇᴍᴏʀʏ ʙᴇᴀᴛ · ᴛɪᴄ-ᴛᴀᴄ-ᴛᴏᴇ · ʟᴜᴅᴏ ɴᴇᴏɴ\n"
+            "ᴄʜᴇss ɴᴇᴏɴ · sᴘᴀᴄᴇ sʜᴏᴏᴛᴇʀ · ɴᴇᴏɴ ᴛᴇᴛʀɪs · sᴛᴀᴄᴋ ᴛᴏᴡᴇʀ · ᴡᴏʀᴅʟᴇ ɴᴇᴏɴ\n"
+            "ᴄᴏᴍᴘᴇᴛᴇ ғᴏʀ #1 ᴏɴ ᴛʜᴇ ʟɪᴠᴇ ʟᴇᴀᴅᴇʀʙᴏᴀʀᴅ!",
             parse_mode=ParseMode.HTML,
             reply_markup=build_private_arcade_markup(),
         )
@@ -181,21 +181,21 @@ async def cmd_game(_, message: Message):
     if target_game:
         game_label = html.escape(GAME_LABELS.get(target_game, target_game.title()))
         return await message.reply_text(
-            f"🕹️ <b>{game_label}</b>\n\nTap below to play {game_label} and set high scores on the leaderboard!",
+            f"🕹️ <b>{game_label}</b>\n\nᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴘʟᴀʏ {game_label} ᴀɴᴅ sᴇᴛ ʜɪɢʜ sᴄᴏʀᴇs ᴏɴ ᴛʜᴇ ʟᴇᴀᴅᴇʀʙᴏᴀʀᴅ!",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(
-                [[InlineKeyboardButton(f"🎮 Play {GAME_LABELS.get(target_game, target_game.title())}", url=f"https://t.me/{bot_user}?start=game_{target_game}")]]
+                [[InlineKeyboardButton("🎮 ᴘʟᴀʏ ɴᴏᴡ", url=f"https://t.me/{bot_user}?start=game_{target_game}")]]
             ),
         )
     return await message.reply_text(
-        "🕹️ <b>Neon Arcade (13 Games)</b>\n\n"
-        "Beat Tiles · Neon Snake · Flappy Beat · Brick Breaker\n"
-        "2048 Neon · Memory Beat · Tic-Tac-Toe · Ludo Neon\n"
-        "Chess Neon · Space Shooter · Neon Tetris · Stack Tower · Wordle Neon\n"
-        "Tap below to play!",
+        "🕹️ <b>ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ (13 ɢᴀᴍᴇs)</b>\n\n"
+        "ʙᴇᴀᴛ ᴛɪʟᴇs · ɴᴇᴏɴ sɴᴀᴋᴇ · ғʟᴀᴘᴘʏ ʙᴇᴀᴛ · ʙʀɪᴄᴋ ʙʀᴇᴀᴋᴇʀ\n"
+        "2048 ɴᴇᴏɴ · ᴍᴇᴍᴏʀʏ ʙᴇᴀᴛ · ᴛɪᴄ-ᴛᴀᴄ-ᴛᴏᴇ · ʟᴜᴅᴏ ɴᴇᴏɴ\n"
+        "ᴄʜᴇss ɴᴇᴏɴ · sᴘᴀᴄᴇ sʜᴏᴏᴛᴇʀ · ɴᴇᴏɴ ᴛᴇᴛʀɪs · sᴛᴀᴄᴋ ᴛᴏᴡᴇʀ · ᴡᴏʀᴅʟᴇ ɴᴇᴏɴ\n"
+        "ᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴘʟᴀʏ!",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(
-            [[InlineKeyboardButton("🎮 Open Neon Arcade", url=f"https://t.me/{bot_user}?start=game")]]
+            [[InlineKeyboardButton("🎮 ᴏᴘᴇɴ ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ", url=f"https://t.me/{bot_user}?start=game")]]
         ),
     )
 
@@ -240,17 +240,17 @@ async def cmd_setmenubutton(_, message: Message):
     """Set the bot's menu button to open the Mini App."""
     if not _WEBAPP_URL.startswith("https://"):
         return await message.reply_text(
-            "⚠️ WEBAPP_URL must start with <code>https://</code>.",
+            "⚠️ ᴡᴇʙᴀᴘᴘ_ᴜʀʟ ᴍᴜsᴛ sᴛᴀʀᴛ ᴡɪᴛʜ <code>https://</code>.",
             parse_mode=ParseMode.HTML,
         )
     try:
         await set_webapp_menu_button(app, f"{_WEBAPP_URL}/app")
         await message.reply_text(
-            "✅ Menu button updated! Tap <b>🎵 Open App</b> in private chat.",
+            "✅ ᴍᴇɴᴜ ʙᴜᴛᴛᴏɴ ᴜᴘᴅᴀᴛᴇᴅ! ᴛᴀᴘ <b>🎵 ᴏᴘᴇɴ ᴀᴘᴘ</b> ɪɴ ᴘʀɪᴠᴀᴛᴇ ᴄʜᴀᴛ.",
             parse_mode=ParseMode.HTML,
         )
     except Exception as e:
         await message.reply_text(
-            f"❌ Failed to set menu button:\n<code>{html.escape(str(e))}</code>",
+            f"❌ ғᴀɪʟᴇᴅ ᴛᴏ sᴇᴛ ᴍᴇɴᴜ ʙᴜᴛᴛᴏɴ :\n<code>{html.escape(str(e))}</code>",
             parse_mode=ParseMode.HTML,
         )

@@ -140,14 +140,14 @@ async def mark_assistant_revoked(
             if ub is not None and s_idx not in _revoked_assistants and getattr(ub, "is_connected", False)
         )
 
-    slot_label = f"Assistant {idx}" if idx else "Assistant"
+    slot_label = f"ᴀssɪsᴛᴀɴᴛ {idx}" if idx else "ᴀssɪsᴛᴀɴᴛ"
     safe_err_html = html.escape(err_txt)
     log.error(f"🚨 {slot_label} session invalidated permanently ({err_txt}). Halting retries.")
     if not already_marked:
         alert = (
-            f"🚨 <b>{slot_label} Session Expired / Revoked</b>\n\n"
+            f"🚨 <b>{slot_label} sᴇssɪᴏɴ ᴇxᴘɪʀᴇᴅ / ʀᴇᴠᴏᴋᴇᴅ</b>\n\n"
             f"<code>{safe_err_html}</code>\n\n"
-            "Please generate a fresh <code>STRING_SESSION</code> and update your environment variables."
+            "ᴘʟᴇᴀsᴇ ɢᴇɴᴇʀᴀᴛᴇ ᴀ ғʀᴇsʜ <code>STRING_SESSION</code> ᴀɴᴅ ᴜᴘᴅᴀᴛᴇ ʏᴏᴜʀ ᴇɴᴠɪʀᴏɴᴍᴇɴᴛ ᴠᴀʀɪᴀʙʟᴇs."
         )
         sent_to = set()
         for target in (config.LOGGER_ID, config.OWNER_ID):
@@ -1365,10 +1365,10 @@ def storage_alert_markup() -> InlineKeyboardMarkup:
     """Inline keyboard attached to storage warnings & /storage panels."""
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("💾 Backup & Clean Storage", callback_data="sh_backup_clean")],
+            [InlineKeyboardButton("💾 ʙᴀᴄᴋᴜᴘ & ᴄʟᴇᴀɴ sᴛᴏʀᴀɢᴇ", callback_data="sh_backup_clean")],
             [
-                InlineKeyboardButton("🔄 Refresh Status", callback_data="sh_storage_stats"),
-                InlineKeyboardButton("❌ Close", callback_data="close"),
+                InlineKeyboardButton("🔄 ʀᴇғʀᴇsʜ sᴛᴀᴛᴜs", callback_data="sh_storage_stats"),
+                InlineKeyboardButton("❌ ᴄʟᴏsᴇ", callback_data="close"),
             ],
         ]
     )
@@ -1377,7 +1377,7 @@ def storage_alert_markup() -> InlineKeyboardMarkup:
 async def format_storage_report(
     metrics: Optional[Dict[str, Any]] = None,
     *,
-    header: str = "💽 <b>Koyeb Storage, Memory &amp; Cache Status</b>",
+    header: str = "💽 <b>ᴋᴏʏᴇʙ sᴛᴏʀᴀɢᴇ, ᴍᴇᴍᴏʀʏ &amp; ᴄᴀᴄʜᴇ sᴛᴀᴛᴜs</b>",
 ) -> str:
     """Render an HTML status card covering Disk, RAM, workspace folders, and Telegram+Mongo caches."""
     m = metrics or await asyncio.to_thread(_read_container_metrics)
@@ -1402,25 +1402,25 @@ async def format_storage_report(
         tg_hits, uploads = 0, 0
 
     last_bkp_lbl = (
-        time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(last_backup_at))
+        time.strftime("%Y-%m-%d %H:%M ᴜᴛᴄ", time.gmtime(last_backup_at))
         if last_backup_at > 0
-        else "None yet"
+        else "ɴᴏɴᴇ ʏᴇᴛ"
     )
     return (
         f"{header}\n\n"
-        f"• <b>Container Disk (ROM):</b> <code>{float(m['disk_pct']):.1f}%</code> "
-        f"(<code>{float(m['disk_free_mb']):.0f}MB</code> free / <code>{float(m['disk_total_mb']):.0f}MB</code> total)\n"
-        f"• <b>Container RAM:</b> <code>{float(m['ram_pct']):.1f}%</code> "
-        f"(<code>{float(m['free_mb']):.0f}MB</code> free, RSS: <code>{float(m['rss_mb']):.0f}MB</code>)\n"
-        f"• <b>App Ephemeral Storage:</b> <code>{float(app_st.get('total_mb', 0.0)):.2f}MB</code> "
-        f"(<code>{int(app_st.get('total_files', 0))}</code> files)\n"
-        f"  └ <i>downloads:</i> <code>{folders.get('downloads', 0.0):.1f}M</code> · "
-        f"<i>cache:</i> <code>{folders.get('cache', 0.0):.1f}M</code> · "
-        f"<i>raw/play:</i> <code>{folders.get('raw_files', 0.0) + folders.get('playback', 0.0):.1f}M</code> · "
-        f"<i>logs/bkp:</i> <code>{folders.get('logs', 0.0) + folders.get('backup', 0.0):.1f}M</code>\n\n"
-        "☁️ <b>Telegram Group + MongoDB Cache DB</b>\n"
-        f"• <b>Cached Tracks (Sub-1s Play):</b> <code>{cached_tracks}</code> (TG hits: <code>{tg_hits}</code>, Uploads: <code>{uploads}</code>)\n"
-        f"• <b>Group Backups Logged:</b> <code>{backup_docs}</code> | <b>Last:</b> <code>{last_bkp_lbl}</code>"
+        f"• <b>ᴄᴏɴᴛᴀɪɴᴇʀ ᴅɪsᴋ (ʀᴏᴍ) :</b> <code>{float(m['disk_pct']):.1f}%</code> "
+        f"(<code>{float(m['disk_free_mb']):.0f}ᴍʙ</code> ғʀᴇᴇ / <code>{float(m['disk_total_mb']):.0f}ᴍʙ</code> ᴛᴏᴛᴀʟ)\n"
+        f"• <b>ᴄᴏɴᴛᴀɪɴᴇʀ ʀᴀᴍ :</b> <code>{float(m['ram_pct']):.1f}%</code> "
+        f"(<code>{float(m['free_mb']):.0f}ᴍʙ</code> ғʀᴇᴇ, ʀss : <code>{float(m['rss_mb']):.0f}ᴍʙ</code>)\n"
+        f"• <b>ᴀᴘᴘ ᴇᴘʜᴇᴍᴇʀᴀʟ sᴛᴏʀᴀɢᴇ :</b> <code>{float(app_st.get('total_mb', 0.0)):.2f}ᴍʙ</code> "
+        f"(<code>{int(app_st.get('total_files', 0))}</code> ғɪʟᴇs)\n"
+        f"  └ <i>ᴅᴏᴡɴʟᴏᴀᴅs :</i> <code>{folders.get('downloads', 0.0):.1f}ᴍʙ</code> · "
+        f"<i>ᴄᴀᴄʜᴇ :</i> <code>{folders.get('cache', 0.0):.1f}ᴍʙ</code> · "
+        f"<i>ʀᴀᴡ/ᴘʟᴀʏ :</i> <code>{folders.get('raw_files', 0.0) + folders.get('playback', 0.0):.1f}ᴍʙ</code> · "
+        f"<i>ʟᴏɢs/ʙᴋᴘ :</i> <code>{folders.get('logs', 0.0) + folders.get('backup', 0.0):.1f}ᴍʙ</code>\n\n"
+        "☁️ <b>ᴛᴇʟᴇɢʀᴀᴍ ɢʀᴏᴜᴘ + ᴍᴏɴɢᴏᴅʙ ᴄᴀᴄʜᴇ ᴅʙ</b>\n"
+        f"• <b>ᴄᴀᴄʜᴇᴅ ᴛʀᴀᴄᴋs (sᴜʙ-1s ᴘʟᴀʏ) :</b> <code>{cached_tracks}</code> (ᴛɢ ʜɪᴛs : <code>{tg_hits}</code>, ᴜᴘʟᴏᴀᴅs : <code>{uploads}</code>)\n"
+        f"• <b>ɢʀᴏᴜᴘ ʙᴀᴄᴋᴜᴘs ʟᴏɢɢᴇᴅ :</b> <code>{backup_docs}</code> | <b>ʟᴀsᴛ :</b> <code>{last_bkp_lbl}</code>"
     )
 
 
@@ -1524,21 +1524,21 @@ async def backup_and_clean_storage(
         # Notify Owner + Group when triggered automatically (or outside inline button edit)
         if reason.startswith("auto") or reason == "manual_cmd":
             bkp_status = (
-                f"✅ Uploaded to Group (<code>{backup_res.get('collections', 0)}</code> DB collections, "
-                f"<code>{off.get('uploaded', 0)}</code> tracks offloaded)"
+                f"✅ ᴜᴘʟᴏᴀᴅᴇᴅ ᴛᴏ ɢʀᴏᴜᴘ (<code>{backup_res.get('collections', 0)}</code> ᴅʙ ᴄᴏʟʟᴇᴄᴛɪᴏɴs, "
+                f"<code>{off.get('uploaded', 0)}</code> ᴛʀᴀᴄᴋs ᴏғғʟᴏᴀᴅᴇᴅ)"
                 if backup_res.get("ok")
-                else f"⚠️ Backup warning: <code>{html.escape(str(backup_res.get('error') or 'offline'))}</code>"
+                else f"⚠️ ʙᴀᴄᴋᴜᴘ ᴡᴀʀɴɪɴɢ : <code>{html.escape(str(backup_res.get('error') or 'ᴏғғʟɪɴᴇ'))}</code>"
             )
             summary_msg = (
-                f"🧹 <b>Automatic Storage Backup &amp; Cleanup Completed</b> (<code>{html.escape(reason)}</code>)\n\n"
-                f"• <b>Backup Status:</b> {bkp_status}\n"
-                f"• <b>Removed Local Files:</b> <code>{clean_res.get('removed_files', 0)}</code> "
-                f"(Protected active: <code>{clean_res.get('skipped_protected', 0)}</code>)\n"
-                f"• <b>Freed Workspace Storage:</b> <code>{freed_app_mb:.2f}MB</code> | <b>RAM Cache Trimmed:</b> <code>{trimmed}</code>\n"
-                f"• <b>Disk (ROM):</b> <code>{before['disk_pct']:.1f}%</code> → <code>{after['disk_pct']:.1f}%</code> "
-                f"(<code>{after['disk_free_mb']:.0f}MB</code> free)\n"
-                f"• <b>RAM:</b> <code>{before['ram_pct']:.1f}%</code> → <code>{after['ram_pct']:.1f}%</code> "
-                f"(RSS: <code>{after['rss_mb']:.0f}MB</code>)"
+                f"🧹 <b>ᴀᴜᴛᴏᴍᴀᴛɪᴄ sᴛᴏʀᴀɢᴇ ʙᴀᴄᴋᴜᴘ &amp; ᴄʟᴇᴀɴᴜᴘ ᴄᴏᴍᴘʟᴇᴛᴇᴅ</b> (<code>{html.escape(reason)}</code>)\n\n"
+                f"• <b>ʙᴀᴄᴋᴜᴘ sᴛᴀᴛᴜs :</b> {bkp_status}\n"
+                f"• <b>ʀᴇᴍᴏᴠᴇᴅ ʟᴏᴄᴀʟ ғɪʟᴇs :</b> <code>{clean_res.get('removed_files', 0)}</code> "
+                f"(ᴘʀᴏᴛᴇᴄᴛᴇᴅ ᴀᴄᴛɪᴠᴇ : <code>{clean_res.get('skipped_protected', 0)}</code>)\n"
+                f"• <b>ғʀᴇᴇᴅ ᴡᴏʀᴋsᴘᴀᴄᴇ sᴛᴏʀᴀɢᴇ :</b> <code>{freed_app_mb:.2f}ᴍʙ</code> | <b>ʀᴀᴍ ᴄᴀᴄʜᴇ ᴛʀɪᴍᴍᴇᴅ :</b> <code>{trimmed}</code>\n"
+                f"• <b>ᴅɪsᴋ (ʀᴏᴍ) :</b> <code>{before['disk_pct']:.1f}%</code> → <code>{after['disk_pct']:.1f}%</code> "
+                f"(<code>{after['disk_free_mb']:.0f}ᴍʙ</code> ғʀᴇᴇ)\n"
+                f"• <b>ʀᴀᴍ :</b> <code>{before['ram_pct']:.1f}%</code> → <code>{after['ram_pct']:.1f}%</code> "
+                f"(ʀss : <code>{after['rss_mb']:.0f}ᴍʙ</code>)"
             )
             await _send_to_owner_and_group(
                 summary_msg,
@@ -1602,9 +1602,9 @@ async def _run_pressure_cleanup(now: float) -> None:
         alert_txt = await format_storage_report(
             m,
             header=(
-                "⚠️ <b>Storage Usage Alert (Owner Action Available)</b>\n"
-                f"<i>Disk reached <b>{disk_pct:.1f}%</b> (Media/Logs: <b>{app_mb:.1f}MB</b>). "
-                f"Auto-backup &amp; clean runs automatically at <b>{_DISK_CRITICAL_PCT:.0f}%</b>.</i>"
+                "⚠️ <b>sᴛᴏʀᴀɢᴇ ᴜsᴀɢᴇ ᴀʟᴇʀᴛ (ᴏᴡɴᴇʀ ᴀᴄᴛɪᴏɴ ᴀᴠᴀɪʟᴀʙʟᴇ)</b>\n"
+                f"<i>ᴅɪsᴋ ʀᴇᴀᴄʜᴇᴅ <b>{disk_pct:.1f}%</b> (ᴍᴇᴅɪᴀ/ʟᴏɢs : <b>{app_mb:.1f}ᴍʙ</b>). "
+                f"ᴀᴜᴛᴏ-ʙᴀᴄᴋᴜᴘ &amp; ᴄʟᴇᴀɴ ʀᴜɴs ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ ᴀᴛ <b>{_DISK_CRITICAL_PCT:.0f}%</b>.</i>"
             ),
         )
         await _send_to_owner_and_group(
