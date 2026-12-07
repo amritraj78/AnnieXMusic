@@ -75,6 +75,20 @@ def is_path_pinned(path: str) -> bool:
     return bool(key and _pinned_paths.get(key, 0) > 0)
 
 
+def snapshot_pinned_paths() -> set[str]:
+    """Return an immutable snapshot of currently pinned file paths."""
+    return {k for k, v in list(_pinned_paths.items()) if v > 0}
+
+
+def trim_mem_cache(max_entries: int = 256) -> int:
+    """Bound in-memory track metadata cache to reduce RAM footprint."""
+    removed = 0
+    while len(_mem_cache) > max(0, max_entries):
+        _mem_cache.pop(next(iter(_mem_cache)), None)
+        removed += 1
+    return removed
+
+
 def _remember(key: str, doc: Dict[str, Any]) -> None:
     if len(_mem_cache) >= _MEM_CACHE_MAX:
         _mem_cache.pop(next(iter(_mem_cache)), None)
@@ -237,23 +251,23 @@ async def _upload_worker(
     duration_min: str,
     duration_sec: int,
     is_video: bool,
-) -> None:
+) -> bool:
     key = _cache_key(vid, is_video)
     mode = "video" if is_video else "audio"
     try:
         from AnnieXMedia import app
 
         if not getattr(app, "id", 0) or not getattr(app, "is_connected", False):
-            return
+            return False
         if not config.LOGGER_ID:
-            return
+            return False
         if await get_cached_track(vid, is_video=is_video):
-            return
+            return False
         if not os.path.isfile(file_path):
-            return
+            return False
         size = os.path.getsize(file_path)
         if size <= 2048 or size > _MAX_TG_CACHE_BYTES:
-            return
+            return False
 
         dmin, sec = await _resolve_duration(file_path, duration_min, duration_sec)
         clean_title = (str(title or vid).strip() or vid)[:100]
@@ -286,14 +300,14 @@ async def _upload_worker(
         except FloodWait as e:
             wait_s = int(getattr(e, "value", 0) or 0)
             if wait_s > 30:
-                return
+                return False
             await asyncio.sleep(max(1, wait_s))
             sent = await asyncio.wait_for(_send(), timeout=180.0)
 
         media = getattr(sent, "video", None) if is_video else (getattr(sent, "audio", None) or getattr(sent, "document", None))
         file_id = getattr(media, "file_id", None) if media else None
         if not file_id:
-            return
+            return False
 
         doc = {
             "vidid": vid,
@@ -313,11 +327,115 @@ async def _upload_worker(
         _remember(key, doc)
         stats["uploads"] += 1
         log.info(f"💾 Cached track to Telegram/MongoDB: {clean_title} ({vid}, {dmin})")
+        return True
     except Exception as exc:
         log.debug(f"Track cache upload skipped for {vid}: {exc}")
+        return False
     finally:
         _uploading_keys.discard(key)
         unpin_path(file_path)
+
+
+def _parse_download_candidate(fname: str) -> Optional[tuple[str, bool]]:
+    if ".part" in fname or fname.endswith((".tgpart", ".ytdl", ".temp")):
+        return None
+    stem, ext = os.path.splitext(fname)
+    if not ext:
+        return None
+    if stem.endswith(".v"):
+        vid = stem[:-2]
+        is_video = True
+    else:
+        vid = stem
+        is_video = False
+    return (vid, is_video) if is_valid_vidid(vid) else None
+
+
+def _scan_download_candidates() -> list[tuple[str, str, bool]]:
+    out: list[tuple[str, str, bool]] = []
+    if not os.path.isdir(DOWNLOAD_DIR):
+        return out
+    try:
+        with os.scandir(DOWNLOAD_DIR) as entries:
+            for entry in entries:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                parsed = _parse_download_candidate(entry.name)
+                if not parsed:
+                    continue
+                try:
+                    sz = entry.stat().st_size
+                except OSError:
+                    continue
+                if sz <= 2048 or sz > _MAX_TG_CACHE_BYTES:
+                    continue
+                out.append((entry.path, parsed[0], parsed[1]))
+    except OSError:
+        pass
+    return out
+
+
+async def offload_downloads_to_tg_and_mongo(
+    max_files: int = 12,
+    deadline_sec: float = 45.0,
+) -> Dict[str, int]:
+    """Upload uncached local tracks to Telegram Group + MongoDB before purging disk storage."""
+    summary = {"scanned": 0, "uploaded": 0, "already_cached": 0, "skipped": 0}
+    candidates = await asyncio.to_thread(_scan_download_candidates)
+    summary["scanned"] = len(candidates)
+    if not candidates or not config.LOGGER_ID:
+        return summary
+
+    deadline = time.monotonic() + max(5.0, float(deadline_sec))
+    attempted = 0
+    for fpath, vid, is_video in candidates:
+        if time.monotonic() >= deadline or attempted >= max_files:
+            break
+        key = _cache_key(vid, is_video)
+        if key in _uploading_keys:
+            summary["skipped"] += 1
+            continue
+        if await get_cached_track(vid, is_video=is_video):
+            summary["already_cached"] += 1
+            continue
+        _uploading_keys.add(key)
+        pin_path(fpath)
+        attempted += 1
+        ok = await _upload_worker(vid, fpath, vid, "", 0, is_video)
+        if ok:
+            summary["uploaded"] += 1
+        else:
+            summary["skipped"] += 1
+    return summary
+
+
+async def resolve_missing_local_file(entry: Optional[Dict[str, Any]], queued: str) -> str:
+    """Re-hydrate missing local file from Telegram Group + MongoDB cache or YouTube if cleaned."""
+    if not queued or str(queued).startswith(("http://", "https://")) or os.path.exists(queued):
+        return queued
+    if not isinstance(entry, dict):
+        return queued
+    vid = str(entry.get("vidid") or "").strip()
+    if not is_valid_vidid(vid):
+        return queued
+    is_vid = str(entry.get("streamtype") or "audio") == "video"
+    title = str(entry.get("title") or vid)
+    path = await download_from_tg_cache(vid, is_video=is_vid, title=title)
+    if not path:
+        try:
+            from AnnieXMedia import YouTube
+
+            path, direct = await YouTube.download(vid, None, videoid=True, video=is_vid, title=title)
+            if not direct:
+                path = None
+        except Exception:
+            path = None
+    if path:
+        entry["file"] = path
+        if not str(path).startswith(("http://", "https://")) and path not in config.autoclean:
+            config.autoclean.append(path)
+        return path
+    return queued
 
 
 def schedule_cache_upload(

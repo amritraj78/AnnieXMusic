@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 """Persistent Voice Chat queue snapshots (crash/restart auto-resume) and Sleep Timers."""
+import asyncio
 import contextlib
 import html
 import os
@@ -24,6 +25,18 @@ _DEBOUNCE_SEC = 10.0
 _last_save_ts: Dict[int, float] = {}
 _sleep_deadlines: Dict[int, float] = {}
 _sleep_stopping: set[int] = set()
+_snap_locks: Dict[int, asyncio.Lock] = {}
+
+
+def _snap_lock(chat_id: int) -> asyncio.Lock:
+    lk = _snap_locks.get(chat_id)
+    if lk is None:
+        if len(_snap_locks) > 1024:
+            for k in [k for k, v in list(_snap_locks.items()) if not v.locked()][:256]:
+                _snap_locks.pop(k, None)
+        lk = asyncio.Lock()
+        _snap_locks[chat_id] = lk
+    return lk
 
 
 def set_sleep_timer(chat_id: int, minutes: int) -> int:
@@ -110,33 +123,35 @@ def _serialize_queue_items(items: list) -> List[Dict[str, Any]]:
 
 async def save_vc_snapshot(chat_id: int) -> None:
     """Persist active chat queue & current playback position to MongoDB."""
-    items = db.get(chat_id)
-    if not items or not isinstance(items, list):
-        return
-    serialized = _serialize_queue_items(items)
-    if not serialized:
-        return
-    now = time.time()
-    _last_save_ts[chat_id] = now
-    try:
-        from AnnieXMedia.core.call import get_audio_settings
+    async with _snap_lock(chat_id):
+        items = db.get(chat_id)
+        if not items or not isinstance(items, list):
+            return
+        serialized = _serialize_queue_items(items)
+        if not serialized:
+            return
+        now = time.time()
+        _last_save_ts[chat_id] = now
+        try:
+            from AnnieXMedia.core.call import get_audio_settings
 
-        fx_state = get_audio_settings(chat_id)
-        await vc_statedb.update_one(
-            {"chat_id": int(chat_id)},
-            {
-                "$set": {
-                    "chat_id": int(chat_id),
-                    "tracks": serialized,
-                    "fx": fx_state.get("fx", "normal"),
-                    "volume": int(fx_state.get("volume", 100)),
-                    "updated_at": int(now),
-                }
-            },
-            upsert=True,
-        )
-    except Exception:
-        pass
+            fx_state = get_audio_settings(chat_id)
+            await vc_statedb.update_one(
+                {"chat_id": int(chat_id)},
+                {
+                    "$set": {
+                        "chat_id": int(chat_id),
+                        "tracks": serialized,
+                        "fx": fx_state.get("fx", "normal"),
+                        "volume": int(fx_state.get("volume", 100)),
+                        "speed": float(fx_state.get("speed", 1.0)),
+                        "updated_at": int(now),
+                    }
+                },
+                upsert=True,
+            )
+        except Exception:
+            pass
 
 
 def schedule_snapshot_save(chat_id: int, force: bool = False) -> None:
@@ -152,11 +167,12 @@ def schedule_snapshot_save(chat_id: int, force: bool = False) -> None:
 
 
 async def clear_vc_snapshot(chat_id: int) -> None:
-    _last_save_ts.pop(chat_id, None)
-    try:
-        await vc_statedb.delete_one({"chat_id": int(chat_id)})
-    except Exception:
-        pass
+    async with _snap_lock(chat_id):
+        _last_save_ts.pop(chat_id, None)
+        try:
+            await vc_statedb.delete_one({"chat_id": int(chat_id)})
+        except Exception:
+            pass
 
 
 async def restore_vc_sessions() -> int:
@@ -223,8 +239,13 @@ async def restore_vc_sessions() -> int:
 
             fx_name = str(doc.get("fx") or "normal")
             vol_val = int(doc.get("volume") or 100)
-            if fx_name != "normal" or vol_val != 100:
-                chat_audio_fx[chat_id] = {"fx": fx_name, "volume": max(10, min(200, vol_val)), "speed": 1.0}
+            spd_val = float(doc.get("speed") or 1.0)
+            if fx_name != "normal" or vol_val != 100 or spd_val != 1.0:
+                chat_audio_fx[chat_id] = {
+                    "fx": fx_name,
+                    "volume": max(10, min(200, vol_val)),
+                    "speed": max(0.5, min(2.0, spd_val)),
+                }
 
             cur["file"] = resolved_path
             if not resolved_path.startswith(("http://", "https://")) and resolved_path not in config.autoclean:
@@ -249,13 +270,19 @@ async def restore_vc_sessions() -> int:
                 if await is_active_chat(chat_id):
                     continue
                 db[chat_id] = tracks
-            await StreamController.join_call(
-                chat_id,
-                original_chat_id,
-                resolved_path,
-                video=is_video,
-                ffmpeg_params=resume_ffmpeg,
-            )
+            try:
+                await StreamController.join_call(
+                    chat_id,
+                    original_chat_id,
+                    resolved_path,
+                    video=is_video,
+                    ffmpeg_params=resume_ffmpeg,
+                )
+            except Exception:
+                async with StreamController._lock_for(chat_id):
+                    if db.get(chat_id) is tracks:
+                        db.pop(chat_id, None)
+                raise
             if db.get(chat_id):
                 db[chat_id][0]["played"] = played_sec if resume_ffmpeg else 0
                 db[chat_id][0]["played_started_at"] = time.time()
@@ -276,7 +303,7 @@ async def restore_vc_sessions() -> int:
                 from AnnieXMedia.core.self_heal import report_and_heal_error
 
                 report_and_heal_error(exc, source="vc_restore", chat_id=chat_id)
-            if "No such file" in str(exc) or "Assistant" in type(exc).__name__ or "Invalid" in str(exc):
+            if "No such file" in str(exc) or "Invalid" in str(exc):
                 await clear_vc_snapshot(chat_id)
 
     return restored

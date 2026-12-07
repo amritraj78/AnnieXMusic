@@ -109,7 +109,7 @@ async def without_admin_rights(client, callback: CallbackQuery, _):
             return
     if command == "CHANNEL_MODE_INFO":
         try:
-            return await callback.answer(_["setting_5"], show_alert=True)
+            return await callback.answer(_["setting_3"], show_alert=True)
         except Exception:
             return
     if command == "PLAY_TYPE_INFO":

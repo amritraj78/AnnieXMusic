@@ -458,12 +458,18 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
             except Exception:
                 image = None
         try:
+            from AnnieXMedia.core.track_cache import resolve_missing_local_file
+
+            cur_q = db.get(chat_id)
+            queued = await resolve_missing_local_file(cur_q[0] if cur_q else None, queued)
             await StreamController.skip_stream(chat_id, queued, video=status, image=image)
         except Exception:
             return await callback.message.reply_text(_["call_6"])
         await music_on(chat_id)
         if not db.get(chat_id):
             return
+        db[chat_id][0]["played"] = 0
+        db[chat_id][0]["played_started_at"] = __import__("time").time()
         if videoid == "telegram":
             buttons = stream_markup(_, chat_id)
             run = await _reply_photo_safe(

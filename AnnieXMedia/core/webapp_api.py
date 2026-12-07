@@ -1245,7 +1245,15 @@ async def _handle_telemetry_action(headers: Dict[str, str], body: Dict[str, Any]
     if act == "heal_now":
         await run_heal_cycle()
     elif act == "prune_cache":
-        await asyncio.to_thread(prune_storage_cache)
+        from AnnieXMedia.core.dir import snapshot_protected_paths
+
+        prot = snapshot_protected_paths()
+        await asyncio.to_thread(prune_storage_cache, protected_paths=prot)
+    elif act == "backup_clean":
+        from AnnieXMedia.core.self_heal import backup_and_clean_storage
+
+        res = await backup_and_clean_storage(reason="webapp_telemetry", trigger_user_id=uid)
+        return 200, {"ok": True, "action": act, "backup_clean": res, "telemetry": await _build_telemetry_payload()}
     elif act == "clear_yt_cache":
         await clear_youtube_caches()
     else:

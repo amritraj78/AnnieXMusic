@@ -63,6 +63,9 @@ _EXTRA_INDEXES: Dict[str, List[List[Tuple[str, int]]]] = {
         [("chat_id", 1)],
         [("updated_at", -1)],
     ],
+    "storage_backups": [
+        [("created_at", -1)],
+    ],
     "onoffper": [[("on_off", 1)]],
     "pretender": [
         [("user_id", 1)],

@@ -7,10 +7,9 @@ from AnnieXMedia import app
 
 
 async def extract_user(m: Message) -> Optional[User]:
-    if m.reply_to_message:
-        if m.reply_to_message.from_user:
-            return m.reply_to_message.from_user
-        return None
+    replied = m.reply_to_message
+    if replied and getattr(replied, "forum_topic_created", None):
+        replied = None
 
     if len(m.command) > 1:
         user_input = m.command[1].strip()
@@ -20,8 +19,12 @@ async def extract_user(m: Message) -> Optional[User]:
                     return ent.user
         try:
             target = int(user_input) if user_input.isdecimal() else user_input
-            return await app.get_users(target)
+            user = await app.get_users(target)
+            return user[0] if isinstance(user, list) and user else user
         except Exception:
             return None
+
+    if replied:
+        return replied.from_user
 
     return None

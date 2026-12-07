@@ -11,7 +11,13 @@ from AnnieXMedia import app
 from AnnieXMedia.core.call import StreamController, autoend
 from AnnieXMedia.core.self_heal import report_and_heal_error
 from AnnieXMedia.logging import LOGGER
-from AnnieXMedia.utils.database import get_client, is_247, is_active_chat, is_autoend
+from AnnieXMedia.utils.database import (
+    get_client,
+    group_assistant,
+    is_247,
+    is_active_chat,
+    is_autoend,
+)
 
 _leave_task: Optional[asyncio.Task] = None
 _end_task: Optional[asyncio.Task] = None
@@ -84,6 +90,14 @@ async def auto_end():
                     autoend.pop(chat_id, None)
                     if not await is_active_chat(chat_id) or await is_247(chat_id):
                         continue
+                    try:
+                        assistant = await group_assistant(StreamController, chat_id)
+                        if assistant is not None:
+                            users = len(await assistant.get_participants(chat_id))
+                            if users > 1:
+                                continue
+                    except Exception:
+                        pass
                     try:
                         await StreamController.stop_stream(chat_id)
                     except Exception as exc:

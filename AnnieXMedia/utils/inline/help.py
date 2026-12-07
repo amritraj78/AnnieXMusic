@@ -7,7 +7,7 @@ from AnnieXMedia import app
 TOTAL_SECTIONS = 30
 
 ROLE_SECTIONS = {
-    "members": (10, 12, 13, 17, 19, 20, 21, 22, 24, 25, 27, 29),
+    "members": (7, 10, 12, 13, 17, 19, 20, 21, 22, 24, 25, 27, 29),
     "admins": (1, 2, 3, 6, 15, 16, 18, 23, 26, 28),
     "owner": (4, 5, 8, 9, 11, 14, 30),
 }
@@ -69,20 +69,21 @@ def second_page(_):
 
 def role_page(_, role_key: str):
     """Render filtered help categories for Members, Admins, or Owner/Sudo."""
-    sec_ids = ROLE_SECTIONS.get(role_key, ROLE_SECTIONS["members"])
-    buttons = [_role_filter_row(active_role=role_key)]
+    norm_role = role_key if role_key in ROLE_SECTIONS else "members"
+    sec_ids = ROLE_SECTIONS[norm_role]
+    buttons = [_role_filter_row(active_role=norm_role)]
     for idx, sec_id in enumerate(sec_ids):
         if idx % 3 == 0:
             buttons.append([])
         buttons[-1].append(
             InlineKeyboardButton(
                 text=_[f"H_B_{sec_id}"],
-                callback_data=f"help_callback hb{sec_id}_r{role_key}",
+                callback_data=f"help_callback hb{sec_id}_r{norm_role}",
             )
         )
     buttons.append(
         [
-            InlineKeyboardButton(text="📋 All (30)", callback_data="help_back_1"),
+            InlineKeyboardButton(text=f"📋 All ({TOTAL_SECTIONS})", callback_data="help_back_1"),
             InlineKeyboardButton(text="๏ ᴍᴇɴᴜ ๏", callback_data="back_to_main"),
         ]
     )
@@ -132,12 +133,10 @@ def help_back_markup(_, current_page):
 
 
 def private_help_panel(_):
-    bot_user = getattr(app, "username", None) or config.BOT_USERNAME
-    return [
-        [
-            InlineKeyboardButton(
-                text=_["S_B_3"],
-                url=f"https://t.me/{bot_user}?start=help"
-            ),
-        ],
-    ]
+    bot_user = str(getattr(app, "username", None) or config.BOT_USERNAME or "").strip().lstrip("@")
+    btn = (
+        InlineKeyboardButton(text=_["S_B_3"], url=f"https://t.me/{bot_user}?start=help")
+        if bot_user
+        else InlineKeyboardButton(text=_["S_B_3"], callback_data="open_help")
+    )
+    return [[btn]]

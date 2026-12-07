@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import html
 import re
 from typing import Union
 
@@ -68,7 +69,7 @@ async def helper_private(client: Client, update: Union[Message, types.CallbackQu
     _ = get_string(language)
 
     keyboard = first_page(_)
-    caption = _["help_1"].format(SUPPORT_CHAT)
+    caption = _["help_1"].format(html.escape(SUPPORT_CHAT))
 
     if is_cb:
         try:
@@ -85,12 +86,14 @@ async def helper_private(client: Client, update: Union[Message, types.CallbackQu
             await update.reply_photo(
                 photo=HELP_IMG_URL,
                 caption=caption,
-                reply_markup=keyboard
+                parse_mode=ParseMode.HTML,
+                reply_markup=keyboard,
             )
         except Exception:
             await update.reply_text(
                 text=caption,
-                reply_markup=keyboard
+                parse_mode=ParseMode.HTML,
+                reply_markup=keyboard,
             )
 
 # ────────────────────────────────────────────────  group /help notice ─
@@ -161,7 +164,7 @@ async def help_next_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     if CallbackQuery.data == "help_next_2":
         await _safe_help_edit(
             CallbackQuery,
-            _["help_1"].format(SUPPORT_CHAT),
+            _["help_1"].format(html.escape(SUPPORT_CHAT)),
             reply_markup=second_page(_),
         )
     else:
@@ -173,7 +176,7 @@ async def help_prev_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     if CallbackQuery.data == "help_prev_1":
         await _safe_help_edit(
             CallbackQuery,
-            _["help_1"].format(SUPPORT_CHAT),
+            _["help_1"].format(html.escape(SUPPORT_CHAT)),
             reply_markup=first_page(_),
         )
     else:
@@ -183,7 +186,7 @@ async def help_prev_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
 @languageCB
 async def help_back_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     page = CallbackQuery.data.split("help_back_", 1)[-1]
-    caption = _["help_1"].format(SUPPORT_CHAT)
+    caption = _["help_1"].format(html.escape(SUPPORT_CHAT))
     if page in ("1", "p1"):
         keyboard = first_page(_)
     elif page in ("2", "p2"):

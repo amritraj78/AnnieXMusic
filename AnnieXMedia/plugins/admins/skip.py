@@ -252,12 +252,17 @@ async def skip(cli, message: Message, _, chat_id):
             except Exception:
                 image = None
         try:
+            from AnnieXMedia.core.track_cache import resolve_missing_local_file
+
+            queued = await resolve_missing_local_file(check[0] if check else None, queued)
             await StreamController.skip_stream(chat_id, queued, video=status, image=image)
         except Exception:
             return await message.reply_text(_["call_6"])
         await music_on(chat_id)
         if not db.get(chat_id):
             return
+        db[chat_id][0]["played"] = 0
+        db[chat_id][0]["played_started_at"] = __import__("time").time()
         if videoid == "telegram":
             button = stream_markup(_, chat_id)
             run = await _send_skip_card(

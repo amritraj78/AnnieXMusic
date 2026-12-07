@@ -1072,17 +1072,9 @@ class Call:
                     and not os.path.exists(queued)
                     and is_valid_vidid(videoid)
                 ):
-                    try:
-                        fb_path, _fb_direct = await YouTube.download(
-                            videoid, None, videoid=True, video=video, title=title
-                        )
-                    except Exception:
-                        fb_path = None
-                    if fb_path:
-                        queued = fb_path
-                        check[0]["file"] = fb_path
-                        if not str(fb_path).startswith(("http://", "https://")) and fb_path not in config.autoclean:
-                            config.autoclean.append(fb_path)
+                    from AnnieXMedia.core.track_cache import resolve_missing_local_file
+
+                    queued = await resolve_missing_local_file(check[0], queued)
                 stream = dynamic_media_stream(path=queued, video=video, chat_id=chat_id)
                 try:
                     self._mark_transition(chat_id)
@@ -1257,6 +1249,22 @@ class Call:
             | ChatUpdate.Status.CLOSED_VOICE_CHAT
         )
 
+        async def _advance_on_stream_end(cid: int) -> None:
+            try:
+                async with self._lock_for(cid):
+                    if (time.monotonic() - self._last_transition_ts.get(cid, 0.0)) < 2.5:
+                        return
+                    assistant = await group_assistant(self, cid)
+                    await self._play_unlocked(assistant, cid)
+            except Exception as exc:
+                LOGGER(__name__).warning(
+                    f"StreamEnded recovery failed for {cid}: {redact_secrets(str(exc))[:180]}"
+                )
+                with contextlib.suppress(Exception):
+                    from AnnieXMedia.core.self_heal import report_and_heal_error
+
+                    report_and_heal_error(exc, source="stream_ended", chat_id=cid)
+
         async def unified_update_handler(client, update: Update) -> None:
             chat_id = getattr(update, "chat_id", None)
             try:
@@ -1265,6 +1273,7 @@ class Call:
                         return
                     if update.stream_type in (StreamEnded.Type.AUDIO, StreamEnded.Type.VIDEO):
                         if self._lock_for(chat_id).locked():
+                            spawn_task(_advance_on_stream_end(chat_id), name=f"stream_end_{chat_id}")
                             return
                         if (time.monotonic() - self._last_transition_ts.get(chat_id, 0.0)) < 2.5:
                             return

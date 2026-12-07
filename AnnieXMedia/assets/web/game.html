@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>AnnieX Neon Arcade</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none}
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
   :root{
     --bg:#07060d;--panel:rgba(17,14,28,.9);--panel2:rgba(27,22,44,.94);--border:rgba(196,181,253,.18);
     --rose:#ff4d94;--coral:#ff7a59;--cyan:#00f5d4;--purple:#9b5de5;--pink:#ff4d94;
@@ -22,7 +22,7 @@
     font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Inter,sans-serif;
     overflow:hidden
   }
-  #app{display:flex;flex-direction:column;height:100%;max-width:460px;margin:0 auto}
+  #app{display:flex;flex-direction:column;height:100%;max-width:460px;margin:0 auto;padding-bottom:env(safe-area-inset-bottom,0px)}
 
   #header{display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--panel);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-bottom:1px solid rgba(255,77,148,.24);flex-shrink:0}
   .hbtn{background:rgba(255,255,255,.05);border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:700;transition:transform .1s ease}
@@ -46,8 +46,8 @@
   #canvas-wrap{flex:1;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;background:radial-gradient(circle at 50% 0%,rgba(255,77,148,.14),transparent 54%),radial-gradient(circle at 85% 92%,rgba(0,245,212,.09),transparent 46%),var(--bg)}
   #gc{display:block;width:100%;height:100%;touch-action:none}
 
-  #dpad{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);display:none;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,44px);gap:6px;z-index:6;opacity:.92}
-  #dpad button{background:var(--panel2);border:1px solid rgba(255,77,148,.32);color:var(--cyan);border-radius:12px;font-size:18px;font-weight:700;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.4)}
+  #dpad{position:absolute;bottom:calc(14px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);display:none;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,44px);gap:6px;z-index:6;opacity:.92;touch-action:none}
+  #dpad button{background:var(--panel2);border:1px solid rgba(255,77,148,.32);color:var(--cyan);border-radius:12px;font-size:18px;font-weight:700;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.4);touch-action:manipulation}
   #dpad button:active{background:rgba(0,245,212,.2)}
 
   #overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:20px;background:rgba(7,6,13,.88);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);z-index:10}
@@ -102,8 +102,8 @@
   <div id="canvas-wrap">
     <canvas id="gc"></canvas>
     <div id="dpad">
-      <div></div><button onclick="snakeSteer(0,-1)">▲</button><div></div>
-      <button onclick="snakeSteer(-1,0)">◀</button><button onclick="snakeSteer(0,1)">▼</button><button onclick="snakeSteer(1,0)">▶</button>
+      <div></div><button onpointerdown="event.preventDefault();snakeSteer(0,-1)" onclick="if(event.detail===0)snakeSteer(0,-1)">▲</button><div></div>
+      <button onpointerdown="event.preventDefault();snakeSteer(-1,0)" onclick="if(event.detail===0)snakeSteer(-1,0)">◀</button><button onpointerdown="event.preventDefault();snakeSteer(0,1)" onclick="if(event.detail===0)snakeSteer(0,1)">▼</button><button onpointerdown="event.preventDefault();snakeSteer(1,0)" onclick="if(event.detail===0)snakeSteer(1,0)">▶</button>
     </div>
     <div id="overlay">
       <h2 id="ov-title">🎹 Beat Tiles</h2>
@@ -217,11 +217,44 @@ const canvas = document.getElementById("gc");
 const ctx = canvas.getContext("2d");
 const wrap = document.getElementById("canvas-wrap");
 
+function safeLSGet(k, def = "") { try { const v = localStorage.getItem(k); return v === null ? def : v; } catch (e) { return def; } }
+function safeLSSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function getViewerId() {
+  if (tgUser && tgUser.id) return Number(tgUser.id) || 0;
+  if (typeof launchToken === "string" && launchToken.includes(".")) {
+    try {
+      let b64 = launchToken.split(".")[0].replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      const p = JSON.parse(atob(b64));
+      if (p && p.user_id) return Number(p.user_id) || 0;
+    } catch (e) {}
+  }
+  return 0;
+}
+function canvasPos(e) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width,
+    y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height
+  };
+}
+let lbReqSeq = 0;
+
 function resizeCanvas() {
-  canvas.width = Math.max(260, wrap.clientWidth);
-  canvas.height = Math.max(300, wrap.clientHeight);
+  const w = wrap.clientWidth || 260;
+  const h = wrap.clientHeight || 300;
+  canvas.width = Math.max(220, w);
+  canvas.height = Math.max(200, h);
 }
 window.addEventListener("resize", resizeCanvas);
+if (tg && typeof tg.onEvent === "function") tg.onEvent("viewportChanged", resizeCanvas);
+if (typeof ResizeObserver === "function" && wrap) new ResizeObserver(resizeCanvas).observe(wrap);
+window.addEventListener("pagehide", () => { if (typeof stopGame === "function") stopGame(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && gameRunning && ["beats", "snake", "flappy", "breaker", "memory", "shooter", "tetris", "stack"].includes(currentGame)) {
+    finishMatch("Paused in background", false, true);
+  }
+});
 resizeCanvas();
 
 function beep(freq = 520, dur = 0.055, type = "sine", vol = 0.07) {
@@ -250,7 +283,12 @@ function haptic(kind = "light") {
 }
 
 function esc(s) {
-  return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  return String(s == null ? "" : s)
+    .replace(/&/g,"&amp;")
+    .replace(/</g,"&lt;")
+    .replace(/>/g,"&gt;")
+    .replace(/"/g,"&quot;")
+    .replace(/'/g,"&#39;");
 }
 
 function toast(msg, ms = 2200) {
@@ -289,14 +327,19 @@ function renderModeBar(name) {
   const bar = document.getElementById("mode-bar");
   const spec = GAMES[name];
   if (!bar || !spec || !spec.modes) {
-    if (bar) { bar.style.display = "none"; bar.innerHTML = ""; }
+    if (bar) { bar.style.display = "none"; bar.textContent = ""; }
     return;
   }
   const active = boardModes[name] || spec.modes[0].id;
   bar.style.display = "flex";
-  bar.innerHTML = spec.modes.map(m =>
-    `<button class="mchip ${m.id === active ? "active" : ""}" onclick="setBoardMode('${name}','${m.id}')">${m.label}</button>`
-  ).join("");
+  bar.textContent = "";
+  spec.modes.forEach(m => {
+    const btn = document.createElement("button");
+    btn.className = "mchip" + (m.id === active ? " active" : "");
+    btn.textContent = m.label;
+    btn.addEventListener("click", () => setBoardMode(name, m.id));
+    bar.appendChild(btn);
+  });
 }
 
 function setBoardMode(name, modeId) {
@@ -311,51 +354,101 @@ function snakeSteer(dx, dy) {
 }
 
 function hiKey(g = currentGame) {
-  return `hi_${g}_${tgUser.id || "guest"}`;
+  const vid = getViewerId();
+  return `hi_${g}_${vid || "guest"}`;
 }
 
-function updateBestDisplay(val) {
-  hiscore = Math.max(hiscore, val || 0);
-  localStorage.setItem(hiKey(), String(hiscore));
-  document.getElementById("hiscore").textContent = "Best: " + hiscore;
+function updateBestDisplay(val, g = currentGame) {
+  const key = hiKey(g);
+  const stored = parseInt(safeLSGet(key, "0"), 10) || 0;
+  const nextBest = Math.max(stored, val || 0, g === currentGame ? hiscore : 0);
+  safeLSSet(key, String(nextBest));
+  if (g === currentGame) {
+    hiscore = nextBest;
+    document.getElementById("hiscore").textContent = "Best: " + hiscore;
+  }
 }
 
 function loadHiscore() {
-  hiscore = parseInt(localStorage.getItem(hiKey()) || "0", 10) || 0;
+  hiscore = parseInt(safeLSGet(hiKey(), "0"), 10) || 0;
   document.getElementById("hiscore").textContent = "Best: " + hiscore;
   syncPersonalBest();
 }
 
 async function syncPersonalBest() {
+  if (!initData && !launchToken) return;
+  const reqGame = currentGame;
   try {
-    const qs = new URLSearchParams({ game: currentGame });
+    const qs = new URLSearchParams({ game: reqGame });
     if (launchToken) qs.set("launch", launchToken);
     const headers = {};
     if (initData) headers["X-Telegram-Init-Data"] = initData;
     const r = await fetch(`${BASE}/api/games/leaderboard?${qs}`, { headers });
     if (!r.ok) return;
     const d = await r.json();
-    if (d.personal && typeof d.personal.score === "number") updateBestDisplay(d.personal.score);
+    if (d.personal && typeof d.personal.score === "number") {
+      updateBestDisplay(d.personal.score, reqGame);
+    }
   } catch (e) {}
+}
+
+function renderLBData(d, reqGame) {
+  if (reqGame !== currentGame) return;
+  const rows = document.getElementById("lb-rows");
+  const me = document.getElementById("lb-me");
+  if (!rows || !me) return;
+  if (d.personal) {
+    updateBestDisplay(d.personal.score, reqGame);
+    const pScore = Math.max(0, Number(d.personal.score) || 0);
+    const pRank = Math.max(1, Number(d.personal.rank) || 1);
+    me.textContent = `Your Best: ${pScore} (Rank #${pRank})`;
+  }
+  const list = Array.isArray(d.scores) ? d.scores : [];
+  if (!list.length) {
+    rows.innerHTML = '<p style="color:var(--sub);font-size:13px">No scores yet. Play a round to claim #1!</p>';
+    return;
+  }
+  const vid = getViewerId();
+  rows.innerHTML = list.map((e, i) => {
+    const isMe = vid > 0 && Number(e.user_id) === vid;
+    const rankNum = Math.max(1, parseInt(e.rank, 10) || (i + 1));
+    const scoreNum = Math.max(0, parseInt(e.score, 10) || 0);
+    return `
+      <div class="lb-row" style="${isMe ? "background:rgba(0,245,212,.1);border-radius:8px;padding:7px 8px;" : ""}">
+        <span class="lb-rank">#${rankNum}</span>
+        <span class="lb-name">${esc(e.name || "Player")}${isMe ? " (You)" : ""}</span>
+        <span class="lb-score">${scoreNum}</span>
+      </div>`;
+  }).join("");
 }
 
 async function submitScore() {
   if (!initData && !launchToken) return;
+  const reqGame = currentGame;
+  const safeScore = Math.max(0, Math.min(1000000, Math.floor(Number(score) || 0)));
   try {
     const headers = { "Content-Type": "application/json" };
     if (initData) headers["X-Telegram-Init-Data"] = initData;
     const r = await fetch(`${BASE}/api/games/score`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ game: currentGame, score, launch: launchToken }),
+      body: JSON.stringify({ game: reqGame, score: safeScore, launch: launchToken }),
     });
     const d = await r.json().catch(() => ({}));
     if (r.ok && d.personal) {
-      updateBestDisplay(d.personal.score);
-      toast(`🏆 Saved! Global Rank #${d.personal.rank}`);
-      if (document.getElementById("lb-panel").style.display !== "none") fetchLB();
+      updateBestDisplay(d.personal.score, reqGame);
+      if (reqGame === currentGame) {
+        toast(`🏆 Saved! Global Rank #${Math.max(1, Number(d.personal.rank) || 1)}`);
+        if (document.getElementById("lb-panel").style.display !== "none") {
+          renderLBData(d, reqGame);
+        }
+      }
+    } else if (!r.ok && reqGame === currentGame) {
+      toast("⚠️ " + String(d.error || "Score not saved"));
     }
-  } catch (e) {}
+  } catch (e) {
+    if (reqGame === currentGame) toast("⚠️ Score not synced (offline)");
+  }
 }
 
 function switchGame(name) {
@@ -388,36 +481,32 @@ function toggleLB(forceState) {
 async function fetchLB() {
   const rows = document.getElementById("lb-rows");
   const me = document.getElementById("lb-me");
-  document.getElementById("lb-title").textContent = "🏆 " + GAMES[currentGame].title + " Leaderboard";
+  const reqGame = currentGame;
+  const seq = ++lbReqSeq;
+  document.getElementById("lb-title").textContent = "🏆 " + GAMES[reqGame].title + " Leaderboard";
   rows.innerHTML = '<p style="color:var(--sub);font-size:13px">Loading…</p>';
   me.textContent = "";
   try {
-    const qs = new URLSearchParams({ game: currentGame });
+    const qs = new URLSearchParams({ game: reqGame });
     if (launchToken) qs.set("launch", launchToken);
     const headers = {};
     if (initData) headers["X-Telegram-Init-Data"] = initData;
     const r = await fetch(`${BASE}/api/games/leaderboard?${qs}`, { headers });
-    const d = await r.json();
-    const list = d.scores || [];
-    if (d.personal) {
-      updateBestDisplay(d.personal.score);
-      me.textContent = `Your Best: ${d.personal.score} (Rank #${d.personal.rank})`;
-    }
-    if (!list.length) {
-      rows.innerHTML = '<p style="color:var(--sub);font-size:13px">No scores yet. Play a round to claim #1!</p>';
+    const d = await r.json().catch(() => ({}));
+    if (seq !== lbReqSeq || reqGame !== currentGame) return;
+    if (!r.ok) {
+      rows.textContent = "";
+      const p = document.createElement("p");
+      p.style.cssText = "color:var(--sub);font-size:13px";
+      p.textContent = String(d.error || `Leaderboard error (${r.status}).`);
+      rows.appendChild(p);
       return;
     }
-    rows.innerHTML = list.map((e, i) => {
-      const isMe = tgUser && tgUser.id && Number(e.user_id) === Number(tgUser.id);
-      return `
-      <div class="lb-row" style="${isMe ? "background:rgba(0,245,212,.1);border-radius:8px;padding:7px 8px;" : ""}">
-        <span class="lb-rank">#${e.rank || (i + 1)}</span>
-        <span class="lb-name">${esc(e.name || "Player")}${isMe ? " (You)" : ""}</span>
-        <span class="lb-score">${e.score}</span>
-      </div>`;
-    }).join("");
+    renderLBData(d, reqGame);
   } catch (e) {
-    rows.innerHTML = '<p style="color:var(--sub);font-size:13px">Leaderboard unavailable offline.</p>';
+    if (seq === lbReqSeq && reqGame === currentGame) {
+      rows.innerHTML = '<p style="color:var(--sub);font-size:13px">Leaderboard unavailable offline.</p>';
+    }
   }
 }
 
@@ -428,10 +517,20 @@ function stopGame() {
   if (animFrame) { cancelAnimationFrame(animFrame); animFrame = null; }
   if (gameCtrl) { gameCtrl.abort(); gameCtrl = null; }
   document.getElementById("dpad").style.display = "none";
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.textAlign = "start";
+  ctx.textBaseline = "alphabetic";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([]);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
 function startGame() {
+  if (document.activeElement && typeof document.activeElement.blur === "function") document.activeElement.blur();
   stopGame();
   hideOverlay();
   toggleLB(false);
@@ -629,16 +728,22 @@ function startSnake() {
   const sig = gameCtrl.signal;
   document.getElementById("dpad").style.display = "grid";
   const SZ = 20;
-  let COLS = Math.floor(canvas.width / SZ), ROWS = Math.floor((canvas.height - 96) / SZ);
+  let COLS = Math.max(8, Math.floor(canvas.width / SZ));
+  let ROWS = Math.max(8, Math.floor((canvas.height - 116) / SZ));
   let snake = [{ x: Math.floor(COLS / 2), y: Math.floor(ROWS / 2) }];
   let dir = { x: 1, y: 0 }, nextDir = { x: 1, y: 0 };
   let food = rndFood(), stepMs = 135, lastStep = performance.now();
 
   function rndFood() {
-    let f;
-    do { f = { x: Math.floor(Math.random() * COLS), y: Math.floor(Math.random() * ROWS) }; }
-    while (snake.some(s => s.x === f.x && s.y === f.y));
-    return f;
+    const empty = [];
+    const occ = new Set(snake.map(s => `${s.x},${s.y}`));
+    for (let gx = 0; gx < COLS; gx++) {
+      for (let gy = 0; gy < ROWS; gy++) {
+        if (!occ.has(`${gx},${gy}`)) empty.push({ x: gx, y: gy });
+      }
+    }
+    if (!empty.length) return null;
+    return empty[Math.floor(Math.random() * empty.length)];
   }
 
   function steer(dx, dy) {
@@ -648,17 +753,21 @@ function startSnake() {
   }
   snakeSteerFn = steer;
 
-  let tx = 0, ty = 0;
-  canvas.addEventListener("pointerdown", e => { tx = e.clientX; ty = e.clientY; }, { signal: sig });
-  canvas.addEventListener("pointerup", e => {
+  let tx = 0, ty = 0, swiping = false;
+  canvas.addEventListener("pointerdown", e => { swiping = true; tx = e.clientX; ty = e.clientY; }, { signal: sig });
+  window.addEventListener("pointerup", e => {
+    if (!swiping) return;
+    swiping = false;
     const dx = e.clientX - tx, dy = e.clientY - ty;
     if (Math.hypot(dx, dy) < 16) return;
     if (Math.abs(dx) > Math.abs(dy)) steer(dx > 0 ? 1 : -1, 0);
     else steer(0, dy > 0 ? 1 : -1);
   }, { signal: sig });
+  window.addEventListener("pointercancel", () => { swiping = false; }, { signal: sig });
 
   document.addEventListener("keydown", e => {
     const k = e.key.toLowerCase();
+    if (k.startsWith("arrow")) e.preventDefault();
     if (k === "arrowup" || k === "w") steer(0, -1);
     else if (k === "arrowdown" || k === "s") steer(0, 1);
     else if (k === "arrowleft" || k === "a") steer(-1, 0);
@@ -667,12 +776,15 @@ function startSnake() {
 
   function loop(ts) {
     if (!gameRunning) return;
-    animFrame = requestAnimationFrame(loop);
-    if (ts - lastStep < stepMs) return;
+    if (ts - lastStep < stepMs) { animFrame = requestAnimationFrame(loop); return; }
     lastStep = ts;
 
-    COLS = Math.max(10, Math.floor(canvas.width / SZ));
-    ROWS = Math.max(10, Math.floor((canvas.height - 96) / SZ));
+    COLS = Math.max(8, Math.floor(canvas.width / SZ));
+    ROWS = Math.max(8, Math.floor((canvas.height - 116) / SZ));
+    if (!food || food.x >= COLS || food.y >= ROWS) {
+      food = rndFood();
+      if (!food) { finishMatch("Snake Board Cleared!", true, false); return; }
+    }
     dir = nextDir;
     const head = { x: (snake[0].x + dir.x + COLS) % COLS, y: (snake[0].y + dir.y + ROWS) % ROWS };
     if (snake.some(s => s.x === head.x && s.y === head.y)) { gameOver("Snake Crashed!"); return; }
@@ -683,6 +795,7 @@ function startSnake() {
       beep(660, 0.07, "sine", 0.08);
       haptic("light");
       food = rndFood();
+      if (!food) { finishMatch("Snake Board Cleared!", true, false); return; }
       const nextLv = 1 + Math.floor(score / 80);
       if (nextLv > level) {
         setLevel(nextLv);
@@ -705,6 +818,7 @@ function startSnake() {
       roundRect(ctx, offX + s.x * SZ + 1.5, 4 + s.y * SZ + 1.5, SZ - 3, SZ - 3, 5); ctx.fill();
     });
     ctx.restore();
+    animFrame = requestAnimationFrame(loop);
   }
   animFrame = requestAnimationFrame(loop);
 }
@@ -1660,10 +1774,12 @@ function startTicTacToe() {
       const cx = g.x0 + c * g.cell + g.cell / 2;
       const cy = g.y0 + r * g.cell + g.cell / 2;
       if (!m) {
+        ctx.save();
         ctx.fillStyle = "rgba(178,168,214,.16)";
         ctx.font = "600 11px sans-serif";
         ctx.textBaseline = "middle";
         ctx.fillText(String(i + 1), cx, cy);
+        ctx.restore();
         continue;
       }
       const pad = g.cell * 0.27;
@@ -1836,7 +1952,9 @@ function startLudo() {
   }
 
   function executeMove(pId, tIdx) {
-    if (!gameRunning) return;
+    if (!gameRunning || (phase !== "pick" && phase !== "anim" && phase !== "autopick")) return;
+    if (pId !== curPlayer().id) return;
+    phase = "moving";
     const pObj = PLAYERS[pId];
     const oldProg = tokens[pId][tIdx];
     const newProg = oldProg === -1 ? 0 : oldProg + diceVal;
@@ -1951,7 +2069,7 @@ function startLudo() {
       const uniqueProgs = new Set(moves.map(idx => tokens[pObj.id][idx]));
       if (moves.length === 1 || uniqueProgs.size === 1) {
         legalList = moves;
-        phase = "pick";
+        phase = "autopick";
         lastNotice = `Rolled ${rollVal}! Moving…`;
         setGameTimer(() => executeMove(pObj.id, moves[0]), 260);
       } else {
@@ -2758,7 +2876,7 @@ function startChess() {
           ctx.fillStyle = isW ? "#e6fffb" : "#ff6ea8";
           ctx.shadowColor = isW ? "#00f5d4" : "#ff4d94";
           ctx.shadowBlur = isW ? 6 : 8;
-          ctx.fillText(GLYPHS[pc], sx + c / 2, sy + c / 2 + 1);
+          ctx.fillText(GLYPHS[pc] + "\uFE0E", sx + c / 2, sy + c / 2 + 1);
           ctx.shadowBlur = 0;
         }
       }
@@ -2849,17 +2967,23 @@ function startShooter() {
     }
   }
 
-  function moveTarget(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    ship.targetX = Math.max(22, Math.min(W() - 22, clientX - rect.left));
-    ship.targetY = Math.max(H() * 0.42, Math.min(H() - 28, clientY - rect.top));
+  function moveTarget(e) {
+    const p = canvasPos(e);
+    ship.targetX = Math.max(22, Math.min(W() - 22, p.x));
+    ship.targetY = Math.max(H() * 0.42, Math.min(H() - 28, p.y));
   }
 
-  canvas.addEventListener("pointerdown", e => moveTarget(e.clientX, e.clientY), { signal: sig });
-  canvas.addEventListener("pointermove", e => { if (e.buttons || e.pointerType === "touch") moveTarget(e.clientX, e.clientY); }, { signal: sig });
-  canvas.addEventListener("pointerup", () => { ship.targetX = null; ship.targetY = null; }, { signal: sig });
-  window.addEventListener("keydown", e => keys.add(e.key), { signal: sig });
-  window.addEventListener("keyup", e => keys.delete(e.key), { signal: sig });
+  canvas.addEventListener("pointerdown", e => moveTarget(e), { signal: sig });
+  canvas.addEventListener("pointermove", e => { if (e.buttons || e.pointerType === "touch") moveTarget(e); }, { signal: sig });
+  window.addEventListener("pointerup", () => { ship.targetX = null; ship.targetY = null; }, { signal: sig });
+  window.addEventListener("pointercancel", () => { ship.targetX = null; ship.targetY = null; }, { signal: sig });
+  window.addEventListener("keydown", e => {
+    const k = e.key.toLowerCase();
+    if (k.startsWith("arrow")) e.preventDefault();
+    keys.add(k);
+  }, { signal: sig });
+  window.addEventListener("keyup", e => keys.delete(e.key.toLowerCase()), { signal: sig });
+  window.addEventListener("blur", () => keys.clear(), { signal: sig });
 
   spawnWave(1);
 
@@ -2884,16 +3008,16 @@ function startShooter() {
 
   function loop(now) {
     if (!gameRunning) return;
-    const dt = Math.min(0.05, (now - lastT) / 1000);
+    const dt = Math.max(0, Math.min(0.05, (now - lastT) / 1000));
     lastT = now;
     const cw = W(), ch = H();
 
     // Ship movement
     let dx = 0, dy = 0;
-    if (keys.has("ArrowLeft") || keys.has("a") || keys.has("A")) dx -= 1;
-    if (keys.has("ArrowRight") || keys.has("d") || keys.has("D")) dx += 1;
-    if (keys.has("ArrowUp") || keys.has("w") || keys.has("W")) dy -= 1;
-    if (keys.has("ArrowDown") || keys.has("s") || keys.has("S")) dy += 1;
+    if (keys.has("arrowleft") || keys.has("a")) dx -= 1;
+    if (keys.has("arrowright") || keys.has("d")) dx += 1;
+    if (keys.has("arrowup") || keys.has("w")) dy -= 1;
+    if (keys.has("arrowdown") || keys.has("s")) dy += 1;
     if (dx || dy) {
       ship.targetX = null; ship.targetY = null;
       ship.x = Math.max(22, Math.min(cw - 22, ship.x + dx * 300 * dt));
@@ -2936,11 +3060,12 @@ function startShooter() {
     }
 
     // Enemies update & collisions
-    let edgeHit = false;
+    let hitLeft = false, hitRight = false;
     for (let i = enemies.length - 1; i >= 0; i--) {
       const e = enemies[i];
       e.x += e.vx * dt;
-      if (e.x - e.w / 2 < 14 || e.x + e.w / 2 > cw - 14) edgeHit = true;
+      if (e.x - e.w / 2 < 14) hitLeft = true;
+      else if (e.x + e.w / 2 > cw - 14) hitRight = true;
       if (now >= e.fireAt) {
         const rate = Math.max(950, 2600 - waveNum * 130);
         e.fireAt = now + (e.kind === "boss" ? 720 : rate + Math.random() * 1400);
@@ -2975,9 +3100,12 @@ function startShooter() {
         }
       }
     }
-    if (edgeHit) {
+    if (hitLeft || hitRight) {
       enemies.forEach(e => {
-        e.vx = -e.vx;
+        e.x = Math.max(14 + e.w / 2, Math.min(cw - 14 - e.w / 2, e.x));
+        if (hitLeft && !hitRight) e.vx = Math.abs(e.vx);
+        else if (hitRight && !hitLeft) e.vx = -Math.abs(e.vx);
+        else e.vx = -e.vx;
         if (e.kind !== "boss") e.y += 12;
       });
     }
@@ -3035,12 +3163,14 @@ function startShooter() {
     });
 
     drops.forEach(d => {
+      ctx.save();
       ctx.fillStyle = d.type === "triple" ? "#ffb84d" : (d.type === "shield" ? "#00f5d4" : "#ff4d94");
       roundRect(ctx, d.x - 11, d.y - 11, 22, 22, 6);
       ctx.fill();
       ctx.fillStyle = "#07060d"; ctx.font = "bold 12px sans-serif";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(d.type === "triple" ? "3X" : (d.type === "shield" ? "S" : "+"), d.x, d.y + 1);
+      ctx.restore();
     });
 
     enemies.forEach(e => {
@@ -3236,8 +3366,8 @@ function startTetris() {
   canvas.addEventListener("pointerdown", e => {
     if (!gameRunning) return;
     const L = layout();
-    const rect = canvas.getBoundingClientRect();
-    const px = e.clientX - rect.left, py = e.clientY - rect.top;
+    const p = canvasPos(e);
+    const px = p.x, py = p.y;
     if (py >= L.btnY - 6) {
       L.btns.forEach((b, idx) => {
         const x0 = L.btnX0 + idx * (L.btnW + 4);
@@ -3252,11 +3382,13 @@ function startTetris() {
 
   window.addEventListener("keydown", e => {
     if (!gameRunning) return;
-    if (e.key === "ArrowLeft" || e.key === "a") moveX(-1);
-    else if (e.key === "ArrowRight" || e.key === "d") moveX(1);
-    else if (e.key === "ArrowUp" || e.key === "w") rotateP();
-    else if (e.key === "ArrowDown" || e.key === "s") stepDown();
-    else if (e.key === " ") { e.preventDefault(); hardDrop(); }
+    const k = e.key.toLowerCase();
+    if (k.startsWith("arrow") || k === " ") e.preventDefault();
+    if (k === "arrowleft" || k === "a") moveX(-1);
+    else if (k === "arrowright" || k === "d") moveX(1);
+    else if (k === "arrowup" || k === "w") { if (!e.repeat) rotateP(); }
+    else if (k === "arrowdown" || k === "s") stepDown();
+    else if (k === " ") { if (!e.repeat) hardDrop(); }
   }, { signal: sig });
 
   spawnNext();
@@ -3272,7 +3404,7 @@ function startTetris() {
 
   function loop(now) {
     if (!gameRunning) return;
-    const dt = Math.min(0.05, (now - lastT) / 1000);
+    const dt = Math.max(0, Math.min(0.05, (now - lastT) / 1000));
     lastT = now;
     dropAcc += dt;
     const speed = Math.max(0.11, 0.72 - (level - 1) * 0.065);
@@ -3315,8 +3447,10 @@ function startTetris() {
       ctx.fillStyle = "rgba(25,20,44,.9)";
       roundRect(ctx, nx, ny - 14, 52, 58, 8);
       ctx.fill();
+      ctx.save();
       ctx.fillStyle = "#a399c7"; ctx.font = "bold 9px sans-serif";
       ctx.textAlign = "center"; ctx.fillText("NEXT", nx + 26, ny - 3);
+      ctx.restore();
       nextP.m.forEach((row, r) => row.forEach((v, c) => {
         if (v) drawCell(nx + 8 + c * 10, ny + 8 + r * 10, 10, nextP.col);
       }));
@@ -3330,9 +3464,11 @@ function startTetris() {
       ctx.lineWidth = 1.5;
       roundRect(ctx, x0, L.btnY, L.btnW, 38, 10);
       ctx.fill(); ctx.stroke();
+      ctx.save();
       ctx.fillStyle = "#fff"; ctx.font = "bold 16px sans-serif";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(b.label, x0 + L.btnW / 2, L.btnY + 19);
+      ctx.restore();
     });
 
     animFrame = requestAnimationFrame(loop);
@@ -3401,12 +3537,15 @@ function startStack() {
 
   canvas.addEventListener("pointerdown", e => { e.preventDefault(); dropSlab(); }, { signal: sig });
   window.addEventListener("keydown", e => {
-    if (e.key === " " || e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); dropSlab(); }
+    if (e.key === " " || e.key === "Enter" || e.key === "ArrowDown") {
+      e.preventDefault();
+      if (!e.repeat) dropSlab();
+    }
   }, { signal: sig });
 
   function loop(now) {
     if (!gameRunning) return;
-    const dt = Math.min(0.05, (now - lastT) / 1000);
+    const dt = Math.max(0, Math.min(0.05, (now - lastT) / 1000));
     lastT = now;
     const cw = canvas.width, ch = canvas.height;
 
@@ -3536,8 +3675,8 @@ function startWordle() {
 
   canvas.addEventListener("pointerdown", e => {
     if (!gameRunning) return;
-    const rect = canvas.getBoundingClientRect();
-    const px = e.clientX - rect.left, py = e.clientY - rect.top;
+    const p = canvasPos(e);
+    const px = p.x, py = p.y;
     for (const b of btnBoxes) {
       if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) {
         pressKey(b.k);
@@ -3547,9 +3686,9 @@ function startWordle() {
   }, { signal: sig });
 
   window.addEventListener("keydown", e => {
-    if (!gameRunning) return;
-    if (e.key === "Enter") pressKey("ENTER");
-    else if (e.key === "Backspace") pressKey("BACK");
+    if (!gameRunning || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Enter") { e.preventDefault(); pressKey("ENTER"); }
+    else if (e.key === "Backspace") { e.preventDefault(); pressKey("BACK"); }
     else if (/^[a-zA-Z]$/.test(e.key)) pressKey(e.key.toUpperCase());
   }, { signal: sig });
 
@@ -3566,7 +3705,7 @@ function startWordle() {
     ctx.clearRect(0, 0, cw, ch);
 
     const kbH = 148, topPad = 14;
-    const tile = Math.min(48, Math.floor((cw - 54) / 5), Math.floor((ch - kbH - topPad - 24) / 6));
+    const tile = Math.max(24, Math.min(48, Math.floor((cw - 54) / 5), Math.floor((ch - kbH - topPad - 24) / 6)));
     const gap = 5, gridW = 5 * tile + 4 * gap;
     const gx0 = Math.floor((cw - gridW) / 2);
 
@@ -3583,10 +3722,12 @@ function startWordle() {
         roundRect(ctx, x, y, tile, tile, 8);
         ctx.fill(); ctx.stroke();
         if (chL) {
+          ctx.save();
           ctx.fillStyle = "#ffffff";
           ctx.font = `800 ${Math.floor(tile * 0.52)}px sans-serif`;
           ctx.textAlign = "center"; ctx.textBaseline = "middle";
           ctx.fillText(chL, x + tile / 2, y + tile / 2 + 1);
+          ctx.restore();
         }
       }
     }
@@ -3613,10 +3754,12 @@ function startWordle() {
         ctx.lineWidth = 1;
         roundRect(ctx, kx, ky, kw, rowH, 7);
         ctx.fill(); ctx.stroke();
+        ctx.save();
         ctx.fillStyle = "#fff";
         ctx.font = `700 ${k === "ENTER" ? 10 : 14}px sans-serif`;
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(k === "BACK" ? "⌫" : (k === "ENTER" ? "GO" : k), kx + kw / 2, ky + rowH / 2 + 1);
+        ctx.restore();
         kx += kw + keyGap;
       });
     });

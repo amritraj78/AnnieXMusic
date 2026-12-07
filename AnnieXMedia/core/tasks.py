@@ -9,6 +9,18 @@ _log = LOGGER(__name__)
 _bg_tasks: set[asyncio.Task] = set()
 
 
+def _extract_chat_id(task_name: str) -> Optional[int]:
+    if not task_name:
+        return None
+    tail = task_name.rsplit("_", 1)[-1]
+    if tail.lstrip("-").isdigit():
+        try:
+            return int(tail)
+        except ValueError:
+            return None
+    return None
+
+
 def _on_task_done(task: asyncio.Task) -> None:
     _bg_tasks.discard(task)
     if task.cancelled():
@@ -19,12 +31,13 @@ def _on_task_done(task: asyncio.Task) -> None:
         return
     if exc is None:
         return
+    tname = task.get_name()
     clean_err = redact_secrets(f"{type(exc).__name__}: {exc}")[:240]
-    _log.warning(f"Background task {task.get_name()} failed: {clean_err}")
+    _log.warning(f"Background task {tname} failed: {clean_err}")
     try:
         from AnnieXMedia.core.self_heal import report_and_heal_error
 
-        report_and_heal_error(exc, source=f"task:{task.get_name()}")
+        report_and_heal_error(exc, source=f"task:{tname}", chat_id=_extract_chat_id(tname))
     except Exception:
         pass
 
@@ -57,4 +70,6 @@ async def cancel_all_tasks(timeout: float = 4.0) -> None:
             await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), timeout=timeout)
         except Exception:
             pass
-    _bg_tasks.clear()
+    for t in list(_bg_tasks):
+        if t.done():
+            _bg_tasks.discard(t)

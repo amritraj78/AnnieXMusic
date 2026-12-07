@@ -41,14 +41,25 @@ _NOISE_WORDS = (
     "prank",
     "meme",
     "compilation",
+    "remix",
+    "lofi",
+    "slowed",
+    "reverb",
+    "nightcore",
+    "8d",
+    "mashup",
+    "cover",
+    "dj mix",
 )
 _HISTORY_MAX = 30
 _MAX_AUTOPLAY_CHATS = 1024
+_PREFETCH_FAIL_COOLDOWN = 120.0
 
 _recent_vidids: Dict[int, Deque[str]] = {}
 _recent_titles: Dict[int, Deque[str]] = {}
 _last_tracks: Dict[int, Dict[str, Any]] = {}
-_prefetch_inflight: set[tuple[int, str]] = set()
+_prefetch_inflight: set[tuple[int, str, str]] = set()
+_failed_prefetch: Dict[tuple[int, str, str], float] = {}
 _prefetch_tasks: set[asyncio.Task] = set()
 _autoplay_locks: Dict[int, asyncio.Lock] = {}
 
@@ -118,11 +129,16 @@ def clean_song_title(raw_title: str) -> str:
 
 
 async def _prefetch_worker(chat_id: int, vidid: str, item: Dict[str, Any]) -> None:
-    key = (chat_id, vidid)
+    import time
+    from AnnieXMedia.core.call import StreamController
+
+    stream_mode = str(item.get("streamtype") or "audio")
+    key = (chat_id, vidid, stream_mode)
+    ok = False
     try:
         from AnnieXMedia import YouTube
 
-        is_video = str(item.get("streamtype") or "audio") == "video"
+        is_video = stream_mode == "video"
         title = str(item.get("title") or vidid)
 
         local = find_local_media(vidid, is_video=is_video)
@@ -136,24 +152,36 @@ async def _prefetch_worker(chat_id: int, vidid: str, item: Dict[str, Any]) -> No
                 local = None
 
         if local and os.path.isfile(local):
-            queue = db.get(chat_id)
-            if isinstance(queue, list):
-                for entry in queue[1:]:
-                    if isinstance(entry, dict) and entry.get("vidid") == vidid:
-                        entry["prefetched_file"] = local
-                        entry["file"] = local
-                        if local not in config.autoclean:
-                            config.autoclean.append(local)
-                        log.info(f"⚡ Pre-fetched next track for {chat_id}: {title[:40]}")
-                        break
+            async with StreamController._lock_for(chat_id):
+                queue = db.get(chat_id)
+                if isinstance(queue, list):
+                    for entry in queue[1:]:
+                        if (
+                            isinstance(entry, dict)
+                            and entry.get("vidid") == vidid
+                            and str(entry.get("streamtype") or "audio") == stream_mode
+                        ):
+                            entry["prefetched_file"] = local
+                            entry["file"] = local
+                            if local not in config.autoclean:
+                                config.autoclean.append(local)
+                            log.info(f"⚡ Pre-fetched next track for {chat_id}: {title[:40]}")
+                            ok = True
+                            break
     except Exception as exc:
         log.debug(f"Pre-fetch skipped for {vidid} in {chat_id}: {exc}")
     finally:
+        if not ok:
+            if len(_failed_prefetch) > 512:
+                _failed_prefetch.pop(next(iter(_failed_prefetch)), None)
+            _failed_prefetch[key] = time.monotonic() + _PREFETCH_FAIL_COOLDOWN
         _prefetch_inflight.discard(key)
 
 
 def schedule_prefetch_next(chat_id: int) -> None:
     """Download the queued next track in the background before the current track finishes."""
+    import time
+
     queue = db.get(chat_id)
     if not isinstance(queue, list) or len(queue) < 2:
         return
@@ -161,15 +189,22 @@ def schedule_prefetch_next(chat_id: int) -> None:
     if not isinstance(nxt, dict):
         return
     vid = str(nxt.get("vidid") or "").strip()
+    stream_mode = str(nxt.get("streamtype") or "audio")
     file_marker = str(nxt.get("file") or "")
     if not is_valid_vidid(vid) or nxt.get("prefetched_file") or "vid_" not in file_marker:
         return
-    key = (chat_id, vid)
+    key = (chat_id, vid, stream_mode)
     if key in _prefetch_inflight:
+        return
+    if _failed_prefetch.get(key, 0.0) > time.monotonic():
+        return
+    if len(_prefetch_inflight) >= 4:
         return
     _prefetch_inflight.add(key)
     try:
-        task = asyncio.get_running_loop().create_task(_prefetch_worker(chat_id, vid, nxt))
+        from AnnieXMedia.core.tasks import spawn_task
+
+        task = spawn_task(_prefetch_worker(chat_id, vid, nxt), name=f"prefetch_{chat_id}")
         _prefetch_tasks.add(task)
         task.add_done_callback(_prefetch_tasks.discard)
     except RuntimeError:

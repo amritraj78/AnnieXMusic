@@ -31,6 +31,7 @@ from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.permissions import extract_user_and_title, mention, parse_time
 
 _tempadmins_col = mongodb.tempadmins
+_demote_tasks: dict[tuple[int, int], asyncio.Task] = {}
 
 
 # ────────────────────────────────────────────────────────────
@@ -236,28 +237,47 @@ async def demote_command(client, message: Message):
 
 
 async def _schedule_temp_demote(client, chat_id: int, uid: int, name: str, label: str, demote_at: float) -> None:
+    key = (int(chat_id), int(uid))
+    prev = _demote_tasks.pop(key, None)
+    if prev is not None and not prev.done():
+        prev.cancel()
+
     async def _worker():
-        delay = max(0.0, demote_at - time.time())
-        if delay > 0:
-            await asyncio.sleep(delay)
+        clear_db = False
         try:
+            delay = max(0.0, demote_at - time.time())
+            if delay > 0:
+                await asyncio.sleep(delay)
             await client.promote_chat_member(
                 chat_id=chat_id,
                 user_id=uid,
                 privileges=_DEMOTE_PRIVS,
             )
-            await client.send_message(
-                chat_id,
-                f"Auto‑demoted {mention(uid, name)} after {html.escape(label)}.",
-                parse_mode=ParseMode.HTML,
-            )
+            clear_db = True
+            with contextlib.suppress(Exception):
+                await client.send_message(
+                    chat_id,
+                    f"Auto‑demoted {mention(uid, name)} after {html.escape(label)}.",
+                    parse_mode=ParseMode.HTML,
+                )
+        except (ChatAdminRequired, UserAdminInvalid, UserNotParticipant):
+            clear_db = True
+        except RPCError as rpc_err:
+            err_name = type(rpc_err).__name__
+            if err_name in ("ChannelInvalid", "ChannelPrivate", "PeerIdInvalid", "UserIdInvalid"):
+                clear_db = True
+        except asyncio.CancelledError:
+            raise
         except Exception:
             pass
         finally:
-            with contextlib.suppress(Exception):
-                await _tempadmins_col.delete_one({"chat_id": chat_id, "user_id": uid})
+            if _demote_tasks.get(key) is asyncio.current_task():
+                _demote_tasks.pop(key, None)
+            if clear_db:
+                with contextlib.suppress(Exception):
+                    await _tempadmins_col.delete_one({"chat_id": chat_id, "user_id": uid})
 
-    spawn_task(_worker(), name=f"tempadmin_demote_{chat_id}_{uid}")
+    _demote_tasks[key] = spawn_task(_worker(), name=f"tempadmin_demote_{chat_id}_{uid}")
 
 
 async def restore_pending_tempadmins() -> int:

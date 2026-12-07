@@ -90,7 +90,7 @@ admin_43 : "Karıştırma başarısız oldu.\n\nKuyruğu kontrol et: /queue"
 admin_44 : "**Kuyruk {0} tarafından karıştırıldı**\n\nKarışık kuyruğu kontrol et: /queue"
 
 start_1 : "{0} hayatta bebeğim.\n\n<b>✫ Çalışma Süresi :</b> {1}"
-start_2 : "Merhaba, {0} \nBen {1},\n\n┏━━━━━━━━━━━━━━━━━⧫\n┠ ◆ Özel özelliklere sahibim.\n┠ ◆ Hepsi bir arada bot.\n┗━━━━━━━━━━━━━━━━━⧫\n┏━━━━━━━━━━━━━━━━━⧫\n┠ ◆ Sesli sohbette şarkı çalabilirsin.\n┠ ◆ Görseller oluşturabilirsin.\n┠ ◆ Çok dilli çeviri yapabilirsin.\n┠ ◆ Sessize alma, ses açma, yasaklama, yasağı kaldırma, atma..\n┠ ◆ Özel karşılama \n┠ ◆ Daha fazla özellik için komutlar düğmesine tıkla...\n┗━━━━━━━━━━━━━━━━━⧫\n๏ Modüllerim ve komutlarım hakkında bilgi almak için yardım düğmesine tıklayın.\n\n🫧 Geliştirici 🪽 ➪ [ᴇx_ᴀᴍʀɪᴛ ✔︎](https://t.me/ex_amrit)"
+start_2 : "Merhaba, {0} \nBen {1},\n\n┏━━━━━━━━━━━━━━━━━⧫\n┠ ◆ Özel özelliklere sahibim.\n┠ ◆ Hepsi bir arada bot.\n┗━━━━━━━━━━━━━━━━━⧫\n┏━━━━━━━━━━━━━━━━━⧫\n┠ ◆ Sesli sohbette şarkı çalabilirsin.\n┠ ◆ Görseller oluşturabilirsin.\n┠ ◆ Çok dilli çeviri yapabilirsin.\n┠ ◆ Sessize alma, ses açma, yasaklama, yasağı kaldırma, atma..\n┠ ◆ Özel karşılama \n┠ ◆ Daha fazla özellik için komutlar düğmesine tıkla...\n┗━━━━━━━━━━━━━━━━━⧫\n๏ Modüllerim ve komutlarım hakkında bilgi almak için yardım düğmesine tıklayın.\n\n🫧 Geliştirici 🪽 ➪ <a href=\"https://t.me/ex_amrit\">ᴇx_ᴀᴍʀɪᴛ ✔︎</a>"
 start_3 : "Selam {0},\nBen {1}\n\n{2} grubuna eklediğin için teşekkürler, {3} artık bu sohbette şarkılar çalabilir."
 start_4 : "🎄 <b>Süper grup gerekiyor</b> 🎄\n\nLütfen <b>grubunuzu</b> <b>süper gruba</b> çevirin ve ardından beni tekrar ekleyin.\n\n<b>Süper grup nasıl yapılır?</b>\n- Grubunuzun sohbet geçmişini bir kez <b>görünür</b> yapın."
 start_5 : "<b>↝ Kara Listeye Alınmış Sohbet ↜</b>\n\nBu sohbet, {0} veritabanında kara listeye alınmış.\n<a href={1}>Sudo kullanıcısına</a> kara listeden çıkarılması için başvurun veya <a href={2}>destek sohbetine</a> gidin."
@@ -193,7 +193,7 @@ S_B_7 : "ᴇx_ᴀᴍʀɪᴛ ✔︎"
 CLOSE_BUTTON : "๏ kapat ๏"
 BACK_BUTTON : "๏ geri ๏"
 
-S_B_M : ">📂 Lütfen bir kategori seçin ve alt menüyü keşfedin & daha fazla seçeneği görüntüleyin"
+S_B_M : "<blockquote>📂 Lütfen bir kategori seçin ve alt menüyü keşfedin & daha fazla seçeneği görüntüleyin</blockquote>"
 
 H_B_S_1 : "terfi"
 H_B_S_2 : "ceza"

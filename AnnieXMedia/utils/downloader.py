@@ -905,6 +905,8 @@ def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio") -> 
                     or "not a bot" in err_low
                     or "confirm you" in err_low
                     or "cookies" in err_low
+                    or "http error 403" in err_low
+                    or "http error 429" in err_low
                 ):
                     saw_yt_bot_block = True
                     if not has_cookies:
@@ -914,6 +916,11 @@ def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio") -> 
 
         if saw_yt_bot_block and has_cookies:
             note_yt_bot_block()
+        if last_err is not None:
+            with contextlib.suppress(Exception):
+                from AnnieXMedia.core.self_heal import report_and_heal_error
+
+                report_and_heal_error(last_err, source="downloader.yt_dlp")
 
         LOGGER.warning(
             f"yt-dlp download error for {link}: {last_err or 'no downloadable format found'}"
