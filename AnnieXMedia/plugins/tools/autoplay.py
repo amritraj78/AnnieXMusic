@@ -117,7 +117,7 @@ async def cmd_selfheal(_, message: Message):
         f"(ɢʜᴏsᴛ : <code>{snap['ghost_calls_healed']}</code>, sᴛᴀʟʟᴇᴅ : <code>{snap['stalled_calls_healed']}</code>, "
         f"ᴇʀʀᴏʀs ʜᴇᴀʟᴇᴅ : <code>{snap['auto_healed_errors']}</code>)\n"
         f"• <b>ɪᴅʟᴇ ᴄʟᴇᴀɴᴜᴘs :</b> <code>{snap['idle_cleanups']}</code> | <b>ʀᴀᴍ/ᴅɪsᴋ ᴄʟᴇᴀɴᴜᴘs :</b> <code>{snap['pressure_cleanups']}</code> (ғᴜʟʟ ᴄʟᴇᴀɴ : <code>{snap.get('storage_cleanups', 0)}</code>)\n"
-        f"• <b>ᴄᴏɴᴛᴀɪɴᴇʀ ᴅɪsᴋ :</b> <code>{snap.get('last_disk_pct', 0.0):.1f}%</code> (ғʀᴇᴇ : <code>{snap.get('last_disk_free_mb', 0.0):.0f}ᴍʙ</code>, ᴀᴘᴘ ᴄᴀᴄʜᴇ : <code>{snap.get('last_app_storage_mb', 0.0):.1f}ᴍʙ</code>)\n"
+        f"• <b>ᴏᴠᴇʀʟᴀʏ ᴅɪsᴋ :</b> <code>{snap.get('last_disk_pct', 0.0):.1f}%</code> (ғʀᴇᴇ : <code>{snap.get('last_disk_free_mb', 0.0):.0f}ᴍʙ</code> / <code>{snap.get('last_disk_total_mb', 0.0):.0f}ᴍʙ</code>, ᴀᴘᴘ ᴜsᴇᴅ : <code>{snap.get('last_app_storage_mb', 0.0):.1f}ᴍʙ</code>)\n"
         f"• <b>ᴄᴏɴᴛᴀɪɴᴇʀ ʀᴀᴍ :</b> <code>{snap['last_ram_pct']:.1f}%</code> (ғʀᴇᴇ : <code>{snap.get('last_free_mb', 0):.0f}ᴍʙ</code>, ᴘʀᴏᴄᴇss ʀss : <code>{snap.get('last_rss_mb', 0):.0f}ᴍʙ</code>)\n"
         f"• <b>ɪᴅʟᴇ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ :</b> <code>{'ᴏɴ' if auto_upd else 'ᴏғғ'}</code> (<code>{snap['auto_updates']}</code> ᴀᴘᴘʟɪᴇᴅ)\n"
         f"• <b>ʏᴏᴜᴛᴜʙᴇ ғᴀʟʟʙᴀᴄᴋ sʜɪᴇʟᴅ :</b> {yt_shield} | <b>ʀᴇsᴄᴜᴇs :</b> <code>{rescues}</code> (<code>{src_summary}</code>)\n"
@@ -144,23 +144,31 @@ def _format_clean_done_html(res: dict) -> str:
     off = bkp.get("offloaded") or {}
     bef = res.get("before") or {}
     aft = res.get("after") or {}
-    bkp_line = (
-        f"✅ ᴜᴘʟᴏᴀᴅᴇᴅ ᴛᴏ ɢʀᴏᴜᴘ (<code>{bkp.get('collections', 0)}</code> ᴅʙ ᴄᴏʟʟᴇᴄᴛɪᴏɴs, "
-        f"<code>{off.get('uploaded', 0)}</code> ɴᴇᴡ ᴛʀᴀᴄᴋs ᴄᴀᴄʜᴇᴅ ᴛᴏ ᴛɢ+ᴍᴏɴɢᴏ)"
-        if bkp.get("ok")
-        else f"⚠️ ʙᴀᴄᴋᴜᴘ ᴡᴀʀɴɪɴɢ : <code>{html.escape(str(bkp.get('error') or 'sᴋɪᴘᴘᴇᴅ'))}</code>"
-    )
+    aft_app = aft.get("app_storage") or {}
+    if bkp.get("ok"):
+        ledger_note = "" if bkp.get("ledger_saved", True) else " (⚠️ ᴍᴏɴɢᴏ ʟᴇᴅɢᴇʀ sᴋɪᴘᴘᴇᴅ)"
+        bkp_line = (
+            f"✅ ᴜᴘʟᴏᴀᴅᴇᴅ ᴛᴏ ɢʀᴏᴜᴘ (<code>{bkp.get('collections', 0)}</code> ᴅʙ ᴄᴏʟʟᴇᴄᴛɪᴏɴs, "
+            f"<code>{off.get('uploaded', 0)}</code> ɴᴇᴡ / <code>{off.get('already_cached', 0)}</code> ᴀʟʀᴇᴀᴅʏ ɪɴ ᴛɢ+ᴍᴏɴɢᴏ)"
+            f"{ledger_note}"
+        )
+    else:
+        bkp_line = f"⚠️ ʙᴀᴄᴋᴜᴘ ᴡᴀʀɴɪɴɢ : <code>{html.escape(str(bkp.get('error') or 'sᴋɪᴘᴘᴇᴅ'))}</code>"
     return (
         "✅ <b>ʙᴀᴄᴋᴜᴘ &amp; sᴛᴏʀᴀɢᴇ ᴄʟᴇᴀɴᴜᴘ ᴄᴏᴍᴘʟᴇᴛᴇᴅ</b>\n\n"
         f"• <b>ɢʀᴏᴜᴘ + ᴍᴏɴɢᴏᴅʙ ʙᴀᴄᴋᴜᴘ :</b> {bkp_line}\n"
         f"• <b>ʟᴏᴄᴀʟ ғɪʟᴇs ᴄʟᴇᴀɴᴇᴅ :</b> <code>{cln.get('removed_files', 0)}</code> "
-        f"(ᴀᴄᴛɪᴠᴇ ᴋᴇᴘᴛ : <code>{cln.get('skipped_protected', 0)}</code>)\n"
+        f"(ᴀᴄᴛɪᴠᴇ ᴠᴄ ᴋᴇᴘᴛ : <code>{cln.get('skipped_protected', 0)}</code>)\n"
         f"• <b>ғʀᴇᴇᴅ sᴘᴀᴄᴇ :</b> <code>{res.get('freed_mb', 0.0):.2f}ᴍʙ</code> | "
-        f"<b>ʀᴀᴍ ᴄᴀᴄʜᴇs ᴛʀɪᴍᴍᴇᴅ :</b> <code>{res.get('trimmed_caches', 0)}</code>\n"
-        f"• <b>ᴅɪsᴋ (ʀᴏᴍ) :</b> <code>{float(bef.get('disk_pct', 0.0)):.1f}%</code> → "
-        f"<code>{float(aft.get('disk_pct', 0.0)):.1f}%</code> (<code>{float(aft.get('disk_free_mb', 0.0)):.0f}ᴍʙ</code> ғʀᴇᴇ)\n"
-        f"• <b>ʀᴀᴍ :</b> <code>{float(bef.get('ram_pct', 0.0)):.1f}%</code> → "
-        f"<code>{float(aft.get('ram_pct', 0.0)):.1f}%</code> (ʀss : <code>{float(aft.get('rss_mb', 0.0)):.0f}ᴍʙ</code>)"
+        f"<b>ᴀᴘᴘ ɴᴏᴡ :</b> <code>{float(aft_app.get('total_mb', 0.0)):.2f}ᴍʙ</code> / <code>{float(aft.get('app_quota_mb', 2000.0)):.0f}ᴍʙ</code> "
+        f"(<b>ʀᴀᴍ ᴄᴀᴄʜᴇs ᴛʀɪᴍᴍᴇᴅ :</b> <code>{res.get('trimmed_caches', 0)}</code>)\n"
+        f"• <b>ᴏᴠᴇʀʟᴀʏ ᴅɪsᴋ :</b> <code>{float(bef.get('disk_pct', 0.0)):.1f}%</code> → "
+        f"<code>{float(aft.get('disk_pct', 0.0)):.1f}%</code> "
+        f"(<b>ᴜsᴇᴅ :</b> <code>{float(aft.get('disk_used_mb', 0.0)):.0f}ᴍʙ</code> · <b>ғʀᴇᴇ :</b> <code>{float(aft.get('disk_free_mb', 0.0)):.0f}ᴍʙ</code>)\n"
+        f"• <b>ᴄᴏɴᴛᴀɪɴᴇʀ ʀᴀᴍ :</b> <code>{float(bef.get('ram_pct', 0.0)):.1f}%</code> → "
+        f"<code>{float(aft.get('ram_pct', 0.0)):.1f}%</code> "
+        f"(<b>ᴜsᴇᴅ :</b> <code>{float(aft.get('used_mb', 0.0)):.1f}ᴍʙ</code> · "
+        f"<b>ғʀᴇᴇ :</b> <code>{float(aft.get('free_mb', 0.0)):.1f}ᴍʙ</code> / <code>{float(aft.get('total_mb', 512.0)):.0f}ᴍʙ</code>)"
     )
 
 
@@ -242,6 +250,50 @@ async def cb_storage_stats(_, callback: CallbackQuery):
     with contextlib.suppress(Exception):
         await callback.answer("🔄 ʀᴇғʀᴇsʜᴇᴅ")
     txt = await format_storage_report()
+    await callback.edit_message_text(
+        txt,
+        parse_mode=ParseMode.HTML,
+        reply_markup=storage_alert_markup(),
+    )
+
+
+@app.on_callback_query(filters.regex(r"^sh_verify_backup$") & ~BANNED_USERS)
+@capture_callback_err
+async def cb_verify_backup(_, callback: CallbackQuery):
+    uid = callback.from_user.id if callback.from_user else 0
+    if not _is_owner_or_sudo(uid):
+        return await callback.answer("🚫 ᴏɴʟʏ ᴏᴡɴᴇʀ ᴏʀ sᴜᴅᴏᴇʀs ᴄᴀɴ ᴠᴇʀɪғʏ ʙᴀᴄᴋᴜᴘs.", show_alert=True)
+    with contextlib.suppress(Exception):
+        await callback.answer("🧪 ᴠᴇʀɪғʏɪɴɢ ᴛɢ + ᴍᴏɴɢᴏᴅʙ ʙᴀᴄᴋᴜᴘ...")
+    with contextlib.suppress(Exception):
+        await callback.edit_message_text(
+            "🧪 <b>ᴛᴇsᴛɪɴɢ ᴛᴇʟᴇɢʀᴀᴍ ɢʀᴏᴜᴘ + ᴍᴏɴɢᴏᴅʙ ʙᴀᴄᴋᴜᴘ &amp; ᴄᴀᴄʜᴇ...</b>\n"
+            "<i>ᴄʜᴇᴄᴋɪɴɢ ᴅʙ sᴛᴀᴛs, ʟᴏɢ ɢʀᴏᴜᴘ ᴀᴄᴄᴇss &amp; ʟᴀᴛᴇsᴛ .ᴢɪᴘ ᴄʀᴄ ɪɴᴛᴇɢʀɪᴛʏ.</i>",
+            parse_mode=ParseMode.HTML,
+        )
+    from AnnieXMedia.plugins.sudo.backup import verify_backup_and_cache_pipeline
+
+    rep = await verify_backup_and_cache_pipeline(verify_archive=True)
+    ms = rep.get("mongo_stats") or {}
+    badge = "✅ <b>ᴀʟʟ ᴘᴀssᴇᴅ</b>" if rep["ok"] else "⚠️ <b>ɪssᴜᴇs ᴅᴇᴛᴇᴄᴛᴇᴅ</b>"
+    err_block = (
+        "\n• <b>ᴇʀʀᴏʀs :</b>\n  └ <code>" + "</code>\n  └ <code>".join(html.escape(e) for e in rep["errors"]) + "</code>"
+        if rep["errors"]
+        else "\n• <b>ᴇʀʀᴏʀs :</b> <code>ɴᴏɴᴇ — ᴛɢ + ᴍᴏɴɢᴏ ᴡᴏʀᴋɪɴɢ ᴘᴇʀғᴇᴄᴛʟʏ</code>"
+    )
+    txt = (
+        f"🧪 <b>ᴛɢ + ᴍᴏɴɢᴏᴅʙ ʙᴀᴄᴋᴜᴘ &amp; ᴄᴀᴄʜᴇ ᴄʜᴇᴄᴋ</b> : {badge}\n\n"
+        f"• <b>ᴍᴏɴɢᴏᴅʙ :</b> <code>{'✅ ᴏᴋ' if rep['mongo_ok'] else '❌ ғᴀɪʟᴇᴅ'}</code> "
+        f"(ᴜsᴇᴅ <code>{ms.get('used_mb', 0.0):.2f}ᴍʙ</code> / ғʀᴇᴇ <code>{ms.get('free_mb', 0.0):.2f}ᴍʙ</code> / <code>{ms.get('quota_mb', 512.0):.0f}ᴍʙ</code>)\n"
+        f"• <b>ᴛᴇʟᴇɢʀᴀᴍ ʟᴏɢ ɢʀᴏᴜᴘ :</b> <code>{'✅ ᴏᴋ' if rep['tg_group_ok'] else '❌ ᴇʀʀᴏʀ'}</code> "
+        f"(<code>{html.escape(str(rep['tg_group_title'] or 'ɴ/ᴀ'))}</code>)\n"
+        f"• <b>ʙᴀᴄᴋᴜᴘ .ᴢɪᴘ ɪɴᴛᴇɢʀɪᴛʏ :</b> <code>{'✅ ᴠᴇʀɪғɪᴇᴅ' if rep['archive_ok'] else '❌ ғᴀɪʟᴇᴅ'}</code> "
+        f"(<code>{html.escape(str(rep['latest_zip'] or 'ɴᴏɴᴇ'))}</code>)\n"
+        f"• <b>ᴠᴇʀɪғɪᴇᴅ ᴅᴀᴛᴀ :</b> <code>{rep['collections_verified']}</code> ᴄᴏʟʟᴇᴄᴛɪᴏɴs · "
+        f"<code>{rep['docs_verified']}</code> ᴅᴏᴄs · <code>{rep['cached_tracks']}</code> ᴄᴀᴄʜᴇᴅ ᴛʀᴀᴄᴋs"
+        f"{err_block}\n\n"
+        "<i>ᴛɪᴘ : ʀᴜɴ /backup ᴛᴏ ᴜᴘʟᴏᴀᴅ ᴀ ғʀᴇsʜ ʙᴀᴄᴋᴜᴘ ᴏʀ /restore apply ᴛᴏ ʀᴇsᴛᴏʀᴇ ᴍᴏɴɢᴏᴅʙ.</i>"
+    )
     await callback.edit_message_text(
         txt,
         parse_mode=ParseMode.HTML,

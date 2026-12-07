@@ -12,7 +12,7 @@ from pyrogram.errors import BadRequest, FloodWait
 import config
 from AnnieXMedia.core.dir import DOWNLOAD_DIR
 from AnnieXMedia.core.mongo import mongodb
-from AnnieXMedia.core.security import sanitize_ext
+from AnnieXMedia.core.security import redact_secrets, sanitize_ext
 from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.utils.formatters import check_duration, seconds_to_min, time_to_seconds
 
@@ -35,7 +35,23 @@ stats: Dict[str, int] = {
     "tg_hits": 0,
     "uploads": 0,
     "misses": 0,
+    "upload_errors": 0,
+    "download_errors": 0,
 }
+_last_cache_error: str = ""
+
+
+def get_last_cache_error() -> str:
+    """Return the most recent redacted Telegram/MongoDB track cache error, if any."""
+    return _last_cache_error
+
+
+def _record_cache_error(prefix: str, exc: BaseException | str, key_stat: str) -> None:
+    global _last_cache_error
+    stats[key_stat] = int(stats.get(key_stat, 0)) + 1
+    msg = redact_secrets(f"{prefix}: {exc}")[:160]
+    _last_cache_error = msg
+    log.warning(msg)
 
 
 def _cache_key(vidid: str, is_video: bool) -> str:
@@ -212,9 +228,10 @@ async def download_from_tg_cache(vidid: str, is_video: bool = False, title: str 
                     await asyncio.to_thread(os.remove, dl)
     except BadRequest as exc:
         log.warning(f"Invalid cached file_id for {vid}, purging stale cache: {exc}")
+        _record_cache_error(f"Stale file_id {vid}", exc, "download_errors")
         await _invalidate_cached_track(vid, is_video)
     except Exception as exc:
-        log.debug(f"Telegram cache download skipped for {vid}: {exc}")
+        _record_cache_error(f"TG cache download failed ({vid})", exc, "download_errors")
     finally:
         with contextlib.suppress(OSError):
             if os.path.isfile(part_path):
@@ -260,6 +277,7 @@ async def _upload_worker(
         if not getattr(app, "id", 0) or not getattr(app, "is_connected", False):
             return False
         if not config.LOGGER_ID:
+            _record_cache_error("TG cache upload disabled", "LOGGER_ID is not set", "upload_errors")
             return False
         if await get_cached_track(vid, is_video=is_video):
             return False
@@ -329,7 +347,7 @@ async def _upload_worker(
         log.info(f"💾 Cached track to Telegram/MongoDB: {clean_title} ({vid}, {dmin})")
         return True
     except Exception as exc:
-        log.debug(f"Track cache upload skipped for {vid}: {exc}")
+        _record_cache_error(f"Track cache upload failed ({vid})", exc, "upload_errors")
         return False
     finally:
         _uploading_keys.discard(key)
@@ -380,7 +398,7 @@ async def offload_downloads_to_tg_and_mongo(
     deadline_sec: float = 45.0,
 ) -> Dict[str, int]:
     """Upload uncached local tracks to Telegram Group + MongoDB before purging disk storage."""
-    summary = {"scanned": 0, "uploaded": 0, "already_cached": 0, "skipped": 0}
+    summary = {"scanned": 0, "uploaded": 0, "already_cached": 0, "skipped": 0, "errors": 0}
     candidates = await asyncio.to_thread(_scan_download_candidates)
     summary["scanned"] = len(candidates)
     if not candidates or not config.LOGGER_ID:
@@ -405,7 +423,7 @@ async def offload_downloads_to_tg_and_mongo(
         if ok:
             summary["uploaded"] += 1
         else:
-            summary["skipped"] += 1
+            summary["errors"] += 1
     return summary
 
 

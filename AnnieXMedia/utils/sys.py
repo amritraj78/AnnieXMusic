@@ -8,12 +8,17 @@ from AnnieXMedia.utils.formatters import get_readable_time
 
 def _sync_sys_stats():
     import psutil
+    from AnnieXMedia.core.self_heal import _read_container_metrics
 
     bot_uptime = int(time.time() - _boot_)
     UP = f"{get_readable_time(bot_uptime)}"
-    CPU = f"{psutil.cpu_percent(interval=None)}%"
-    RAM = f"{psutil.virtual_memory().percent}%"
-    DISK = f"{psutil.disk_usage('/').percent}%"
+    cm = _read_container_metrics()
+    CPU = f"{float(psutil.cpu_percent(interval=None)):.1f}%"
+    RAM = f"{float(cm['ram_pct']):.1f}% ({float(cm['used_mb']):.0f}/{float(cm['total_mb']):.0f}ᴍʙ)"
+    DISK = (
+        f"{float(cm['disk_pct']):.1f}% "
+        f"({float(cm['disk_used_mb']) / 1024:.2f}/{float(cm['disk_total_mb']) / 1024:.1f}ɢʙ)"
+    )
     return UP, CPU, RAM, DISK
 
 

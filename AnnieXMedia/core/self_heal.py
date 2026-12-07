@@ -51,6 +51,7 @@ _DISK_PRESSURE_PCT = 82.0
 _STORAGE_WARN_PCT = float(getattr(config, "STORAGE_WARN_PCT", 75.0) or 75.0)
 _DISK_CRITICAL_PCT = float(getattr(config, "STORAGE_CRITICAL_PCT", 90.0) or 90.0)
 _MEDIA_WARN_MB = float(getattr(config, "STORAGE_WARN_MB", 350.0) or 350.0)
+_MEDIA_CRITICAL_MB = float(getattr(config, "STORAGE_CRITICAL_MB", 420.0) or 420.0)
 _MAX_CACHE_KEYS = 4096
 _ERROR_HEAL_COOLDOWN_SEC = 15.0
 _RECONNECT_COOLDOWN_SEC = 20.0
@@ -1124,15 +1125,17 @@ def _read_cgroup_inactive_file_bytes() -> int:
 
 
 def _read_container_metrics() -> Dict[str, Any]:
-    """Return container-aware RAM, free MB, RSS MB, disk %, free/total MB, and workspace cache breakdown."""
+    """Return consistent container-aware RAM, usable Disk, Koyeb App Quota, and cache breakdown."""
     ram_pct = 0.0
     used_mb = 0.0
     total_mb = 512.0
     free_mb = 512.0
+    ram_source = "cgroup"
     rss_mb = _read_rss_mb()
     disk_pct = 0.0
     disk_used_mb = 0.0
     disk_total_mb = 0.0
+    disk_raw_total_mb = 0.0
     disk_free_mb = 0.0
 
     # Prefer container cgroup limits on PaaS (Koyeb/Docker) when finite, excluding reclaimable page cache
@@ -1154,12 +1157,13 @@ def _read_container_metrics() -> Dict[str, Any]:
                         ram_pct = min(100.0, (cur_b / max_b) * 100.0)
                         used_mb = cur_b / (1024 * 1024)
                         total_mb = max_b / (1024 * 1024)
-                        free_mb = max(0.0, (max_b - cur_b) / (1024 * 1024))
+                        free_mb = max(0.0, total_mb - used_mb)
                         break
     except OSError:
         pass
 
     if ram_pct == 0.0:
+        ram_source = "proc_meminfo"
         try:
             meminfo: Dict[str, int] = {}
             with open("/proc/meminfo", encoding="utf-8") as f:
@@ -1173,35 +1177,66 @@ def _read_container_metrics() -> Dict[str, Any]:
             avail_kb = meminfo.get("MemAvailable", meminfo.get("MemFree", 0))
             if total_kb > 0:
                 used_kb = max(0, total_kb - avail_kb)
-                ram_pct = (used_kb / total_kb) * 100.0
-                used_mb = used_kb / 1024.0
                 total_mb = total_kb / 1024.0
-                free_mb = avail_kb / 1024.0
+                used_mb = used_kb / 1024.0
+                free_mb = max(0.0, total_mb - used_mb)
+                ram_pct = (used_mb / total_mb) * 100.0
         except OSError:
             pass
 
+    # Use actual allocated blocks (f_blocks - f_bfree) and non-root free (f_bavail) so used + free == usable total
     try:
         st = os.statvfs(".")
         if st.f_blocks > 0:
-            used_blocks = st.f_blocks - st.f_bavail
-            disk_pct = (used_blocks / st.f_blocks) * 100.0
-            disk_total_mb = (st.f_blocks * st.f_frsize) / (1024 * 1024)
-            disk_free_mb = (st.f_bavail * st.f_frsize) / (1024 * 1024)
+            used_blocks = max(0, st.f_blocks - st.f_bfree)
+            usable_blocks = used_blocks + st.f_bavail
+            disk_raw_total_mb = (st.f_blocks * st.f_frsize) / (1024 * 1024)
             disk_used_mb = (used_blocks * st.f_frsize) / (1024 * 1024)
+            disk_free_mb = (st.f_bavail * st.f_frsize) / (1024 * 1024)
+            disk_total_mb = (usable_blocks * st.f_frsize) / (1024 * 1024)
+            disk_pct = (disk_used_mb / disk_total_mb) * 100.0 if disk_total_mb > 0 else 0.0
     except OSError:
         pass
 
     app_storage = get_app_storage_breakdown()
+    app_used_mb = float(app_storage.get("total_mb", 0.0))
+
+    env_quota = os.getenv("APP_DISK_QUOTA_MB") or os.getenv("KOYEB_DISK_MB")
+    app_quota_mb = 0.0
+    if env_quota:
+        with contextlib.suppress(ValueError):
+            app_quota_mb = float(env_quota)
+    if app_quota_mb <= 0.0:
+        is_koyeb = any(os.getenv(k) for k in ("KOYEB_SERVICE_NAME", "KOYEB_REGION", "KOYEB_INSTANCE_ID"))
+        if is_koyeb and total_mb <= 550.0:
+            app_quota_mb = 2000.0
+            app_quota_label = "ᴋᴏʏᴇʙ ғʀᴇᴇ 2ɢʙ"
+        else:
+            app_quota_mb = disk_total_mb if disk_total_mb > 0 else 2000.0
+            app_quota_label = "ᴡᴏʀᴋsᴘᴀᴄᴇ"
+    else:
+        app_quota_label = f"ǫᴜᴏᴛᴀ {app_quota_mb:.0f}ᴍʙ"
+
+    app_free_mb = max(0.0, app_quota_mb - app_used_mb)
+    app_pct = min(100.0, (app_used_mb / app_quota_mb) * 100.0) if app_quota_mb > 0 else 0.0
+
     return {
         "ram_pct": ram_pct,
         "used_mb": used_mb,
         "total_mb": total_mb,
         "free_mb": free_mb,
+        "ram_source": ram_source,
         "rss_mb": rss_mb,
         "disk_pct": disk_pct,
         "disk_used_mb": disk_used_mb,
         "disk_total_mb": disk_total_mb,
+        "disk_raw_total_mb": disk_raw_total_mb,
         "disk_free_mb": disk_free_mb,
+        "app_used_mb": app_used_mb,
+        "app_free_mb": app_free_mb,
+        "app_quota_mb": app_quota_mb,
+        "app_pct": app_pct,
+        "app_quota_label": app_quota_label,
         "app_storage": app_storage,
     }
 
@@ -1367,9 +1402,10 @@ def storage_alert_markup() -> InlineKeyboardMarkup:
         [
             [InlineKeyboardButton("💾 ʙᴀᴄᴋᴜᴘ & ᴄʟᴇᴀɴ sᴛᴏʀᴀɢᴇ", callback_data="sh_backup_clean")],
             [
+                InlineKeyboardButton("🧪 ᴠᴇʀɪғʏ ᴛɢ+ᴍᴏɴɢᴏ", callback_data="sh_verify_backup"),
                 InlineKeyboardButton("🔄 ʀᴇғʀᴇsʜ sᴛᴀᴛᴜs", callback_data="sh_storage_stats"),
-                InlineKeyboardButton("❌ ᴄʟᴏsᴇ", callback_data="close"),
             ],
+            [InlineKeyboardButton("❌ ᴄʟᴏsᴇ", callback_data="close")],
         ]
     )
 
@@ -1377,9 +1413,9 @@ def storage_alert_markup() -> InlineKeyboardMarkup:
 async def format_storage_report(
     metrics: Optional[Dict[str, Any]] = None,
     *,
-    header: str = "💽 <b>ᴋᴏʏᴇʙ sᴛᴏʀᴀɢᴇ, ᴍᴇᴍᴏʀʏ &amp; ᴄᴀᴄʜᴇ sᴛᴀᴛᴜs</b>",
+    header: str = "💽 <b>ʀᴇᴀʟ ᴄᴏɴᴛᴀɪɴᴇʀ, ᴍᴇᴍᴏʀʏ &amp; ᴅᴀᴛᴀʙᴀsᴇ sᴛᴀᴛᴜs</b>",
 ) -> str:
-    """Render an HTML status card covering Disk, RAM, workspace folders, and Telegram+Mongo caches."""
+    """Render an HTML status card showing exact Total / Used / Free RAM, Disk, MongoDB, and Telegram cache."""
     m = metrics or await asyncio.to_thread(_read_container_metrics)
     app_st = m.get("app_storage") or {}
     folders = app_st.get("folders_mb") or {}
@@ -1387,40 +1423,93 @@ async def format_storage_report(
     cached_tracks = 0
     backup_docs = 0
     last_backup_at = 0
-    with contextlib.suppress(Exception):
-        from AnnieXMedia.core.track_cache import stats as tc_stats, track_cachedb
-        from AnnieXMedia.core.mongo import mongodb
+    last_zip = "ɴᴏɴᴇ"
+    last_bkp_kb = 0.0
+    tg_hits = 0
+    disk_hits = 0
+    uploads = 0
+    cache_errs = 0
+    last_cache_err = ""
+    mongo_st: Dict[str, Any] = {
+        "ok": False,
+        "data_mb": 0.0,
+        "storage_mb": 0.0,
+        "index_mb": 0.0,
+        "used_mb": 0.0,
+        "free_mb": 512.0,
+        "quota_mb": 512.0,
+        "used_pct": 0.0,
+        "collections": 0,
+        "objects": 0,
+    }
 
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.core.track_cache import get_last_cache_error, stats as tc_stats, track_cachedb
+        from AnnieXMedia.core.mongo import mongodb, read_mongo_storage_stats
+
+        mongo_st = await read_mongo_storage_stats()
         cached_tracks = int(await track_cachedb.count_documents({}))
         backup_docs = int(await mongodb.storage_backups.count_documents({}))
         latest = await mongodb.storage_backups.find_one({}, sort=[("created_at", -1)])
         if latest:
             last_backup_at = int(latest.get("created_at") or 0)
+            last_zip = str(latest.get("zip_name") or "archive.zip")
+            last_bkp_kb = float(latest.get("size_bytes") or 0) / 1024.0
         tg_hits = int(tc_stats.get("tg_hits", 0))
+        disk_hits = int(tc_stats.get("disk_hits", 0))
         uploads = int(tc_stats.get("uploads", 0))
-    if "tg_hits" not in locals():
-        tg_hits, uploads = 0, 0
+        cache_errs = int(tc_stats.get("upload_errors", 0)) + int(tc_stats.get("download_errors", 0))
+        last_cache_err = html.escape(get_last_cache_error())
 
     last_bkp_lbl = (
-        time.strftime("%Y-%m-%d %H:%M ᴜᴛᴄ", time.gmtime(last_backup_at))
+        f"{time.strftime('%Y-%m-%d %H:%M ᴜᴛᴄ', time.gmtime(last_backup_at))} ({last_bkp_kb:.1f}ᴋʙ)"
         if last_backup_at > 0
         else "ɴᴏɴᴇ ʏᴇᴛ"
     )
+    disk_used_gb = float(m.get("disk_used_mb", 0.0)) / 1024.0
+    disk_free_gb = float(m.get("disk_free_mb", 0.0)) / 1024.0
+    disk_total_gb = float(m.get("disk_total_mb", 0.0)) / 1024.0
+    disk_raw_gb = float(m.get("disk_raw_total_mb", m.get("disk_total_mb", 0.0))) / 1024.0
+    app_used_mb = float(m.get("app_used_mb", app_st.get("total_mb", 0.0)))
+    app_free_mb = float(m.get("app_free_mb", 0.0))
+    app_quota_mb = float(m.get("app_quota_mb", 2000.0))
+    app_pct = float(m.get("app_pct", 0.0))
+    app_label = str(m.get("app_quota_label") or "ᴡᴏʀᴋsᴘᴀᴄᴇ")
+    err_note = f"\n• <b>ᴄᴀᴄʜᴇ ᴇʀʀᴏʀs :</b> <code>{cache_errs}</code> (<code>{last_cache_err}</code>)" if (cache_errs or last_cache_err) else ""
+
     return (
         f"{header}\n\n"
-        f"• <b>ᴄᴏɴᴛᴀɪɴᴇʀ ᴅɪsᴋ (ʀᴏᴍ) :</b> <code>{float(m['disk_pct']):.1f}%</code> "
-        f"(<code>{float(m['disk_free_mb']):.0f}ᴍʙ</code> ғʀᴇᴇ / <code>{float(m['disk_total_mb']):.0f}ᴍʙ</code> ᴛᴏᴛᴀʟ)\n"
-        f"• <b>ᴄᴏɴᴛᴀɪɴᴇʀ ʀᴀᴍ :</b> <code>{float(m['ram_pct']):.1f}%</code> "
-        f"(<code>{float(m['free_mb']):.0f}ᴍʙ</code> ғʀᴇᴇ, ʀss : <code>{float(m['rss_mb']):.0f}ᴍʙ</code>)\n"
-        f"• <b>ᴀᴘᴘ ᴇᴘʜᴇᴍᴇʀᴀʟ sᴛᴏʀᴀɢᴇ :</b> <code>{float(app_st.get('total_mb', 0.0)):.2f}ᴍʙ</code> "
-        f"(<code>{int(app_st.get('total_files', 0))}</code> ғɪʟᴇs)\n"
+        "🧠 <b>ᴄᴏɴᴛᴀɪɴᴇʀ ʀᴀᴍ &amp; ᴅɪsᴋ (ᴜsᴇᴅ / ғʀᴇᴇ / ᴛᴏᴛᴀʟ)</b>\n"
+        f"• <b>ʀᴀᴍ :</b> <code>{float(m['ram_pct']):.1f}%</code> — "
+        f"<b>ᴜsᴇᴅ :</b> <code>{float(m['used_mb']):.1f}ᴍʙ</code> | "
+        f"<b>ғʀᴇᴇ :</b> <code>{float(m['free_mb']):.1f}ᴍʙ</code> | "
+        f"<b>ᴛᴏᴛᴀʟ :</b> <code>{float(m['total_mb']):.0f}ᴍʙ</code> (ʀss : <code>{float(m['rss_mb']):.0f}ᴍʙ</code>)\n"
+        f"• <b>ʀᴏᴏᴛ ғɪʟᴇsʏsᴛᴇᴍ (ᴏᴠᴇʀʟᴀʏ) :</b> <code>{float(m['disk_pct']):.1f}%</code> — "
+        f"<b>ᴜsᴇᴅ :</b> <code>{disk_used_gb:.2f}ɢʙ</code> | "
+        f"<b>ғʀᴇᴇ :</b> <code>{disk_free_gb:.2f}ɢʙ</code> | "
+        f"<b>ᴜsᴀʙʟᴇ :</b> <code>{disk_total_gb:.2f}ɢʙ</code> (<code>{disk_raw_gb:.2f}ɢʙ</code> ʀᴀᴡ)\n"
+        f"• <b>ᴀᴘᴘ ᴇᴘʜᴇᴍᴇʀᴀʟ ({app_label}) :</b> <code>{app_pct:.1f}%</code> — "
+        f"<b>ᴜsᴇᴅ :</b> <code>{app_used_mb:.2f}ᴍʙ</code> | "
+        f"<b>ғʀᴇᴇ :</b> <code>{app_free_mb:.2f}ᴍʙ</code> | "
+        f"<b>ᴛᴏᴛᴀʟ :</b> <code>{app_quota_mb:.0f}ᴍʙ</code> (<code>{int(app_st.get('total_files', 0))}</code> ғɪʟᴇs)\n"
         f"  └ <i>ᴅᴏᴡɴʟᴏᴀᴅs :</i> <code>{folders.get('downloads', 0.0):.1f}ᴍʙ</code> · "
         f"<i>ᴄᴀᴄʜᴇ :</i> <code>{folders.get('cache', 0.0):.1f}ᴍʙ</code> · "
         f"<i>ʀᴀᴡ/ᴘʟᴀʏ :</i> <code>{folders.get('raw_files', 0.0) + folders.get('playback', 0.0):.1f}ᴍʙ</code> · "
         f"<i>ʟᴏɢs/ʙᴋᴘ :</i> <code>{folders.get('logs', 0.0) + folders.get('backup', 0.0):.1f}ᴍʙ</code>\n\n"
-        "☁️ <b>ᴛᴇʟᴇɢʀᴀᴍ ɢʀᴏᴜᴘ + ᴍᴏɴɢᴏᴅʙ ᴄᴀᴄʜᴇ ᴅʙ</b>\n"
-        f"• <b>ᴄᴀᴄʜᴇᴅ ᴛʀᴀᴄᴋs (sᴜʙ-1s ᴘʟᴀʏ) :</b> <code>{cached_tracks}</code> (ᴛɢ ʜɪᴛs : <code>{tg_hits}</code>, ᴜᴘʟᴏᴀᴅs : <code>{uploads}</code>)\n"
-        f"• <b>ɢʀᴏᴜᴘ ʙᴀᴄᴋᴜᴘs ʟᴏɢɢᴇᴅ :</b> <code>{backup_docs}</code> | <b>ʟᴀsᴛ :</b> <code>{last_bkp_lbl}</code>"
+        "🗄️ <b>ᴍᴏɴɢᴏᴅʙ ᴅᴀᴛᴀʙᴀsᴇ (ᴀᴛʟᴀs ʟɪᴠᴇ)</b>\n"
+        f"• <b>ᴅʙ ǫᴜᴏᴛᴀ (ᴍ0 512ᴍʙ ʀᴇғ) :</b> <code>{float(mongo_st['used_pct']):.1f}%</code> — "
+        f"<b>ᴜsᴇᴅ :</b> <code>{float(mongo_st['used_mb']):.2f}ᴍʙ</code> | "
+        f"<b>ғʀᴇᴇ :</b> <code>{float(mongo_st['free_mb']):.2f}ᴍʙ</code> | "
+        f"<b>ᴛᴏᴛᴀʟ :</b> <code>{float(mongo_st['quota_mb']):.0f}ᴍʙ</code>\n"
+        f"• <b>ʙʀᴇᴀᴋᴅᴏᴡɴ :</b> <i>ᴅᴀᴛᴀ :</i> <code>{float(mongo_st['data_mb']):.2f}ᴍʙ</code> · "
+        f"<i>ɪɴᴅᴇx :</i> <code>{float(mongo_st['index_mb']):.2f}ᴍʙ</code> · "
+        f"<i>sᴛᴏʀᴀɢᴇ :</i> <code>{float(mongo_st['storage_mb']):.2f}ᴍʙ</code> "
+        f"(<code>{mongo_st['collections']}</code> ᴄᴏʟʟs, <code>{mongo_st['objects']}</code> ᴅᴏᴄs)\n\n"
+        "☁️ <b>ᴛᴇʟᴇɢʀᴀᴍ ɢʀᴏᴜᴘ + ᴍᴏɴɢᴏᴅʙ ʙᴀᴄᴋᴜᴘ &amp; ᴄᴀᴄʜᴇ</b>\n"
+        f"• <b>ᴄᴀᴄʜᴇᴅ ᴛʀᴀᴄᴋs (sᴜʙ-1s ᴘʟᴀʏ) :</b> <code>{cached_tracks}</code> "
+        f"(ᴅɪsᴋ : <code>{disk_hits}</code>, ᴛɢ : <code>{tg_hits}</code>, ᴜᴘʟᴏᴀᴅs : <code>{uploads}</code>)\n"
+        f"• <b>ɢʀᴏᴜᴘ ʙᴀᴄᴋᴜᴘs ʟᴏɢɢᴇᴅ :</b> <code>{backup_docs}</code> | <b>ʟᴀsᴛ :</b> <code>{last_bkp_lbl}</code>\n"
+        f"• <b>ʟᴀsᴛ ᴀʀᴄʜɪᴠᴇ :</b> <code>{html.escape(last_zip)}</code>{err_note}"
     )
 
 
@@ -1462,8 +1551,13 @@ async def backup_and_clean_storage(
         before_app_mb = float((before.get("app_storage") or {}).get("total_mb", 0.0))
 
         # Step 1: Backup & upload all local uncached media + MongoDB collections to Group + MongoDB FIRST
-        backup_res: Dict[str, Any] = {"ok": False, "collections": 0, "offloaded": {"uploaded": 0, "already_cached": 0}, "error": ""}
-        with contextlib.suppress(Exception):
+        backup_res: Dict[str, Any] = {
+            "ok": False,
+            "collections": 0,
+            "offloaded": {"uploaded": 0, "already_cached": 0, "errors": 0},
+            "error": "",
+        }
+        try:
             from AnnieXMedia.plugins.sudo.backup import run_full_backup_to_group
 
             backup_res = await run_full_backup_to_group(
@@ -1471,6 +1565,10 @@ async def backup_and_clean_storage(
                 offload_media=True,
                 max_offload_files=16,
             )
+        except Exception as exc:
+            err_s = redact_secrets(str(exc))[:180]
+            backup_res["error"] = err_s
+            log.warning(f"Backup step failed before cleanup ({reason}): {err_s}")
 
         # Step 2: Safely purge all unprotected ephemeral storage AFTER backup completes
         active_ids: set[int] = set()
@@ -1533,12 +1631,13 @@ async def backup_and_clean_storage(
                 f"🧹 <b>ᴀᴜᴛᴏᴍᴀᴛɪᴄ sᴛᴏʀᴀɢᴇ ʙᴀᴄᴋᴜᴘ &amp; ᴄʟᴇᴀɴᴜᴘ ᴄᴏᴍᴘʟᴇᴛᴇᴅ</b> (<code>{html.escape(reason)}</code>)\n\n"
                 f"• <b>ʙᴀᴄᴋᴜᴘ sᴛᴀᴛᴜs :</b> {bkp_status}\n"
                 f"• <b>ʀᴇᴍᴏᴠᴇᴅ ʟᴏᴄᴀʟ ғɪʟᴇs :</b> <code>{clean_res.get('removed_files', 0)}</code> "
-                f"(ᴘʀᴏᴛᴇᴄᴛᴇᴅ ᴀᴄᴛɪᴠᴇ : <code>{clean_res.get('skipped_protected', 0)}</code>)\n"
-                f"• <b>ғʀᴇᴇᴅ ᴡᴏʀᴋsᴘᴀᴄᴇ sᴛᴏʀᴀɢᴇ :</b> <code>{freed_app_mb:.2f}ᴍʙ</code> | <b>ʀᴀᴍ ᴄᴀᴄʜᴇ ᴛʀɪᴍᴍᴇᴅ :</b> <code>{trimmed}</code>\n"
-                f"• <b>ᴅɪsᴋ (ʀᴏᴍ) :</b> <code>{before['disk_pct']:.1f}%</code> → <code>{after['disk_pct']:.1f}%</code> "
-                f"(<code>{after['disk_free_mb']:.0f}ᴍʙ</code> ғʀᴇᴇ)\n"
+                f"(ᴀᴄᴛɪᴠᴇ ᴋᴇᴘᴛ : <code>{clean_res.get('skipped_protected', 0)}</code>, "
+                f"ᴀʟʀᴇᴀᴅʏ ᴄᴀᴄʜᴇᴅ : <code>{off.get('already_cached', 0)}</code>)\n"
+                f"• <b>ғʀᴇᴇᴅ ᴀᴘᴘ sᴛᴏʀᴀɢᴇ :</b> <code>{freed_app_mb:.2f}ᴍʙ</code> | <b>ʀᴇᴍᴀɪɴɪɴɢ ᴀᴘᴘ :</b> <code>{after_app_mb:.2f}ᴍʙ</code> / <code>{float(after.get('app_quota_mb', after.get('disk_total_mb', 2000.0))):.0f}ᴍʙ</code>\n"
+                f"• <b>ᴏᴠᴇʀʟᴀʏ ᴅɪsᴋ :</b> <code>{before['disk_pct']:.1f}%</code> → <code>{after['disk_pct']:.1f}%</code> "
+                f"(ᴜsᴇᴅ <code>{after['disk_used_mb']:.0f}ᴍʙ</code> / ғʀᴇᴇ <code>{after['disk_free_mb']:.0f}ᴍʙ</code>)\n"
                 f"• <b>ʀᴀᴍ :</b> <code>{before['ram_pct']:.1f}%</code> → <code>{after['ram_pct']:.1f}%</code> "
-                f"(ʀss : <code>{after['rss_mb']:.0f}ᴍʙ</code>)"
+                f"(ᴜsᴇᴅ <code>{after['used_mb']:.1f}ᴍʙ</code> / ғʀᴇᴇ <code>{after['free_mb']:.1f}ᴍʙ</code> / <code>{after['total_mb']:.0f}ᴍʙ</code>, ʀss : <code>{after['rss_mb']:.0f}ᴍʙ</code>)"
             )
             await _send_to_owner_and_group(
                 summary_msg,
@@ -1578,12 +1677,15 @@ async def _run_pressure_cleanup(now: float) -> None:
     health_state["last_disk_total_mb"] = round(float(m["disk_total_mb"]), 1)
     health_state["last_app_storage_mb"] = round(app_mb, 2)
 
-    # 1. Critical >= 90% disk usage -> Automatically offload to Group/Mongo, backup ZIP, and clean disk+RAM
-    if disk_pct >= _DISK_CRITICAL_PCT and (now - _last_auto_90_ts) >= _AUTO_90_COOLDOWN_SEC:
+    # 1. Critical >= 90% usable disk OR >= 420MB media bloat -> Auto backup to Group/Mongo + clean disk & RAM
+    if (disk_pct >= _DISK_CRITICAL_PCT or app_mb >= _MEDIA_CRITICAL_MB) and (
+        now - _last_auto_90_ts
+    ) >= _AUTO_90_COOLDOWN_SEC:
         _last_auto_90_ts = now
         _last_pressure_prune_ts = now
         _last_storage_alert_ts = now
-        await backup_and_clean_storage(reason=f"auto_{disk_pct:.0f}pct")
+        crit_reason = f"auto_{disk_pct:.0f}pct" if disk_pct >= _DISK_CRITICAL_PCT else f"auto_{app_mb:.0f}mb"
+        await backup_and_clean_storage(reason=crit_reason)
         return
 
     # 2. Moderate/High pressure -> Trim caches, prune media, and alert Owner with "Backup & Clean" button
@@ -1603,8 +1705,8 @@ async def _run_pressure_cleanup(now: float) -> None:
             m,
             header=(
                 "⚠️ <b>sᴛᴏʀᴀɢᴇ ᴜsᴀɢᴇ ᴀʟᴇʀᴛ (ᴏᴡɴᴇʀ ᴀᴄᴛɪᴏɴ ᴀᴠᴀɪʟᴀʙʟᴇ)</b>\n"
-                f"<i>ᴅɪsᴋ ʀᴇᴀᴄʜᴇᴅ <b>{disk_pct:.1f}%</b> (ᴍᴇᴅɪᴀ/ʟᴏɢs : <b>{app_mb:.1f}ᴍʙ</b>). "
-                f"ᴀᴜᴛᴏ-ʙᴀᴄᴋᴜᴘ &amp; ᴄʟᴇᴀɴ ʀᴜɴs ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ ᴀᴛ <b>{_DISK_CRITICAL_PCT:.0f}%</b>.</i>"
+                f"<i>ᴏᴠᴇʀʟᴀʏ ᴅɪsᴋ ʀᴇᴀᴄʜᴇᴅ <b>{disk_pct:.1f}%</b> (ᴀᴘᴘ ᴇᴘʜᴇᴍᴇʀᴀʟ : <b>{app_mb:.1f}ᴍʙ</b>). "
+                f"ᴀᴜᴛᴏ-ʙᴀᴄᴋᴜᴘ &amp; ᴄʟᴇᴀɴ ʀᴜɴs ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ ᴀᴛ <b>{_DISK_CRITICAL_PCT:.0f}%</b> ᴅɪsᴋ ᴏʀ <b>{_MEDIA_CRITICAL_MB:.0f}ᴍʙ</b> ᴄᴀᴄʜᴇ.</i>"
             ),
         )
         await _send_to_owner_and_group(

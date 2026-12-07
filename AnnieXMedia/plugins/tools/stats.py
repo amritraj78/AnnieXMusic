@@ -125,10 +125,15 @@ async def handle_show_overview(client, callback_query, _):
 
 def _collect_system_metrics():
     import psutil
+    from AnnieXMedia.core.self_heal import _read_container_metrics
 
     physical_cores = psutil.cpu_count(logical=False)
     total_cores = psutil.cpu_count(logical=True)
-    ram_total_gb = f"{round(psutil.virtual_memory().total / (1024.0 ** 3))} ɢʙ"
+    cm = _read_container_metrics()
+    ram_total_gb = (
+        f"{float(cm['total_mb']):.0f} ᴍʙ "
+        f"({float(cm['used_mb']):.0f} ᴍʙ ᴜsᴇᴅ · {float(cm['free_mb']):.0f} ᴍʙ ғʀᴇᴇ)"
+    )
     try:
         cfreq = psutil.cpu_freq()
         if cfreq and cfreq.current:
@@ -141,12 +146,12 @@ def _collect_system_metrics():
             cpu_freq = "ғᴀɪʟᴇᴅ ᴛᴏ ғᴇᴛᴄʜ"
     except Exception:
         cpu_freq = "ғᴀɪʟᴇᴅ ᴛᴏ ғᴇᴛᴄʜ"
-    try:
-        disk = psutil.disk_usage("/")
-        disk_total = f"{disk.total / (1024.0 ** 3):.2f}"
-        disk_used = f"{disk.used / (1024.0 ** 3):.2f}"
-        disk_free = f"{disk.free / (1024.0 ** 3):.2f}"
-    except Exception:
+    disk_total_mb = float(cm.get("disk_total_mb") or 0.0)
+    if disk_total_mb > 0:
+        disk_total = f"{disk_total_mb / 1024.0:.2f}"
+        disk_used = f"{float(cm.get('disk_used_mb') or 0.0) / 1024.0:.2f}"
+        disk_free = f"{float(cm.get('disk_free_mb') or 0.0) / 1024.0:.2f}"
+    else:
         disk_total, disk_used, disk_free = "N/A", "N/A", "N/A"
     return physical_cores, total_cores, ram_total_gb, cpu_freq, disk_total, disk_used, disk_free
 

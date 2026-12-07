@@ -1107,7 +1107,9 @@ function renderTelemetry(t) {
   document.getElementById("telRam").textContent = sys.ram_total_mb
     ? `${sys.ram_used_mb}/${sys.ram_total_mb}M (${sys.ram_pct}%)`
     : (sh.last_ram_pct ? `${sh.last_ram_pct}%` : "N/A");
-  document.getElementById("telDisk").textContent = sys.disk_pct ? `${sys.disk_pct}%` : "N/A";
+  document.getElementById("telDisk").textContent = sys.disk_total_gb
+    ? `${sys.disk_used_gb}/${sys.disk_total_gb}G (${sys.disk_pct}%)`
+    : (sys.disk_pct ? `${sys.disk_pct}%` : "N/A");
   document.getElementById("telTasks").textContent = t.active_tasks ?? 0;
   document.getElementById("telRescue").textContent = wf.rescues ?? 0;
   document.getElementById("telHitRate").textContent = (cc.hit_rate_pct ?? 100) + "%";

@@ -1140,42 +1140,35 @@ async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -
 
 
 def _collect_system_metrics() -> Dict[str, Any]:
-    """Read container-aware RAM/RSS, CPU, and disk metrics inside a worker thread."""
+    """Read container-aware RAM/RSS, CPU, disk, and app quota metrics inside a worker thread."""
     cm = _read_container_metrics()
     info: Dict[str, Any] = {
         "python": platform.python_version(),
         "psutil_available": False,
         "cpu_pct": 0.0,
-        "ram_used_mb": round(cm["used_mb"]),
-        "ram_total_mb": round(cm["total_mb"]),
-        "ram_pct": round(cm["ram_pct"], 1),
-        "rss_mb": round(cm["rss_mb"], 1),
-        "disk_used_gb": 0.0,
-        "disk_total_gb": 0.0,
-        "disk_pct": round(cm["disk_pct"], 1),
+        "ram_used_mb": round(float(cm["used_mb"]), 1),
+        "ram_free_mb": round(float(cm["free_mb"]), 1),
+        "ram_total_mb": round(float(cm["total_mb"]), 1),
+        "ram_pct": round(float(cm["ram_pct"]), 1),
+        "rss_mb": round(float(cm["rss_mb"]), 1),
+        "disk_used_gb": round(float(cm["disk_used_mb"]) / 1024.0, 2),
+        "disk_free_gb": round(float(cm["disk_free_mb"]) / 1024.0, 2),
+        "disk_total_gb": round(float(cm["disk_total_mb"]) / 1024.0, 2),
+        "disk_pct": round(float(cm["disk_pct"]), 1),
+        "app_used_mb": round(float(cm.get("app_used_mb", 0.0)), 2),
+        "app_free_mb": round(float(cm.get("app_free_mb", 0.0)), 2),
+        "app_quota_mb": round(float(cm.get("app_quota_mb", 2000.0)), 1),
+        "app_pct": round(float(cm.get("app_pct", 0.0)), 1),
     }
     try:
         import psutil
 
-        disk = psutil.disk_usage(".")
         info.update(
             {
                 "psutil_available": True,
                 "cpu_pct": round(float(psutil.cpu_percent(interval=0.1)), 1),
-                "disk_used_gb": round(disk.used / (1024 ** 3), 2),
-                "disk_total_gb": round(disk.total / (1024 ** 3), 2),
-                "disk_pct": round(float(disk.percent), 1),
             }
         )
-        if cm["ram_pct"] <= 0.0:
-            vm = psutil.virtual_memory()
-            info.update(
-                {
-                    "ram_used_mb": round(vm.used / (1024 * 1024)),
-                    "ram_total_mb": round(vm.total / (1024 * 1024)),
-                    "ram_pct": round(float(vm.percent), 1),
-                }
-            )
     except Exception:
         pass
     return info
