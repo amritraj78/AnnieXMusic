@@ -96,6 +96,10 @@ def control_buttons(_, chat_id):
             InlineKeyboardButton(text="📻 ʀᴀᴅɪᴏ", callback_data=f"stream_admin Autoplay|{chat_id}"),
             InlineKeyboardButton(text="🎛️ ғx", callback_data=f"stream_admin FXCycle|{chat_id}"),
         ],
+        [
+            InlineKeyboardButton(text="❤️ ᴠɪʙᴇ", callback_data=f"track_vibe|{chat_id}"),
+            InlineKeyboardButton(text="📊 ᴛᴏᴘ ʜɪᴛs", callback_data=f"track_top|{chat_id}"),
+        ],
     ]
 
 

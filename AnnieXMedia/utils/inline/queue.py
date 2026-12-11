@@ -48,21 +48,29 @@ def queue_markup(
     return InlineKeyboardMarkup(not_dur if DURATION == "Unknown" else with_dur)
 
 
-def queue_back_markup(_, CPLAY):
-    return InlineKeyboardMarkup(
+def queue_back_markup(_, CPLAY, page: int = 0, total_pages: int = 1):
+    rows = []
+    if total_pages > 1:
+        nav_row = []
+        if page > 0:
+            nav_row.append(
+                InlineKeyboardButton(text="⏮️ ᴘʀᴇᴠ", callback_data=f"GetQueued {CPLAY}|p:{page - 1}")
+            )
+        nav_row.append(
+            InlineKeyboardButton(text=f"📄 {page + 1}/{total_pages}", callback_data="GetTimer")
+        )
+        if page + 1 < total_pages:
+            nav_row.append(
+                InlineKeyboardButton(text="ɴᴇxᴛ ⏭️", callback_data=f"GetQueued {CPLAY}|p:{page + 1}")
+            )
+        rows.append(nav_row)
+    rows.append(
         [
-            [
-                InlineKeyboardButton(
-                    text=_["BACK_BUTTON"],
-                    callback_data=f"queue_back_timer {CPLAY}",
-                ),
-                InlineKeyboardButton(
-                    text=_["CLOSE_BUTTON"],
-                    callback_data="close",
-                ),
-            ]
+            InlineKeyboardButton(text=_["BACK_BUTTON"], callback_data=f"queue_back_timer {CPLAY}"),
+            InlineKeyboardButton(text=_["CLOSE_BUTTON"], callback_data="close"),
         ]
     )
+    return InlineKeyboardMarkup(rows)
 
 
 def aq_markup(_, chat_id):

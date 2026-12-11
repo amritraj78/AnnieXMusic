@@ -6,6 +6,12 @@ from typing import Any, Dict, Optional, Tuple
 from AnnieXMedia.utils.downloader import yt_dlp_download
 from AnnieXMedia.utils.formatters import seconds_to_min
 from AnnieXMedia.core.security import is_safe_http_url
+from AnnieXMedia.core.track_cache import (
+    download_from_tg_cache,
+    get_cached_track,
+    make_url_cache_id,
+    schedule_cache_upload,
+)
 
 _SC_RE = re.compile(
     r"^https?://(?:(?:www|m)\.)?(soundcloud\.com|on\.soundcloud\.com)/.+", re.I
@@ -49,6 +55,22 @@ class SoundAPI:
         return info or {}
 
     async def download(self, url: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+        sc_id = make_url_cache_id("sc", url)
+        cached_path = await download_from_tg_cache(sc_id, is_video=False, title="SoundCloud")
+        if cached_path:
+            meta = await get_cached_track(sc_id, is_video=False) or {}
+            dur_sec = int(meta.get("seconds") or 0)
+            details = {
+                "title": str(meta.get("title") or "SoundCloud"),
+                "duration_sec": dur_sec,
+                "duration_min": str(meta.get("duration") or seconds_to_min(max(dur_sec, 0))),
+                "uploader": "",
+                "thumb": "",
+                "filepath": cached_path,
+                "vidid": sc_id,
+            }
+            return details, cached_path
+
         try:
             info = await self._extract_info(url)
         except Exception:
@@ -72,12 +94,23 @@ class SoundAPI:
         if not out_path:
             return None, None
 
+        duration_min = seconds_to_min(max(duration_sec, 0))
+        schedule_cache_upload(
+            sc_id,
+            out_path,
+            title=title,
+            duration_min=duration_min,
+            duration_sec=duration_sec,
+            is_video=False,
+        )
+
         details = {
             "title": title,
             "duration_sec": duration_sec,
-            "duration_min": seconds_to_min(max(duration_sec, 0)),
+            "duration_min": duration_min,
             "uploader": uploader,
             "thumb": thumb,
             "filepath": out_path,
+            "vidid": sc_id,
         }
         return details, out_path

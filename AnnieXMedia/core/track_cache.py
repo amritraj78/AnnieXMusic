@@ -2,6 +2,7 @@
 """Telegram file_id + MongoDB persistent track cache for sub-second repeat playback."""
 import asyncio
 import contextlib
+import hashlib
 import os
 import re
 import time
@@ -20,6 +21,7 @@ log = LOGGER(__name__)
 
 track_cachedb = mongodb.track_cache
 _YOUTUBE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{11}$")
+_PROVIDER_ID_RE = re.compile(r"^(?:sc|jio|url|sp)_[a-f0-9]{10,16}$")
 _MAX_TG_CACHE_BYTES = 49 * 1024 * 1024  # Keep safely under Bot API 50MB upload cap
 _MEM_CACHE_MAX = 1024
 
@@ -58,8 +60,23 @@ def _cache_key(vidid: str, is_video: bool) -> str:
     return f"{vidid}:{'video' if is_video else 'audio'}"
 
 
+def make_url_cache_id(prefix: str, target: str) -> str:
+    """Build a canonical ASCII cache ID for non-YouTube tracks (SoundCloud/Spotify/URL)."""
+    pfx = (prefix or "url").strip().lower()
+    if pfx not in ("sc", "jio", "url", "sp"):
+        pfx = "url"
+    digest = hashlib.sha1(str(target or "").encode("utf-8", errors="ignore")).hexdigest()[:12]
+    return f"{pfx}_{digest}"
+
+
+def is_valid_cache_id(vidid: str) -> bool:
+    """Return True for valid 11-char YouTube IDs or canonical provider cache IDs."""
+    token = str(vidid or "").strip()
+    return bool(token and (_YOUTUBE_ID_RE.match(token) or _PROVIDER_ID_RE.match(token)))
+
+
 def is_valid_vidid(vidid: str) -> bool:
-    return bool(vidid and _YOUTUBE_ID_RE.match(str(vidid).strip()))
+    return is_valid_cache_id(vidid)
 
 
 def _norm_pin(path: str) -> str:
@@ -488,3 +505,29 @@ def schedule_cache_upload(
     except RuntimeError:
         _uploading_keys.discard(key)
         unpin_path(file_path)
+
+
+async def prune_stale_mongo_cache(max_age_days: int = 30, batch_limit: int = 500) -> int:
+    """Delete oldest untouched track_cache metadata rows when MongoDB quota runs high."""
+    cutoff = int(time.time()) - (max(1, int(max_age_days)) * 86400)
+    stale_ids: list = []
+    try:
+        cursor = track_cachedb.find(
+            {"updated_at": {"$lt": cutoff}},
+            projection={"_id": 1, "vidid": 1, "mode": 1},
+            sort=[("updated_at", 1)],
+        ).limit(max(1, int(batch_limit)))
+        async for doc in cursor:
+            stale_ids.append(doc["_id"])
+            vid = str(doc.get("vidid") or "")
+            is_v = str(doc.get("mode") or "") == "video"
+            if vid:
+                _mem_cache.pop(_cache_key(vid, is_v), None)
+        if stale_ids:
+            res = await track_cachedb.delete_many({"_id": {"$in": stale_ids}})
+            deleted = int(getattr(res, "deleted_count", len(stale_ids)) or 0)
+            log.info(f"🧹 Pruned {deleted} stale track_cache metadata entries (older than {max_age_days}d).")
+            return deleted
+    except Exception as exc:
+        log.debug(f"Mongo track_cache prune skipped: {redact_secrets(str(exc))[:120]}")
+    return 0

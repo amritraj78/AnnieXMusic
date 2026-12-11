@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import time
 
 from AnnieXMedia.misc import _boot_
@@ -37,6 +38,11 @@ async def graceful_shutdown_for_exec() -> None:
     )
     from AnnieXMedia.core.server import stop_web_server
     from AnnieXMedia.utils.downloader import close_http_session
+
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.core.track_cache import offload_downloads_to_tg_and_mongo
+
+        await asyncio.wait_for(offload_downloads_to_tg_and_mongo(max_files=3, deadline_sec=3.5), timeout=4.5)
 
     for step in (
         stop_self_heal,

@@ -112,6 +112,7 @@
       <div class="btn-row">
         <button class="btn btn-primary" onclick="startGame()">▶ Play Now</button>
         <button class="btn btn-secondary" onclick="toggleLB()">🏆 Leaderboard</button>
+        <button class="btn btn-secondary" id="share-btn" style="display:none" onclick="shareScore()">📤 Share</button>
       </div>
     </div>
     <div id="lb-panel" style="display:none">
@@ -438,7 +439,8 @@ async function submitScore() {
     if (r.ok && d.personal) {
       updateBestDisplay(d.personal.score, reqGame);
       if (reqGame === currentGame) {
-        toast(`🏆 Saved! Global Rank #${Math.max(1, Number(d.personal.rank) || 1)}`);
+        const xpNote = d.profile ? ` · +${d.profile.xp_gained || 0} XP (Lv ${d.profile.level || 1} · 🔥 ${d.profile.streak_days || 1}d)` : "";
+        toast(`🏆 Saved! Rank #${Math.max(1, Number(d.personal.rank) || 1)}${xpNote}`);
         if (document.getElementById("lb-panel").style.display !== "none") {
           renderLBData(d, reqGame);
         }
@@ -449,6 +451,24 @@ async function submitScore() {
   } catch (e) {
     if (reqGame === currentGame) toast("⚠️ Score not synced (offline)");
   }
+}
+
+function shareScore() {
+  const gTitle = (GAMES[currentGame] && GAMES[currentGame].title) || currentGame;
+  const txt = `🏆 I scored ${score} in ${gTitle} (Best: ${hiscore}) on AnnieX Neon Arcade! Play via /game`;
+  try {
+    if (tg && typeof tg.switchInlineQuery === "function") {
+      tg.switchInlineQuery(txt, ["groups", "users"]);
+      return;
+    }
+  } catch (e) {}
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => toast("📋 Score copied — paste in any group!")).catch(() => toast(txt));
+      return;
+    }
+  } catch (e) {}
+  toast(txt);
 }
 
 function switchGame(name) {
@@ -464,6 +484,8 @@ function switchGame(name) {
   });
   document.getElementById("game-title").textContent = GAMES[name].title;
   document.getElementById("dpad").style.display = "none";
+  const sb = document.getElementById("share-btn");
+  if (sb) sb.style.display = "none";
   setScore(0); setLives(defaultLives(name)); setLevel(1);
   renderModeBar(name);
   showOverlay(GAMES[name].title, GAMES[name].desc);
@@ -578,6 +600,8 @@ function finishMatch(reason, isWin = false, localOnly = false) {
   }
   const isNew = score > hiscore;
   updateBestDisplay(score);
+  const sb = document.getElementById("share-btn");
+  if (sb) sb.style.display = score > 0 ? "inline-block" : "none";
   if (isNew && score > 0) toast("🎉 New Personal Best: " + score + "!");
   if (score > 0) submitScore();
   showOverlay((isWin ? "🏆 " : "💥 ") + reason, `Final Score: ${score}  •  Best: ${hiscore}`);

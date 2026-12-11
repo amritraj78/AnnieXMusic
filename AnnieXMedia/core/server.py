@@ -1,6 +1,8 @@
 # Authored By Certified Coders © 2025
 import asyncio
 import contextlib
+import gzip
+import hashlib
 import ipaddress
 import json
 import os
@@ -18,12 +20,40 @@ except Exception:
 _start_time = time.time()
 _server = None
 _WEB_DIR = Path(__file__).resolve().parent.parent / "assets" / "web"
-_ASSET_CACHE: Dict[str, bytes] = {}
+_ASSET_CACHE: Dict[str, Tuple[bytes, bytes, str]] = {}
 _MAX_BODY_BYTES = 65536
 _CONN_SEM: Optional[asyncio.Semaphore] = None
+_SSE_CLIENTS = 0
+_MAX_SSE_CLIENTS = 16
+
+
+def _load_web_asset(filename: str) -> Optional[Tuple[bytes, bytes, str]]:
+    cached = _ASSET_CACHE.get(filename)
+    if cached is not None:
+        return cached
+    asset = (_WEB_DIR / filename).resolve()
+    if asset.parent != _WEB_DIR.resolve() or not asset.is_file():
+        return None
+    try:
+        data = asset.read_bytes()
+        gz = gzip.compress(data, compresslevel=6)
+        etag = f'W/"{hashlib.sha256(data).hexdigest()[:16]}"'
+        entry = (data, gz, etag)
+        _ASSET_CACHE[filename] = entry
+        return entry
+    except OSError:
+        return None
+
+
+async def _load_web_asset_async(filename: str) -> Optional[Tuple[bytes, bytes, str]]:
+    cached = _ASSET_CACHE.get(filename)
+    if cached is not None:
+        return cached
+    return await asyncio.to_thread(_load_web_asset, filename)
 
 _STATUS_MAP = {
     200: "200 OK",
+    304: "304 Not Modified",
     400: "400 Bad Request",
     401: "401 Unauthorized",
     403: "403 Forbidden",
@@ -36,28 +66,6 @@ _STATUS_MAP = {
     502: "502 Bad Gateway",
     503: "503 Service Unavailable",
 }
-
-
-def _load_web_asset(filename: str) -> Optional[bytes]:
-    cached = _ASSET_CACHE.get(filename)
-    if cached is not None:
-        return cached
-    asset = (_WEB_DIR / filename).resolve()
-    if asset.parent != _WEB_DIR.resolve() or not asset.is_file():
-        return None
-    try:
-        data = asset.read_bytes()
-        _ASSET_CACHE[filename] = data
-        return data
-    except OSError:
-        return None
-
-
-async def _load_web_asset_async(filename: str) -> Optional[bytes]:
-    cached = _ASSET_CACHE.get(filename)
-    if cached is not None:
-        return cached
-    return await asyncio.to_thread(_load_web_asset, filename)
 
 
 async def _read_http_request(
@@ -129,7 +137,13 @@ _HTML_CSP = (
 
 
 def _send_response_bytes(
-    status_code: int, content_type: str, body: bytes, method: str = "GET"
+    status_code: int,
+    content_type: str,
+    body: bytes,
+    method: str = "GET",
+    *,
+    extra_headers: str = "",
+    cache_control: str = "no-store",
 ) -> bytes:
     status_text = _STATUS_MAP.get(status_code, f"{status_code} OK")
     csp = _HTML_CSP if "text/html" in content_type else "default-src 'none'"
@@ -140,11 +154,87 @@ def _send_response_bytes(
         "Referrer-Policy: no-referrer\r\n"
         "Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n"
         f"Content-Security-Policy: {csp}\r\n"
-        "Cache-Control: no-store\r\n"
+        f"Cache-Control: {cache_control}\r\n"
+        f"{extra_headers}"
         "Connection: close\r\n"
         f"Content-Length: {len(body)}\r\n\r\n"
     ).encode("utf-8")
     return headers if method == "HEAD" else headers + body
+
+
+def _serve_asset_response(asset_tuple: Tuple[bytes, bytes, str], headers: Dict[str, str], method: str) -> bytes:
+    raw, gz, etag = asset_tuple
+    if headers.get("if-none-match", "").strip() == etag:
+        return _send_response_bytes(
+            304,
+            "text/html; charset=utf-8",
+            b"",
+            "HEAD",
+            extra_headers=f"ETag: {etag}\r\nVary: Accept-Encoding\r\n",
+            cache_control="no-cache",
+        )
+    accepts_gz = "gzip" in headers.get("accept-encoding", "").lower()
+    body = gz if accepts_gz else raw
+    enc_hdr = "Content-Encoding: gzip\r\n" if accepts_gz else ""
+    return _send_response_bytes(
+        200,
+        "text/html; charset=utf-8",
+        body,
+        method,
+        extra_headers=f"{enc_hdr}ETag: {etag}\r\nVary: Accept-Encoding\r\n",
+        cache_control="no-cache",
+    )
+
+
+async def _stream_sse_events(writer: asyncio.StreamWriter, headers: Dict[str, str], query_str: str) -> None:
+    """Stream Server-Sent Events of playback overview diffs to Mini App clients."""
+    global _SSE_CLIENTS
+    from AnnieXMedia.core.webapp_api import build_sse_overview_snapshot
+
+    if _SSE_CLIENTS >= _MAX_SSE_CLIENTS:
+        writer.write(_send_response_bytes(429, "application/json; charset=utf-8", b'{"error":"Too many live streams"}\n'))
+        await asyncio.wait_for(writer.drain(), timeout=3.0)
+        return
+
+    first = await build_sse_overview_snapshot(headers, query_str)
+    if first is None:
+        writer.write(_send_response_bytes(401, "application/json; charset=utf-8", b'{"error":"Unauthorized"}\n'))
+        await asyncio.wait_for(writer.drain(), timeout=3.0)
+        return
+
+    _SSE_CLIENTS += 1
+    try:
+        hdr = (
+            "HTTP/1.1 200 OK\r\n"
+            "Content-Type: text/event-stream; charset=utf-8\r\n"
+            "Cache-Control: no-cache\r\n"
+            "X-Accel-Buffering: no\r\n"
+            "X-Content-Type-Options: nosniff\r\n"
+            "Connection: close\r\n\r\n"
+        ).encode("utf-8")
+        writer.write(hdr)
+
+        last_digest = ""
+        snap = first
+        for tick in range(90):
+            if tick > 0:
+                await asyncio.sleep(2.5)
+                snap = await build_sse_overview_snapshot(headers, query_str)
+                if snap is None:
+                    break
+            raw_json = json.dumps(snap, ensure_ascii=False, separators=(",", ":"))
+            digest = hashlib.sha1(raw_json.encode("utf-8", errors="ignore")).hexdigest()
+            if digest != last_digest:
+                last_digest = digest
+                writer.write(f"event: overview\ndata: {raw_json}\n\n".encode("utf-8"))
+                await asyncio.wait_for(writer.drain(), timeout=5.0)
+            elif tick % 8 == 0:
+                writer.write(b": keepalive\n\n")
+                await asyncio.wait_for(writer.drain(), timeout=5.0)
+    except (asyncio.CancelledError, OSError, asyncio.TimeoutError):
+        pass
+    finally:
+        _SSE_CLIENTS = max(0, _SSE_CLIENTS - 1)
 
 
 async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
@@ -187,6 +277,8 @@ async def _handle_request_inner(reader: asyncio.StreamReader, writer: asyncio.St
             resp = _send_response_bytes(
                 405, "application/json; charset=utf-8", b'{"error":"Method not allowed"}\n', method
             )
+        elif path == "/alive":
+            resp = _send_response_bytes(200, "application/json; charset=utf-8", b'{"status":"ok"}\n', method)
         elif path in ("/health", "/ping", "/status"):
             from AnnieXMedia.core.self_heal import get_health_snapshot
 
@@ -206,13 +298,16 @@ async def _handle_request_inner(reader: asyncio.StreamReader, writer: asyncio.St
             if asset is None:
                 resp = _send_response_bytes(404, "text/plain; charset=utf-8", b"Mini App not found", method)
             else:
-                resp = _send_response_bytes(200, "text/html; charset=utf-8", asset, method)
+                resp = _serve_asset_response(asset, headers, method)
         elif path == "/game":
             asset = await _load_web_asset_async("game.html")
             if asset is None:
                 resp = _send_response_bytes(404, "text/plain; charset=utf-8", b"Game not found", method)
             else:
-                resp = _send_response_bytes(200, "text/html; charset=utf-8", asset, method)
+                resp = _serve_asset_response(asset, headers, method)
+        elif path == "/api/events" and method == "GET":
+            await _stream_sse_events(writer, headers, query_str)
+            return
         elif path.startswith("/api/"):
             from AnnieXMedia.core.webapp_api import handle_api_request
 

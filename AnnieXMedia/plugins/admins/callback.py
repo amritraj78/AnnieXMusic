@@ -265,6 +265,51 @@ async def upvote_callback(client, callback: CallbackQuery):
     )
 
 
+@app.on_callback_query(filters.regex(r"^(?:track_vibe|track_top)\|") & ~BANNED_USERS)
+async def vibe_and_charts_callback(_, callback: CallbackQuery):
+    if not callback.from_user or not callback.message:
+        return await callback.answer()
+    action, raw_cid = (callback.data or "").split("|", 1)
+    try:
+        chat_id = int(raw_cid)
+    except ValueError:
+        return await callback.answer("ɪɴᴠᴀʟɪᴅ ᴄʜᴀᴛ.", show_alert=True)
+
+    if not await _is_authorized_chat(callback, chat_id):
+        return await callback.answer("ᴜɴᴀᴜᴛʜᴏʀɪᴢᴇᴅ ᴄʜᴀᴛ.", show_alert=True)
+
+    from AnnieXMedia.core.charts import get_group_top_tracks, toggle_track_vibe
+
+    if action == "track_vibe":
+        playing = db.get(chat_id)
+        if not playing or not await is_active_chat(chat_id):
+            return await callback.answer("🎵 ɴᴏ sᴏɴɢ ɪs ᴄᴜʀʀᴇɴᴛʟʏ ᴘʟᴀʏɪɴɢ.", show_alert=True)
+        res = await toggle_track_vibe(chat_id, playing[0], callback.from_user.id)
+        lbl = "❤️ ᴠɪʙᴇᴅ!" if res["liked"] else "🤍 ᴠɪʙᴇ ʀᴇᴍᴏᴠᴇᴅ"
+        return await callback.answer(
+            f"{lbl} ({res['likes']} ᴠɪʙᴇs · {res['plays']} ᴘʟᴀʏs)",
+            show_alert=False,
+        )
+
+    top = await get_group_top_tracks(chat_id, limit=5)
+    if not top:
+        return await callback.answer("📊 ᴘʟᴀʏ sᴏᴍᴇ sᴏɴɢs ғɪʀsᴛ ᴛᴏ ʙᴜɪʟᴅ ɢʀᴏᴜᴘ ᴄʜᴀʀᴛs!", show_alert=True)
+    lines = ["📊 <b>ɢʀᴏᴜᴘ ᴛᴏᴘ 5 ʜɪᴛs</b>\n"]
+    for i, doc in enumerate(top, 1):
+        t = html.escape(str(doc.get("title") or "ᴛʀᴀᴄᴋ")[:46])
+        p = int(doc.get("plays") or 0)
+        lk = int(doc.get("likes") or 0)
+        lines.append(f"<b>{i}.</b> {t}\n   └ <code>{p} ᴘʟᴀʏs · ❤️ {lk}</code>")
+    lines.append("\n<i>ʀᴜɴ /toptracks ᴏʀ /wrapped ғᴏʀ ғᴜʟʟ ᴄʜᴀʀᴛs &amp; 1-ᴛᴀᴘ ᴘʟᴀʏ!</i>")
+    await callback.answer("📊 ɢʀᴏᴜᴘ ᴛᴏᴘ 5 ʟᴏᴀᴅᴇᴅ")
+    with contextlib.suppress(Exception):
+        await callback.message.reply_text(
+            "\n".join(lines),
+            parse_mode=ParseMode.HTML,
+            reply_markup=close_markup(get_string("en")),
+        )
+
+
 async def _update_stream_card(callback: CallbackQuery, text_msg: str, reply_markup=None):
     try:
         if callback.message and (callback.message.photo or callback.message.video):

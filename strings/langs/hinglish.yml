@@ -127,7 +127,7 @@ gstats_1 : "{0} ke stats aur info la raha hu...\n\nThoda time lagega, wait kar b
 gstats_2 : "Niche buttons se {0} ke stats check kar."
 gstats_3 : "<b><u>{0} Stats & Info:</u></b>\n\n<b>Assistants:</b> <code>{1}</code>\n<b>Blocked:</b> <code>{2}</code>\n<b>Chats:</b> <code>{3}</code>\n<b>Users:</b> <code>{4}</code>\n<b>Modules:</b> <code>{5}</code>\n<b>Sudoers:</b> <code>{6}</code>\n\n<b>Auto Leave Asst:</b> {7}\n<b>Play Duration Limit:</b> {8} minutes"
 gstats_4 : "Ye button sirf sudoers ke liye hai bhai."
-gstats_5 : "<b><u>{0} System Stats:</u></b>\n\n<b>Modules:</b> <code>{1}</code>\n<b>Platform:</b> <code>{2}</code>\n<b>RAM:</b> <code>{3}</code>\n<b>Physical Cores:</b> <code>{4}</code>\n<b>Total Cores:</b> <code>{5}</code>\n<b>CPU Frequency:</b> <code>{6}</code>\n\n<b>Python:</b> <code>{7}</code>\n<b>Pyrogram:</b> <code>{8}</code>\n<b>Pytgcalls:</b> <code>{9}</code>\n\n<b>Storage Available:</b> <code>{10} GiB</code>\n<b>Storage Used:</b> <code>{11} GiB</code>\n<b>Storage Left:</b> <code>{12} GiB</code>\n\n<b>Served Chats:</b> <code>{13}</code>\n<b>Served Users:</b> <code>{14}</code>\n<b>Blocked Users:</b> <code>{15}</code>\n<b>Sudo Users:</b> <code>{16}</code>\n\n<b>Total DB Size:</b> <code>{17} MB</code>\n<b>Total DB Storage:</b> <code>{18} MB</code>\n<b>Total Collections:</b> <code>{19}</code>\n<b>Total Keys:</b> <code>{20}</code>"
+gstats_5 : "<b><u>{0} sʏsᴛᴇᴍ sᴛᴀᴛs :</u></b>\n\n<b>ᴍᴏᴅᴜʟᴇs :</b> <code>{1}</code>\n<b>ᴘʟᴀᴛғᴏʀᴍ :</b> <code>{2}</code>\n<b>ʀᴀᴍ :</b> <code>{3}</code>\n<b>ᴘʜʏsɪᴄᴀʟ ᴄᴏʀᴇs :</b> <code>{4}</code>\n<b>ᴛᴏᴛᴀʟ ᴄᴏʀᴇs :</b> <code>{5}</code>\n<b>ᴄᴘᴜ ғʀᴇǫᴜᴇɴᴄʏ :</b> <code>{6}</code>\n\n<b>ᴘʏᴛʜᴏɴ :</b> <code>{7}</code>\n<b>ᴘʏʀᴏɢʀᴀᴍ :</b> <code>{8}</code>\n<b>ᴘʏᴛɢᴄᴀʟʟs :</b> <code>{9}</code>\n\n<b>sᴛᴏʀᴀɢᴇ ᴜsᴀʙʟᴇ :</b> <code>{10} ɢɪʙ</code>\n<b>sᴛᴏʀᴀɢᴇ ᴜsᴇᴅ :</b> <code>{11} ɢɪʙ</code>\n<b>sᴛᴏʀᴀɢᴇ ʟᴇғᴛ :</b> <code>{12} ɢɪʙ</code>\n\n<b>sᴇʀᴠᴇᴅ ᴄʜᴀᴛs :</b> <code>{13}</code>\n<b>sᴇʀᴠᴇᴅ ᴜsᴇʀs :</b> <code>{14}</code>\n<b>ʙʟᴏᴄᴋᴇᴅ ᴜsᴇʀs :</b> <code>{15}</code>\n<b>sᴜᴅᴏ ᴜsᴇʀs :</b> <code>{16}</code>\n\n<b>ᴛᴏᴛᴀʟ ᴅʙ sɪᴢᴇ :</b> <code>{17} ᴍʙ</code>\n<b>ᴛᴏᴛᴀʟ ᴅʙ sᴛᴏʀᴀɢᴇ :</b> <code>{18} ᴍʙ</code>\n<b>ᴛᴏᴛᴀʟ ᴄᴏʟʟᴇᴄᴛɪᴏɴs :</b> <code>{19}</code>\n<b>ᴛᴏᴛᴀʟ ᴋᴇʏs :</b> <code>{20}</code>"
 
 playcb_1 : "Arre yeh tere liye nahi hai baby."
 playcb_2 : "Next result la raha hu,\n\nThoda wait kar..."
@@ -168,7 +168,7 @@ str_2 : "Valid stream verify ho gaya.\n\nProcessing..."
 str_3 : "YouTube live stream nahi ho paya, live format nahi mila."
 
 ping_1 : "{0} ping kar raha hu..."
-ping_2 : "{1}\n\nPing: {0}ms..\n\nSystem Stats:\n\nUptime: {2}\nRAM: {3}\nCPU: {4}\nDisk: {5}\nPytgcalls: {6}ms\n\nBy » Jarvis ♡︎"
+ping_2 : "{1}\n\n🏓 ᴘɪɴɢ : {0}ᴍs..\n\n➻ sʏsᴛᴇᴍ sᴛᴀᴛs :\n\n↬ ᴜᴘᴛɪᴍᴇ : {2}\n↬ ʀᴀᴍ : {3}\n↬ ᴄᴘᴜ : {4}\n↬ ᴅɪsᴋ : {5}\n↬ ᴘʏᴛɢᴄᴀʟʟs : {6}ᴍs\n\n🥀ʙʏ » ᴊᴀʀᴠɪs ♡︎"
 
 queue_1 : "Queue la raha hu...\n\nThoda wait kar..."
 queue_2 : "Queue khali hai bhai."

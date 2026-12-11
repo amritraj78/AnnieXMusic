@@ -288,16 +288,9 @@ def _serialize_track(item: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
-    auth = _auth_user(headers)
-    user = auth["user"] if auth else None
-    uid = int(user["id"]) if user else 0
-    is_sudo = bool(uid and (uid == config.OWNER_ID or uid in SUDOERS))
-
-    subject = uid or headers.get("x-client-ip") or "anon"
-    if not _check_rate_limit(subject, "overview", 45, 60.0):
-        return 429, {"error": "Polling too fast. Slow down."}
-
+async def _build_overview_payload_for(
+    user: Optional[Dict[str, Any]], uid: int, is_sudo: bool
+) -> Dict[str, Any]:
     now_mono = time.monotonic()
     if (now_mono - float(_COUNTS_CACHE.get("ts") or 0.0)) >= 20.0:
         try:
@@ -351,13 +344,23 @@ async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]
                 }
             )
 
-    return 200, {
+    arcade_prof = None
+    if user and uid > 0:
+        try:
+            from AnnieXMedia.core.charts import get_arcade_profile
+
+            arcade_prof = await get_arcade_profile(uid)
+        except Exception:
+            arcade_prof = None
+
+    return {
         "authenticated": bool(user),
         "user": {
             "id": uid,
             "name": _display_name(user),
             "username": user.get("username") or "",
             "is_sudo": is_sudo,
+            "arcade": arcade_prof,
         }
         if user
         else None,
@@ -387,6 +390,35 @@ async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]
         },
         "sessions": sessions,
     }
+
+
+async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
+    auth = _auth_user(headers)
+    user = auth["user"] if auth else None
+    uid = int(user["id"]) if user else 0
+    is_sudo = bool(uid and (uid == config.OWNER_ID or uid in SUDOERS))
+
+    subject = uid or headers.get("x-client-ip") or "anon"
+    if not _check_rate_limit(subject, "overview", 45, 60.0):
+        return 429, {"error": "Polling too fast. Slow down."}
+
+    return 200, await _build_overview_payload_for(user, uid, is_sudo)
+
+
+async def build_sse_overview_snapshot(headers: Dict[str, str], query_str: str = "") -> Optional[Dict[str, Any]]:
+    """Build live overview snapshot for authenticated EventSource clients (token via header or initData query)."""
+    hdrs = dict(headers)
+    if "x-telegram-init-data" not in hdrs and query_str:
+        qs = parse_qs(query_str)
+        if raw_id := (qs.get("init") or qs.get("initData") or [""])[0]:
+            hdrs["x-telegram-init-data"] = raw_id
+    auth = _auth_user(hdrs)
+    if not auth:
+        return None
+    user = auth["user"]
+    uid = int(user["id"])
+    is_sudo = bool(uid == config.OWNER_ID or uid in SUDOERS)
+    return await _build_overview_payload_for(user, uid, is_sudo)
 
 
 async def _handle_search(query_str: str, headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
@@ -881,6 +913,8 @@ async def _handle_game_score(headers: Dict[str, str], body: Dict[str, Any]) -> T
         return 429, {"error": "Too many score submissions. Please wait a moment."}
 
     now = int(time.time())
+    old_doc = await game_scoresdb.find_one({"user_id": uid, "game": game})
+    prev_best = int((old_doc or {}).get("score") or 0)
     await game_scoresdb.update_one(
         {"user_id": uid, "game": game},
         {
@@ -905,8 +939,18 @@ async def _handle_game_score(headers: Dict[str, str], body: Dict[str, Any]) -> T
         except Exception:
             pass
 
+    profile = None
+    try:
+        from AnnieXMedia.core.charts import update_arcade_profile
+
+        profile = await update_arcade_profile(
+            uid, name, game, score, is_new_best=(score > prev_best and score > 0)
+        )
+    except Exception:
+        profile = None
+
     lb = await get_leaderboard_data(game, limit=15, user_id=uid)
-    return 200, {"ok": True, **lb}
+    return 200, {"ok": True, **lb, "profile": profile}
 
 
 async def _handle_lyrics(query_str: str, headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
@@ -1064,19 +1108,15 @@ async def _handle_playlist_delete(headers: Dict[str, str], body: Dict[str, Any])
     return 200, {"ok": True, "tracks": tracks}
 
 
-async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
-    ctx, err_resp = await _verify_play_access(headers, body.get("chat_id"))
-    if err_resp:
-        return err_resp
-    user, uid, chat_id = ctx
-
-    doc = await playlistsdb.find_one({"user_id": uid})
-    saved_tracks = list((doc or {}).get("tracks") or [])[:10]
-    if not saved_tracks:
-        return 404, {"error": "Your Saved Library is empty."}
-
-    user_name = html.escape(_display_name(user))
-    user_mention = f"<a href='tg://user?id={uid}'>{user_name}</a>"
+async def enqueue_track_batch(
+    chat_id: int,
+    uid: int,
+    user_mention: str,
+    tracks: List[Dict[str, Any]],
+    *,
+    max_count: int = 10,
+) -> Tuple[int, Optional[str]]:
+    """Shared VC batch-queuing helper for Mini App, /toptracks, and /playplaylist."""
     _ = get_string(await get_lang(chat_id))
     queued_count = 0
 
@@ -1084,16 +1124,25 @@ async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -
         if not await is_active_chat(chat_id):
             ok_ass, err_ass = await ensure_assistant_in_chat(chat_id)
             if not ok_ass:
-                return 400, {"error": err_ass or "Assistant could not join that group."}
+                return 0, err_ass or "Assistant could not join that group."
 
-        for item in saved_tracks:
+        for item in tracks[:max_count]:
             if not isinstance(item, dict):
                 continue
             vid = str(item.get("vidid") or "").strip()
-            if not _YOUTUBE_ID_RE.match(vid):
-                continue
-            t_title = str(item.get("title") or vid).title()
+            t_title = str(item.get("title") or vid or "Track").strip()[:120].title()
             t_dur = str(item.get("duration") or "3:30")
+            if not _YOUTUBE_ID_RE.match(vid):
+                # Resolve title via YouTube lookup if chart came from hashed ID
+                try:
+                    details, resolved_vid = await YouTube.track(t_title)
+                    if resolved_vid and _YOUTUBE_ID_RE.match(resolved_vid):
+                        vid = resolved_vid
+                        t_dur = str((details or {}).get("duration_min") or t_dur)
+                    else:
+                        continue
+                except Exception:
+                    continue
             t_dur_sec = time_to_seconds(t_dur)
             if t_dur_sec and t_dur_sec > config.DURATION_LIMIT:
                 continue
@@ -1112,8 +1161,8 @@ async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -
                     await StreamController.join_call(chat_id, chat_id, file_path, video=False)
                 except Exception as exc:
                     if type(exc).__name__ != "AssistantErr":
-                        report_and_heal_error(exc, source="webapp_playlist_join", chat_id=chat_id)
-                    return 400, {"error": redact_secrets(str(exc))[:240]}
+                        report_and_heal_error(exc, source="batch_join", chat_id=chat_id)
+                    return queued_count, redact_secrets(str(exc))[:240]
                 try:
                     await put_queue(
                         chat_id,
@@ -1135,7 +1184,27 @@ async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -
                 queued_count += 1
 
     if queued_count == 0:
-        return 502, {"error": "Could not start saved playlist tracks."}
+        return 0, "Could not start playlist tracks."
+    return queued_count, None
+
+
+async def _handle_playlist_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    ctx, err_resp = await _verify_play_access(headers, body.get("chat_id"))
+    if err_resp:
+        return err_resp
+    user, uid, chat_id = ctx
+
+    doc = await playlistsdb.find_one({"user_id": uid})
+    saved_tracks = list((doc or {}).get("tracks") or [])[:10]
+    if not saved_tracks:
+        return 404, {"error": "Your Saved Library is empty."}
+
+    user_name = html.escape(_display_name(user))
+    user_mention = f"<a href='tg://user?id={uid}'>{user_name}</a>"
+    queued_count, err_msg = await enqueue_track_batch(chat_id, uid, user_mention, saved_tracks, max_count=10)
+    if queued_count == 0:
+        code = 400 if err_msg and "Assistant" in err_msg else 502
+        return code, {"error": err_msg or "Could not start saved playlist tracks."}
     return 200, {"ok": True, "queued_count": queued_count}
 
 

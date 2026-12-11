@@ -67,6 +67,7 @@ _last_prune_ts = _START_TS
 _last_idle_maint_ts = _START_TS
 _last_gc_ts = _START_TS
 _last_pressure_prune_ts = 0.0
+_last_mongo_prune_ts = 0.0
 _last_autoupdate_ts = _START_TS
 _last_reconnect_heal_ts = 0.0
 _download_failures = 0
@@ -582,6 +583,14 @@ async def _yield_telegram_session(reason: str = "handover", settle_sec: float = 
 
         from AnnieXMedia import app, userbot
         from AnnieXMedia.core.call import StreamController
+
+        with contextlib.suppress(Exception):
+            from AnnieXMedia.core.track_cache import offload_downloads_to_tg_and_mongo
+
+            await asyncio.wait_for(
+                offload_downloads_to_tg_and_mongo(max_files=3, deadline_sec=3.5),
+                timeout=4.5,
+            )
 
         for step in (StreamController.stop, userbot.stop, app.stop):
             with contextlib.suppress(Exception):
@@ -1660,7 +1669,18 @@ async def backup_and_clean_storage(
 
 async def _run_pressure_cleanup(now: float) -> None:
     """Monitor container disk & RAM; auto-backup+clean at 90% storage and alert Owner with Clean button."""
-    global _last_pressure_prune_ts, _last_storage_alert_ts, _last_auto_90_ts
+    global _last_pressure_prune_ts, _last_storage_alert_ts, _last_auto_90_ts, _last_mongo_prune_ts
+
+    # Periodically check MongoDB M0 512MB usage (>=80%) -> auto-prune stale (>30d) track_cache metadata
+    if (now - _last_mongo_prune_ts) >= 3600.0:
+        _last_mongo_prune_ts = now
+        with contextlib.suppress(Exception):
+            from AnnieXMedia.core.mongo import read_mongo_storage_stats
+            from AnnieXMedia.core.track_cache import prune_stale_mongo_cache
+
+            ms = await read_mongo_storage_stats()
+            if ms.get("ok") and float(ms.get("used_pct", 0.0)) >= 80.0:
+                await prune_stale_mongo_cache(max_age_days=30, batch_limit=500)
 
     m = await asyncio.to_thread(_read_container_metrics)
     ram_pct = float(m["ram_pct"])

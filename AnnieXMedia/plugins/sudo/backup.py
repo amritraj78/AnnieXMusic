@@ -23,7 +23,25 @@ from config import LOGGER_ID, OWNER_ID
 
 _backup_lock = asyncio.Lock()
 _MAX_TG_ZIP_BYTES = 49 * 1024 * 1024
+_PRIVATE_COLLECTIONS = frozenset({"bot_cookies", "runtime_locks"})
+_MAX_BACKUP_LEDGER_DOCS = 50
 storage_backupsdb = mongodb.storage_backups
+
+
+async def _prune_backup_ledger(keep_latest: int = _MAX_BACKUP_LEDGER_DOCS) -> int:
+    """Retain only the newest backup ledger rows so storage_backups never bloats MongoDB."""
+    try:
+        cnt = int(await storage_backupsdb.count_documents({}))
+        if cnt <= keep_latest:
+            return 0
+        cursor = storage_backupsdb.find({}, projection={"_id": 1}, sort=[("created_at", -1)]).skip(keep_latest)
+        old_ids = [doc["_id"] async for doc in cursor if "_id" in doc]
+        if old_ids:
+            res = await storage_backupsdb.delete_many({"_id": {"$in": old_ids}})
+            return int(getattr(res, "deleted_count", len(old_ids)) or 0)
+    except Exception:
+        pass
+    return 0
 
 
 def _write_json(path: str, data: Any):
@@ -94,7 +112,11 @@ async def _create_backup_zip(include_runtime_meta: bool = False) -> tuple[str, i
         LOGGER(__name__).info("🗂️ Starting backup process for all collections…")
         await asyncio.to_thread(_prepare_backup_dir)
 
-        collections = [c for c in await mongodb.list_collection_names() if not c.startswith("system.")]
+        collections = [
+            c
+            for c in await mongodb.list_collection_names()
+            if not c.startswith("system.") and c not in _PRIVATE_COLLECTIONS
+        ]
 
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         zip_name = f"AnnieXMedia_Backup_{timestamp}.zip"
@@ -261,6 +283,7 @@ async def run_full_backup_to_group(
                 }
             )
             result["ledger_saved"] = True
+            await _prune_backup_ledger()
         except Exception as exc:
             err_s = redact_secrets(str(exc))[:140]
             result["ledger_error"] = err_s
@@ -341,6 +364,8 @@ def _load_zip_collections(zip_path: str) -> Dict[str, List[Dict[str, Any]]]:
             if rel.startswith("_runtime_state/") or os.path.basename(rel).startswith("system."):
                 continue
             coll_name = os.path.splitext(os.path.basename(rel))[0]
+            if coll_name in _PRIVATE_COLLECTIONS:
+                continue
             with zf.open(member, "r") as fp:
                 data = json.load(fp)
             if isinstance(data, list) and data:

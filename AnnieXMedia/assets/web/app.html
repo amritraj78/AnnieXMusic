@@ -247,7 +247,10 @@
         <div class="sub"><span class="dot"></span><span id="statusTxt">Live Web App</span></div>
       </div>
     </div>
-    <div class="pill" id="userPill">Guest</div>
+    <div class="q-acts">
+      <button class="q-mini" id="themeBtn" title="Switch Accent Theme" onclick="cycleTheme()">🎨</button>
+      <div class="pill" id="userPill">Guest</div>
+    </div>
   </div>
 
   <div id="authNotice" class="banner" style="display:none;">
@@ -302,6 +305,7 @@
         <span class="chip" onclick="quickSearch('Lofi Hindi Chill')">Lofi</span>
         <span class="chip" onclick="quickSearch('Alan Walker Faded')">EDM</span>
       </div>
+      <div id="recentSearchRow" class="chips" style="display:none;margin-top:4px;"></div>
       <div id="searchResults"><div class="empty">Search any song to stream directly into your Voice Chat.</div></div>
     </div>
     <div class="card" id="libraryCard">
@@ -318,6 +322,12 @@
 
   <!-- TAB 3: ARCADE -->
   <section id="tab-games" class="tab">
+    <div class="card" id="arcadeProfCard" style="display:none;padding:10px 14px;">
+      <div class="sec-head" style="margin-bottom:0;">
+        <div style="font-size:0.84rem;font-weight:800;" id="arcLvTxt">🌟 Level 1 · 0 XP</div>
+        <div style="font-size:0.78rem;color:var(--gold);font-weight:700;" id="arcStreakTxt">🔥 0d Streak</div>
+      </div>
+    </div>
     <div class="card">
       <div class="sec-title">13-in-1 Velvet Aurora Arcade</div>
       <div class="arcade-grid">
@@ -614,6 +624,13 @@ function renderOverview(data) {
   if (data.user) {
     document.getElementById("userPill").textContent = data.user.name + (data.user.is_sudo ? " 👑" : "");
     state.isSudo = !!data.user.is_sudo;
+    const arcCard = document.getElementById("arcadeProfCard");
+    if (arcCard && data.user.arcade) {
+      arcCard.style.display = "block";
+      const ap = data.user.arcade;
+      document.getElementById("arcLvTxt").textContent = `🌟 Lv ${ap.level || 1} · ${ap.xp || 0} XP · 🎯 ${ap.quiz_wins || 0} Quiz Wins`;
+      document.getElementById("arcStreakTxt").textContent = `🔥 ${ap.streak_days || 0}d Streak`;
+    }
   } else {
     state.isSudo = false;
   }
@@ -798,6 +815,28 @@ async function sendControl(action, value = null) {
   } catch (e) { showToast(e.message); }
 }
 
+function saveRecentSearch(q) {
+  try {
+    const raw = JSON.parse(localStorage.getItem("annie_recent_q") || "[]");
+    const list = [q].concat((Array.isArray(raw) ? raw : []).filter(x => x && x !== q)).slice(0, 6);
+    localStorage.setItem("annie_recent_q", JSON.stringify(list));
+    renderRecentSearches(list);
+  } catch (e) {}
+}
+
+function renderRecentSearches(list = null) {
+  const row = document.getElementById("recentSearchRow");
+  if (!row) return;
+  let items = list;
+  if (!items) {
+    try { items = JSON.parse(localStorage.getItem("annie_recent_q") || "[]"); } catch (e) { items = []; }
+  }
+  if (!Array.isArray(items) || !items.length) { row.style.display = "none"; return; }
+  row.style.display = "flex";
+  row.innerHTML = '<span style="font-size:0.7rem;color:var(--muted);align-self:center;">🕒 Recent:</span>' +
+    items.map(q => `<span class="chip" data-q="${esc(q)}" onclick="quickSearch(this.dataset.q)">${esc(q)}</span>`).join("");
+}
+
 function quickSearch(q) {
   document.getElementById("searchInput").value = q;
   runSearch();
@@ -806,6 +845,7 @@ function quickSearch(q) {
 async function runSearch() {
   const q = document.getElementById("searchInput").value.trim();
   if (q.length < 2) return showToast("Type at least 2 characters");
+  saveRecentSearch(q);
   haptic("light");
   const out = document.getElementById("searchResults");
   out.innerHTML = '<div class="empty">Searching…</div>';
@@ -1143,8 +1183,57 @@ async function telAction(action, btn) {
   finally { if (btn) { btn.disabled = false; btn.textContent = orig; } }
 }
 
+const THEMES = [
+  { name: "Aurora Rose", accent: "#ff4d94", warm: "#ff7a59", accent2: "#00f5d4" },
+  { name: "Cyber Cyan", accent: "#00d4ff", warm: "#00f5d4", accent2: "#ff4d94" },
+  { name: "Solar Gold", accent: "#ffb84d", warm: "#ff7a59", accent2: "#00f5d4" },
+  { name: "Emerald Pulse", accent: "#10b981", warm: "#00f5d4", accent2: "#ffb84d" },
+];
+let curThemeIdx = 0;
+
+function applyTheme(idx) {
+  curThemeIdx = ((idx % THEMES.length) + THEMES.length) % THEMES.length;
+  const th = THEMES[curThemeIdx];
+  const rs = document.documentElement.style;
+  rs.setProperty("--accent", th.accent);
+  rs.setProperty("--accent-warm", th.warm);
+  rs.setProperty("--accent2", th.accent2);
+  try { localStorage.setItem("annie_theme_idx", String(curThemeIdx)); } catch (e) {}
+}
+
+function cycleTheme() {
+  haptic("light");
+  applyTheme(curThemeIdx + 1);
+  showToast("🎨 Theme: " + THEMES[curThemeIdx].name);
+}
+
+try {
+  const savedIdx = parseInt(localStorage.getItem("annie_theme_idx") || "0", 10);
+  if (savedIdx > 0) applyTheme(savedIdx);
+} catch (e) {}
+renderRecentSearches();
+
+function initSSE() {
+  if (!initData || typeof EventSource === "undefined") return;
+  if (state._sse) { try { state._sse.close(); } catch (e) {} }
+  try {
+    const es = new EventSource("/api/events?init=" + encodeURIComponent(initData));
+    state._sse = es;
+    es.addEventListener("overview", evt => {
+      state.sseOk = true;
+      if (state.seeking || state.volEditing) return;
+      try { renderOverview(JSON.parse(evt.data)); } catch (e) {}
+    });
+    es.onerror = () => {
+      state.sseOk = false;
+      try { es.close(); } catch (e) {}
+      setTimeout(() => { if (!document.hidden) initSSE(); }, 15000);
+    };
+  } catch (e) { state.sseOk = false; }
+}
+
 refreshOverview();
-if (initData) loadLibrary();
+if (initData) { loadLibrary(); initSSE(); }
 setInterval(() => {
   if (!document.hidden && state.localPlaying && !state.seeking && state.localTotal > 0 && state.localPlayed < state.localTotal) {
     state.localPlayed += 1;
@@ -1156,7 +1245,7 @@ setInterval(() => {
   }
 }, 1000);
 setInterval(() => {
-  if (!document.hidden && document.getElementById("tab-player").classList.contains("active") && !state.seeking && !state.volEditing) {
+  if (!state.sseOk && !document.hidden && document.getElementById("tab-player").classList.contains("active") && !state.seeking && !state.volEditing) {
     refreshOverview();
   }
 }, 4000);

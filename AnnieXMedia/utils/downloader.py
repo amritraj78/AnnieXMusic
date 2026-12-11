@@ -23,7 +23,7 @@ from AnnieXMedia.core.http_pool import get_http_session
 close_http_session = _http_pool.close_http_session
 from AnnieXMedia.core.security import is_safe_http_url, safe_path_under, sanitize_ext, sanitize_id_token
 from AnnieXMedia.utils.cookie_handler import get_valid_cookie_file
-from AnnieXMedia.utils.tuning import CHUNK_SIZE, SEM
+from AnnieXMedia.utils.tuning import CHUNK_SIZE, LOW_RESOURCE_HOST, SEM
 from config import API_KEY, API_URL, VIDEO_API_URL
 from AnnieXMedia.logging import LOGGER
 
@@ -112,8 +112,8 @@ def get_ytdlp_base_opts() -> Dict[str, object]:
         "overwrites": False,
         "continuedl": True,
         "noprogress": True,
-        "concurrent_fragment_downloads": 6,
-        "http_chunk_size": 1 << 20,
+        "concurrent_fragment_downloads": 3 if LOW_RESOURCE_HOST else 6,
+        "http_chunk_size": 512 * 1024 if LOW_RESOURCE_HOST else (1 << 20),
         "socket_timeout": 15,
         "retries": 1,
         "fragment_retries": 1,
@@ -424,6 +424,11 @@ def _score_track_candidate(
         score += 0.5
     elif duration < 45:
         score -= 2.5
+
+    if artist:
+        artist_toks = _tokenize_alnum(artist)
+        if artist_toks and (artist_toks & raw_tokens):
+            score += 0.8
 
     for vt in _VARIANT_TOKENS:
         if vt in cand_tokens and vt not in raw_tokens:
@@ -1096,7 +1101,7 @@ async def _download_with_fallback(
     return None
 
 
-async def yt_dlp_download(link: str, type: str, title: str = "") -> Optional[str]:
+async def yt_dlp_download(link: str, type: str, title: str = "", cache_id: str = "") -> Optional[str]:
     if not link or not await is_safe_http_url(link):
         return None
     vid = extract_video_id(link)
@@ -1105,9 +1110,9 @@ async def yt_dlp_download(link: str, type: str, title: str = "") -> Optional[str
             LOGGER.info(f"Track '{title}' - Served from cache")
         return cached
 
-    dedup_id = vid or hashlib.sha256(link.encode("utf-8", "ignore")).hexdigest()[:16]
+    dedup_id = vid or cache_id or hashlib.sha256(link.encode("utf-8", "ignore")).hexdigest()[:16]
     if type == "audio":
-        return await deduplicate_download(
+        res = await deduplicate_download(
             f"audio:{dedup_id}",
             lambda: _download_with_fallback(
                 link,
@@ -1118,6 +1123,13 @@ async def yt_dlp_download(link: str, type: str, title: str = "") -> Optional[str
                 api_download_audio(link) if USE_AUDIO_API else None,
             ),
         )
+        if res and not vid and cache_id:
+            with contextlib.suppress(Exception):
+                from AnnieXMedia.core.track_cache import is_valid_cache_id, schedule_cache_upload
+
+                if is_valid_cache_id(cache_id):
+                    schedule_cache_upload(cache_id, res, title=title, is_video=False)
+        return res
 
     if type == "video":
         return await deduplicate_download(

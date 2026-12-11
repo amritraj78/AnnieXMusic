@@ -218,45 +218,40 @@ async def queued_tracks(client, CallbackQuery: CallbackQuery, _):
         return await CallbackQuery.answer(_["queue_5"], show_alert=True)
     await CallbackQuery.answer()
     _set_basic(chat_id, videoid, False)
-    buttons = queue_back_markup(_, what)
+    page = 0
+    if videoid.startswith("p:"):
+        try:
+            page = max(0, int(videoid[2:]))
+        except ValueError:
+            page = 0
+
+    per_page = 8
+    total_pages = max(1, (len(got) + per_page - 1) // per_page)
+    page = min(page, total_pages - 1)
+    buttons = queue_back_markup(_, what, page=page, total_pages=total_pages)
     queue_photo_url = "https://telegra.ph//file/6f7d35131f69951c74ee5.jpg"
-    med = InputMediaPhoto(
-        media=queue_photo_url,
-        caption=_["queue_1"],
-    )
-    try:
-        await CallbackQuery.edit_message_media(media=med)
-    except Exception:
-        pass
-    msg = ""
-    for j, x in enumerate(got, 1):
-        safe_x_title = html.escape(str(x.get("title") or "Unknown")[:120])
+
+    start = page * per_page
+    slice_items = got[start : start + per_page]
+    lines = [f"🎵 <b>ǫᴜᴇᴜᴇ ʟɪsᴛ</b> (<code>{len(got)}</code> ᴛʀᴀᴄᴋs · ᴘᴀɢᴇ <code>{page + 1}/{total_pages}</code>)\n"]
+    for idx, x in enumerate(slice_items, start + 1):
+        safe_x_title = html.escape(str(x.get("title") or "ᴜɴᴋɴᴏᴡɴ")[:72])
         safe_x_dur = html.escape(str(x.get("dur") or "0:00"))
-        safe_x_by = str(x.get("by") or "User")
-        if j == 1:
-            msg += f'Streaming :\n\n✨ Title : {safe_x_title}\nDuration : {safe_x_dur}\nBy : {safe_x_by}\n\n'
-        elif j == 2:
-            msg += f'Queued :\n\n✨ Title : {safe_x_title}\nDuration : {safe_x_dur}\nBy : {safe_x_by}\n\n'
-        else:
-            msg += f'✨ Title : {safe_x_title}\nDuration : {safe_x_dur}\nBy : {safe_x_by}\n\n'
-    if "Queued" in msg and len(msg) >= 950:
-        plain_msg = msg.replace("✨", "")
-        link = await ANNIEBIN(plain_msg)
-        if link:
-            cap_out = _["queue_3"].format(link)
-        else:
-            cap_out = plain_msg[:900] + "\n..."
-        med = InputMediaPhoto(media=queue_photo_url, caption=cap_out, parse_mode=ParseMode.HTML)
+        safe_x_by = str(x.get("by") or "ᴜsᴇʀ")
+        tag = "▶️ ɴᴏᴡ ᴘʟᴀʏɪɴɢ" if idx == 1 else f"#{idx}"
+        lines.append(f"<b>{tag} :</b> {safe_x_title}\n   └ ⏱ <code>{safe_x_dur}</code> · 👤 {safe_x_by}")
+
+    msg = "\n".join(lines)[:1000]
+    try:
+        if CallbackQuery.message.photo or CallbackQuery.message.video:
+            return await CallbackQuery.edit_message_caption(caption=msg, parse_mode=ParseMode.HTML, reply_markup=buttons)
+        return await CallbackQuery.edit_message_text(msg, parse_mode=ParseMode.HTML, reply_markup=buttons)
+    except MessageNotModified:
+        return
+    except Exception:
+        med = InputMediaPhoto(media=queue_photo_url, caption=msg, parse_mode=ParseMode.HTML)
         try:
             await CallbackQuery.edit_message_media(media=med, reply_markup=buttons)
-        except Exception:
-            await CallbackQuery.edit_message_caption(caption=cap_out, parse_mode=ParseMode.HTML, reply_markup=buttons)
-    else:
-        await asyncio.sleep(1)
-        try:
-            if CallbackQuery.message.photo or CallbackQuery.message.video:
-                return await CallbackQuery.edit_message_caption(caption=msg, parse_mode=ParseMode.HTML, reply_markup=buttons)
-            return await CallbackQuery.edit_message_text(msg, parse_mode=ParseMode.HTML, reply_markup=buttons)
         except Exception:
             return
 

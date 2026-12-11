@@ -5,7 +5,12 @@ import html
 from pyrogram import Client, ContinuePropagation, StopPropagation, errors
 from pyrogram.enums import ChatMemberStatus
 from pyrogram.handlers import ErrorHandler
-from pyrogram.types import BotCommand
+from pyrogram.types import (
+    BotCommand,
+    BotCommandScopeAllChatAdministrators,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
+)
 
 import config
 from AnnieXMedia.core.security import redact_secrets
@@ -25,6 +30,14 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("skip", "Skip to next track"),
     BotCommand("stop", "Stop playback and leave voice chat"),
     BotCommand("queue", "Show queued tracks"),
+    BotCommand("lyrics", "Fetch song lyrics"),
+    BotCommand("song", "Download audio or video song"),
+    BotCommand("findsong", "Identify song from audio/text"),
+    BotCommand("vibe", "Like / vibe current VC track"),
+    BotCommand("toptracks", "View group top hit charts"),
+    BotCommand("wrapped", "Group and personal Music Wrapped"),
+    BotCommand("importplaylist", "Save Spotify or YT playlist"),
+    BotCommand("playplaylist", "Queue your Saved Library"),
     BotCommand("seek", "Seek playback forward"),
     BotCommand("seekback", "Seek playback backward"),
     BotCommand("shuffle", "Shuffle queued tracks"),
@@ -45,6 +58,7 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("vcinfo", "View participants in active voice chat"),
     BotCommand("app", "Open Velvet Aurora Music Mini App"),
     BotCommand("game", "Play 13-in-1 Neon Arcade games"),
+    BotCommand("quiz", "Start Group Music Quiz game"),
     BotCommand("rps", "Play Rock Paper Scissors game"),
     BotCommand("wordchain", "Start Word Chain Antakshari game"),
     BotCommand("auth", "Authorize user for VC controls"),
@@ -56,6 +70,18 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("stats", "View bot and database statistics"),
     BotCommand("ping", "Check bot latency and uptime"),
     BotCommand("repo", "View bot repository and support links"),
+]
+
+_ADMIN_BOT_COMMANDS = [
+    c for c in _DEFAULT_BOT_COMMANDS
+]
+
+_OWNER_BOT_COMMANDS = _DEFAULT_BOT_COMMANDS + [
+    BotCommand("storage", "View RAM, Disk, MongoDB & backup status"),
+    BotCommand("backup", "Export MongoDB & offload tracks to group"),
+    BotCommand("restore", "Verify or restore Telegram group backup"),
+    BotCommand("setcookies", "Set persistent YouTube Netscape cookies"),
+    BotCommand("cookiestatus", "Check YouTube cookies and shield status"),
     BotCommand("selfheal", "Inspect watchdog and self-heal status"),
     BotCommand("autoupdate", "Configure idle-safe auto updates"),
 ]
@@ -144,9 +170,14 @@ class MusicBotClient(Client):
         return False
 
     async def _register_bot_commands(self) -> None:
-        """Automatically populate Telegram slash command menu on startup."""
+        """Automatically populate scoped Telegram slash command menus on startup."""
         try:
-            await self.set_bot_commands(_DEFAULT_BOT_COMMANDS)
+            await self.set_bot_commands(_DEFAULT_BOT_COMMANDS, scope=BotCommandScopeDefault())
+            with contextlib.suppress(Exception):
+                await self.set_bot_commands(_ADMIN_BOT_COMMANDS, scope=BotCommandScopeAllChatAdministrators())
+            if config.OWNER_ID:
+                with contextlib.suppress(Exception):
+                    await self.set_bot_commands(_OWNER_BOT_COMMANDS, scope=BotCommandScopeChat(config.OWNER_ID))
             LOGGER(__name__).info("📋 Registered Telegram slash commands menu automatically.")
         except Exception as exc:
             LOGGER(__name__).debug(f"Bot command menu registration skipped: {redact_secrets(str(exc))}")

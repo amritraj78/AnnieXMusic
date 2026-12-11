@@ -1,6 +1,7 @@
 # Authored By Certified Coders © 2025
 """Background track pre-fetching (zero-gap queue transitions) and Smart Autoplay Radio."""
 import asyncio
+import contextlib
 import os
 import re
 from collections import deque
@@ -116,6 +117,10 @@ def record_played_track(chat_id: int, track: Optional[Dict[str, Any]]) -> None:
         "streamtype": str(track.get("streamtype") or "audio"),
         "chat_id": int(track.get("chat_id") or chat_id),
     }
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.core.charts import schedule_record_play
+
+        schedule_record_play(chat_id, track)
 
 
 def get_last_track(chat_id: int) -> Optional[Dict[str, Any]]:
