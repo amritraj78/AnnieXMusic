@@ -92,6 +92,23 @@ async def start_pm(client, message: Message, _):
                 ),
             )
 
+        if name.startswith("play_"):
+            vid = quote(name.split("_", 1)[1].strip()[:32], safe="-_")
+            bot_u = getattr(app, "username", None) or config.BOT_USERNAME
+            kb = (
+                [[InlineKeyboardButton("🎵 ᴏᴘᴇɴ ᴍɪɴɪ ᴀᴘᴘ ᴛᴏ ᴘʟᴀʏ", web_app=WebAppInfo(url=f"{config.WEBAPP_URL}/app?tab=search"))]]
+                if has_https_webapp
+                else []
+            )
+            kb.append([InlineKeyboardButton("🎬 ᴡᴀᴛᴄʜ ᴏɴ ʏᴏᴜᴛᴜʙᴇ", url=f"https://www.youtube.com/watch?v={vid}")])
+            return await message.reply_text(
+                f"🎵 <b>ʀᴇᴀᴅʏ ᴛᴏ ᴘʟᴀʏ!</b>\n\n"
+                f"• ᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ǫᴜᴇᴜᴇ ɪɴ ʏᴏᴜʀ ɢʀᴏᴜᴘ ᴠᴄ ᴠɪᴀ ᴍɪɴɪ ᴀᴘᴘ, ᴏʀ ᴄᴏᴘʏ:\n"
+                f"<code>/play https://www.youtube.com/watch?v={html.escape(vid)}</code>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup(kb),
+            )
+
         if name.startswith("help"):
             keyboard = first_page(_)
             help_cap = _["help_1"].format(html.escape(config.SUPPORT_CHAT))
@@ -331,6 +348,13 @@ async def welcome(client, message: Message):
                         pass
                 await add_served_chat(message.chat.id)
                 await message.stop_propagation()
+            elif not getattr(member, "is_bot", False):
+                from AnnieXMedia.core.party_sync import trigger_welcome_shoutout
+
+                spawn_task(
+                    trigger_welcome_shoutout(message.chat.id, getattr(member, "first_name", "Friend")),
+                    name=f"welsong_{message.chat.id}",
+                )
 
         except StopPropagation:
             raise

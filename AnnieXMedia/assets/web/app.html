@@ -234,9 +234,30 @@
   .vol-val { font-size: 0.76rem; font-weight: 700; min-width: 44px; text-align: right; color: var(--gold); font-variant-numeric: tabular-nums; }
   .tel-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 10px; }
   .tel-actions button { padding: 8px 6px; font-size: 0.74rem; border-radius: 11px; }
+  .viz-bar-wrap { margin-top: 9px; border-radius: 10px; background: rgba(11, 9, 20, 0.7); padding: 4px 6px; border: 1px solid rgba(0, 245, 212, 0.14); }
+  #beatViz { width: 100%; height: 28px; display: block; }
+  .karaoke-fs {
+    position: fixed; inset: 0; z-index: 900; background: rgba(7, 6, 13, 0.96);
+    backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+    display: none; flex-direction: column; padding: 18px 16px 24px;
+  }
+  .karaoke-fs.open { display: flex; }
+  .karaoke-fs-body { flex: 1; overflow-y: auto; text-align: center; padding: 18px 8px; }
+  .karaoke-fs-body .lyr-line { font-size: 1.08rem; padding: 9px 10px; }
+  .karaoke-fs-body .lyr-line.active { font-size: 1.24rem; }
 </style>
 </head>
 <body>
+<div id="karaokeFs" class="karaoke-fs">
+  <div class="sec-head" style="margin-bottom:6px;">
+    <div>
+      <div class="sec-title" style="color:var(--accent2);">🎤 Live Karaoke Mode</div>
+      <div id="karFsTitle" style="font-size:0.86rem;font-weight:700;">Now Playing</div>
+    </div>
+    <button class="q-mini" onclick="toggleKaraoke(false)">✕ Close</button>
+  </div>
+  <div id="karFsBody" class="karaoke-fs-body"></div>
+</div>
 <div id="toast" class="toast"></div>
 <div class="wrap">
   <div class="topbar">
@@ -267,7 +288,10 @@
     <div class="card" id="lyricsCard" style="display:none;">
       <div class="sec-head">
         <div class="sec-title">Live Synced Lyrics</div>
-        <button class="q-mini" onclick="toggleLyrics(false)">✕ Close</button>
+        <div class="q-acts">
+          <button class="q-mini cyan" onclick="toggleKaraoke(true)">🎤 Fullscreen</button>
+          <button class="q-mini" onclick="toggleLyrics(false)">✕ Close</button>
+        </div>
       </div>
       <div id="lyricsMeta" style="font-size:0.75rem;color:var(--accent2);margin-bottom:6px;"></div>
       <div id="lyricsBody" class="lyrics-box"><div class="empty">Loading lyrics…</div></div>
@@ -333,6 +357,16 @@
       </div>
       <div id="libraryList"><div class="empty">Tap ❤️ Save on any playing or searched song!</div></div>
     </div>
+    <div class="card" id="groupPlaylistCard">
+      <div class="sec-head">
+        <div class="sec-title">🤝 Group Shared Playlist <span id="gplCount" style="color:var(--accent2);font-weight:700;">(0)</span></div>
+        <div class="q-acts">
+          <button class="q-mini" onclick="addCurrentToGroupPlaylist(this)">➕ Add Current</button>
+          <button class="cyan q-mini" onclick="playGroupPlaylist(this)">▶ Play All</button>
+        </div>
+      </div>
+      <div id="groupPlaylistBody"><div class="empty">Select a group above to view or add shared hits!</div></div>
+    </div>
   </section>
 
   <!-- TAB 3: ARCADE -->
@@ -342,6 +376,10 @@
         <div style="font-size:0.84rem;font-weight:800;" id="arcLvTxt">🌟 Level 1 · 0 XP</div>
         <div style="font-size:0.78rem;color:var(--gold);font-weight:700;" id="arcStreakTxt">🔥 0d Streak</div>
       </div>
+    </div>
+    <div class="card" id="questsCard" style="display:none;">
+      <div class="sec-title">🏅 Daily Quests</div>
+      <div id="questsList"></div>
     </div>
     <div class="card">
       <div class="sec-title">13-in-1 Velvet Aurora Arcade</div>
@@ -606,8 +644,8 @@ function switchTab(name) {
     document.getElementById("tab-" + t).classList.toggle("active", t === name);
     document.getElementById("nav-" + t).classList.toggle("active", t === name);
   });
-  if (name === "games") loadMiniLB(state.lbGame);
-  else if (name === "search" && initData) loadLibrary();
+  if (name === "games") { loadMiniLB(state.lbGame); if (initData) loadQuests(); }
+  else if (name === "search" && initData) { loadLibrary(); loadGroupPlaylist(); }
   else if (name === "stats" && state.isSudo) loadTelemetry();
 }
 
@@ -643,7 +681,7 @@ function renderOverview(data) {
     if (arcCard && data.user.arcade) {
       arcCard.style.display = "block";
       const ap = data.user.arcade;
-      document.getElementById("arcLvTxt").textContent = `🌟 Lv ${ap.level || 1} · ${ap.xp || 0} XP · 🎯 ${ap.quiz_wins || 0} Quiz Wins`;
+      document.getElementById("arcLvTxt").textContent = `${ap.title ? esc(ap.title) + " · " : ""}🌟 Lv ${ap.level || 1} · ${ap.xp || 0} XP`;
       document.getElementById("arcStreakTxt").textContent = `🔥 ${ap.streak_days || 0}d Streak`;
     }
   } else {
@@ -750,6 +788,7 @@ function renderOverview(data) {
       <input type="range" class="seek-slider" id="seekSlider" min="0" max="${Math.max(1, state.localTotal)}" value="${Math.min(Math.max(1, state.localTotal), state.localPlayed)}" ${seekDis} oninput="onSeekInput(this.value)" onchange="commitSeek(this.value)" onpointercancel="state.seeking=false" onblur="state.seeking=false">
       <span class="seek-time" style="text-align:right;">${esc(t.duration)}</span>
     </div>
+    <div class="viz-bar-wrap"><canvas id="beatViz" width="280" height="28"></canvas></div>
     <div class="controls">
       <button class="primary" ${dis} onclick="sendControl('${cur.playing ? "pause" : "resume"}')">${cur.playing ? "⏸ Pause" : "▶ Resume"}</button>
       <button ${dis} onclick="sendControl('skip')">⏭ Skip</button>
@@ -791,11 +830,16 @@ function renderOverview(data) {
           `<span class="chip ${m === 0 && !cur.sleep_sec ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('sleep',${m})"` : ""}>${lbl}</span>`
         ).join("")}
       </div>
-      <div class="chips" style="margin-bottom:0;">
+      <div class="chips" style="margin-bottom:4px;">
         <span style="font-size:0.72rem;color:var(--muted);align-self:center;">🎬 Video:</span>
         ${[["auto","Auto"],["480p","480p ⚡"],["720p","720p HD"]].map(([vq,lbl]) =>
           `<span class="chip ${(cur.vquality || "auto") === vq ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('vquality','${vq}')"` : ""}>${lbl}</span>`
         ).join("")}
+      </div>
+      <div class="chips" style="margin-bottom:0;">
+        <span style="font-size:0.72rem;color:var(--muted);align-self:center;">✨ DSP:</span>
+        <span class="chip ${cur.autolevel ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autolevel')"` : ""}>🔊 Auto Level</span>
+        <span class="chip ${cur.autotrim ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autotrim')"` : ""}>✂️ Trim Silence</span>
       </div>
     </div>
     ${cur.can_control ? "" : '<div class="sub" style="margin-top:8px;">Admin rights required in this group to control playback.</div>'}
@@ -1086,7 +1130,7 @@ async function loadLyrics(title) {
 }
 
 function syncLyricsHighlight() {
-  if (!state.lyricsOpen || !state.lyricsData || !state.lyricsData.synced) return;
+  if (!state.lyricsData || !state.lyricsData.synced) return;
   const lines = state.lyricsData.lines || [];
   let activeIdx = -1;
   for (let i = 0; i < lines.length; i++) {
@@ -1095,14 +1139,131 @@ function syncLyricsHighlight() {
   }
   const changed = activeIdx !== state.lastLyricIdx;
   state.lastLyricIdx = activeIdx;
+  const fsOpen = document.getElementById("karaokeFs")?.classList.contains("open");
   lines.forEach((_, i) => {
-    const el = document.getElementById("lyr-" + i);
-    if (!el) return;
-    const isAct = i === activeIdx;
-    el.classList.toggle("active", isAct);
-    if (isAct && changed && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "smooth" });
+    ["lyr-", "kfs-"].forEach(pref => {
+      const el = document.getElementById(pref + i);
+      if (!el) return;
+      const isAct = i === activeIdx;
+      el.classList.toggle("active", isAct);
+      if (isAct && changed && el.scrollIntoView && ((pref === "lyr-" && state.lyricsOpen) || (pref === "kfs-" && fsOpen))) {
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    });
   });
 }
+
+function toggleKaraoke(open) {
+  const fs = document.getElementById("karaokeFs");
+  const titleEl = document.getElementById("karFsTitle");
+  const bodyEl = document.getElementById("karFsBody");
+  if (!fs || !bodyEl) return;
+  fs.classList.toggle("open", !!open);
+  if (!open) return;
+  const cur = state.activeSession;
+  if (titleEl && cur && cur.current) titleEl.textContent = cur.current.title || "Now Playing";
+  const d = state.lyricsData;
+  if (!d || !d.found) {
+    bodyEl.innerHTML = '<div class="empty">Open Lyrics first or waiting for lyrics…</div>';
+    return;
+  }
+  if (d.synced && d.lines && d.lines.length) {
+    bodyEl.innerHTML = d.lines.map((ln, idx) =>
+      `<div class="lyr-line" id="kfs-${idx}" style="cursor:pointer;" onclick="commitSeek(${Math.max(1, Math.round(Number(ln.time_sec) || 0))})">${esc(ln.text)}</div>`
+    ).join("");
+    syncLyricsHighlight();
+  } else {
+    bodyEl.innerHTML = (d.plain || "").split("\n").map(l => `<div class="lyr-line">${esc(l || "♪")}</div>`).join("");
+  }
+}
+
+async function loadGroupPlaylist() {
+  const target = (document.getElementById("manualChatId")?.value || "").trim() || (document.getElementById("targetSelect")?.value || "");
+  const bodyEl = document.getElementById("groupPlaylistBody");
+  const cntEl = document.getElementById("gplCount");
+  if (!target || !bodyEl) return;
+  try {
+    const data = await api("/api/gplaylist?chat_id=" + encodeURIComponent(target));
+    const list = data.tracks || [];
+    if (cntEl) cntEl.textContent = `(${list.length})`;
+    if (!list.length) {
+      bodyEl.innerHTML = '<div class="empty">Empty! Add the current song or run /gadd in group.</div>';
+      return;
+    }
+    bodyEl.innerHTML = list.slice(0, 12).map((tr, i) => `
+      <div class="q-item">
+        <div class="q-item-title">${i + 1}. ${esc(tr.title)} <span style="color:var(--muted);font-size:0.72rem;">· ${esc(tr.added_by || "Member")}</span></div>
+        <span style="color:var(--muted);font-size:0.75rem;">${esc(tr.duration || "")}</span>
+      </div>`).join("");
+  } catch (e) {}
+}
+
+async function addCurrentToGroupPlaylist(btn) {
+  const target = (document.getElementById("manualChatId")?.value || "").trim() || (document.getElementById("targetSelect")?.value || "");
+  const cur = state.activeSession;
+  if (!target) return showToast("Select a group first");
+  if (!cur || !cur.current || !cur.current.vidid) return showToast("Play a song first!");
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/gplaylist/add", {
+      method: "POST",
+      body: JSON.stringify({ chat_id: target, vidid: cur.current.vidid, title: cur.current.title, duration: cur.current.duration })
+    });
+    showToast("🤝 Added to Group Playlist!");
+    loadGroupPlaylist();
+  } catch (e) { showToast(e.message); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+async function playGroupPlaylist(btn) {
+  const target = (document.getElementById("manualChatId")?.value || "").trim() || (document.getElementById("targetSelect")?.value || "");
+  if (!target) return showToast("Select a group first");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api("/api/gplaylist/play", { method: "POST", body: JSON.stringify({ chat_id: target }) });
+    showToast("🤝 Queued " + (res.queued_count || 0) + " group tracks!");
+    await refreshOverview();
+    switchTab("player");
+  } catch (e) { showToast(e.message); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+async function loadQuests() {
+  const card = document.getElementById("questsCard");
+  const el = document.getElementById("questsList");
+  if (!card || !el) return;
+  try {
+    const data = await api("/api/quests");
+    const items = data.items || [];
+    if (!items.length) return;
+    card.style.display = "block";
+    el.innerHTML = items.map(it => `
+      <div class="q-item">
+        <div class="q-item-title">${it.done ? "✅" : "⏳"} ${esc(it.label)}</div>
+        <strong style="color:${it.done ? "var(--accent2)" : "var(--gold)"};font-size:0.78rem;">${it.progress}/${it.target} (+${it.xp} XP)</strong>
+      </div>`).join("");
+  } catch (e) {}
+}
+
+let _vizPhase = 0;
+setInterval(() => {
+  const cvs = document.getElementById("beatViz");
+  if (!cvs || document.hidden) return;
+  const c = cvs.getContext("2d");
+  if (!c) return;
+  const w = cvs.width, h = cvs.height;
+  c.clearRect(0, 0, w, h);
+  const bars = 24, gap = 3, bw = Math.max(4, (w - gap * (bars - 1)) / bars);
+  _vizPhase += state.localPlaying ? 0.24 : 0.03;
+  for (let i = 0; i < bars; i++) {
+    const amp = state.localPlaying
+      ? (0.28 + 0.68 * Math.abs(Math.sin(_vizPhase + i * 0.55) * Math.cos(_vizPhase * 0.6 - i * 0.3)))
+      : 0.14;
+    const bh = Math.max(3, Math.round(h * amp));
+    c.fillStyle = i % 2 === 0 ? "#ff4d94" : "#00f5d4";
+    c.fillRect(i * (bw + gap), h - bh, bw, bh);
+  }
+}, 90);
 
 async function saveTrackPayload(vidid, title, duration, thumb) {
   haptic("light");

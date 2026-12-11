@@ -1284,6 +1284,12 @@ def _trim_all_runtime_caches(
         "vquality_cache",
         "fairqueue_cache",
         "requestmode_cache",
+        "autolevel_cache",
+        "autotrim_cache",
+        "cleanmode_cache",
+        "blockedwords_cache",
+        "autodj_cache",
+        "welcomesong_cache",
     ):
         obj = getattr(udb, d_name, None)
         if isinstance(obj, dict):
@@ -1323,7 +1329,13 @@ def _trim_all_runtime_caches(
         trimmed += _trim_dict_to(vc_state._last_save_ts, 512 if aggressive else 1024, protected_keys=active_set)
         trimmed += _trim_dict_to(vc_state._snap_locks, 512, protected_keys=active_set, skip_locked=True)
     with contextlib.suppress(Exception):
-        from AnnieXMedia.core.call import StreamController, autoend, chat_audio_fx, chat_video_quality
+        from AnnieXMedia.core.call import (
+            StreamController,
+            autoend,
+            chat_audio_flags,
+            chat_audio_fx,
+            chat_video_quality,
+        )
 
         for k in list(StreamController._locks.keys()):
             if k not in StreamController.active_calls and k not in active_set and not StreamController._locks[k].locked():
@@ -1332,12 +1344,18 @@ def _trim_all_runtime_caches(
         trimmed += _trim_dict_to(StreamController._last_transition_ts, 1024, protected_keys=active_set)
         trimmed += _trim_dict_to(autoend, 1024, protected_keys=active_set)
         trimmed += _trim_dict_to(chat_audio_fx, 512 if aggressive else 1024, protected_keys=active_set)
+        trimmed += _trim_dict_to(chat_audio_flags, 512 if aggressive else 1024, protected_keys=active_set)
         trimmed += _trim_dict_to(chat_video_quality, 512 if aggressive else 1024, protected_keys=active_set)
     with contextlib.suppress(Exception):
+        from AnnieXMedia.core import party_sync
         from AnnieXMedia.plugins.admins.djmode import prune_pending_requests
         from AnnieXMedia.plugins.admins.voteskip import _VOTESKIP_STATE
+        from AnnieXMedia.plugins.tools.songbattle import _ACTIVE_BATTLES
 
         trimmed += _trim_dict_to(_VOTESKIP_STATE, 512 if aggressive else 1024, protected_keys=active_set)
+        trimmed += _trim_dict_to(_ACTIVE_BATTLES, 64, protected_keys=active_set)
+        trimmed += _trim_dict_to(party_sync._WELCOME_COOLDOWN, 256, protected_keys=active_set)
+        trimmed += _trim_dict_to(party_sync._AUTODJ_COUNTERS, 256, protected_keys=active_set)
         trimmed += prune_pending_requests()
     with contextlib.suppress(Exception):
         from AnnieXMedia.core.webapp_api import _LYRICS_CACHE, _PLAY_LOCKS, _RATE_BUCKETS, _CHAT_ACCESS_CACHE
@@ -2029,6 +2047,9 @@ async def run_heal_cycle() -> None:
 
         maint_steps = [("pressure_cleanup", _run_pressure_cleanup(now))]
         if db_ok:
+            from AnnieXMedia.core.party_sync import run_scheduled_parties_tick
+
+            maint_steps.append(("scheduled_parties", run_scheduled_parties_tick()))
             maint_steps.append(("idle_maintenance", _run_idle_maintenance(now)))
 
         for step_name, coro in maint_steps:

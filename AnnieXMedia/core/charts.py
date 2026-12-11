@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from AnnieXMedia.core.mongo import mongodb
+from AnnieXMedia.core.party_sync import rare_title_for_xp, schedule_quest_action
 from AnnieXMedia.core.tasks import spawn_task
 
 group_chartsdb = mongodb.group_charts
@@ -205,6 +206,7 @@ async def get_arcade_profile(user_id: int) -> Dict[str, Any]:
     return {
         "xp": xp,
         "level": _xp_to_level(xp),
+        "title": rare_title_for_xp(xp),
         "streak_days": int((doc or {}).get("streak_days") or 0),
         "games_played": int((doc or {}).get("games_played") or 0),
         "quiz_wins": int((doc or {}).get("quiz_wins") or 0),
@@ -265,10 +267,16 @@ async def update_arcade_profile(
             upsert=True,
         )
 
+    if game not in ("quest", "quiz", "battle"):
+        schedule_quest_action(int(user_id), "arcade", name)
+    elif quiz_win:
+        schedule_quest_action(int(user_id), "quiz", name)
+
     return {
         "xp": new_xp,
         "xp_gained": xp_gained,
         "level": _xp_to_level(new_xp),
+        "title": rare_title_for_xp(new_xp),
         "streak_days": next_streak,
         "games_played": int((doc or {}).get("games_played") or 0) + 1,
         "quiz_wins": int((doc or {}).get("quiz_wins") or 0) + (1 if quiz_win else 0),

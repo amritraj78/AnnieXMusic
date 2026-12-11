@@ -32,6 +32,13 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("stop", "Stop playback and leave voice chat"),
     BotCommand("dedicate", "Dedicate a song to a group member"),
     BotCommand("radio", "Start a curated Vibe Radio station"),
+    BotCommand("gadd", "Add song to group shared playlist"),
+    BotCommand("gplaylist", "Browse group shared playlist"),
+    BotCommand("songbattle", "Start 2-song voting battle for VC"),
+    BotCommand("ambient", "Stream ambient study/focus sounds"),
+    BotCommand("pomodoro", "Start Pomodoro study focus timer"),
+    BotCommand("npcard", "Generate 9:16 Now Playing story card"),
+    BotCommand("quests", "View Daily Music & Arcade Quests"),
     BotCommand("queue", "Show queued tracks"),
     BotCommand("lyrics", "Fetch song lyrics"),
     BotCommand("song", "Download audio or video song"),
@@ -82,6 +89,12 @@ _ADMIN_BOT_COMMANDS = [
     BotCommand("vquality", "Set VC video resolution 480p or 720p"),
     BotCommand("fairqueue", "Limit upcoming tracks per member"),
     BotCommand("requestmode", "Require admin approval for song requests"),
+    BotCommand("autolevel", "Balance VC loudness automatically"),
+    BotCommand("autotrim", "Trim leading dead silence in VC"),
+    BotCommand("autodj", "Enable AI DJ voice transitions"),
+    BotCommand("cleanmode", "Filter spam/earrape tracks in VC"),
+    BotCommand("partytime", "Schedule group listening party"),
+    BotCommand("partylink", "Mirror playback with another group"),
 ]
 
 _OWNER_BOT_COMMANDS = _DEFAULT_BOT_COMMANDS + [

@@ -56,6 +56,12 @@ skipmode = {}
 vquality_cache = {}
 fairqueue_cache = {}
 requestmode_cache = {}
+autolevel_cache = {}
+autotrim_cache = {}
+cleanmode_cache = {}
+blockedwords_cache = {}
+autodj_cache = {}
+welcomesong_cache = {}
 _autoupdate_cache = None
 _AUTOUPDATE_KEY = "autoupdate_flag"
 _autoend_cache: Optional[bool] = None
@@ -500,6 +506,74 @@ async def is_request_mode(chat_id: int) -> bool:
 async def set_request_mode(chat_id: int, enabled: bool) -> bool:
     val = bool(enabled)
     await _set_chat_pref(chat_id, requestmode_cache, "request_mode", val)
+    return val
+
+
+async def is_autolevel(chat_id: int) -> bool:
+    """Return True if dynamic audio loudness normalization (dynaudnorm) is enabled."""
+    return bool(await _get_chat_pref(chat_id, autolevel_cache, "autolevel", False))
+
+
+async def set_autolevel(chat_id: int, enabled: bool) -> bool:
+    val = bool(enabled)
+    await _set_chat_pref(chat_id, autolevel_cache, "autolevel", val)
+    return val
+
+
+async def is_autotrim(chat_id: int) -> bool:
+    """Return True if leading silence trimming (silenceremove) is enabled."""
+    return bool(await _get_chat_pref(chat_id, autotrim_cache, "autotrim", False))
+
+
+async def set_autotrim(chat_id: int, enabled: bool) -> bool:
+    val = bool(enabled)
+    await _set_chat_pref(chat_id, autotrim_cache, "autotrim", val)
+    return val
+
+
+async def is_clean_mode(chat_id: int) -> bool:
+    """Return True if clean content/spam track filter is enabled."""
+    return bool(await _get_chat_pref(chat_id, cleanmode_cache, "clean_mode", False))
+
+
+async def set_clean_mode(chat_id: int, enabled: bool) -> bool:
+    val = bool(enabled)
+    await _set_chat_pref(chat_id, cleanmode_cache, "clean_mode", val)
+    return val
+
+
+async def get_blocked_words(chat_id: int) -> list[str]:
+    raw = await _get_chat_pref(chat_id, blockedwords_cache, "blocked_words", [])
+    if not isinstance(raw, list):
+        return []
+    return [str(w).strip().lower() for w in raw if str(w).strip()][:25]
+
+
+async def set_blocked_words(chat_id: int, words: list[str]) -> list[str]:
+    clean = list(dict.fromkeys(str(w).strip().lower()[:40] for w in words if str(w).strip()))[:25]
+    await _set_chat_pref(chat_id, blockedwords_cache, "blocked_words", clean)
+    return clean
+
+
+async def is_autodj(chat_id: int) -> bool:
+    """Return True if AI DJ voice intro transitions are enabled."""
+    return bool(await _get_chat_pref(chat_id, autodj_cache, "autodj", False))
+
+
+async def set_autodj(chat_id: int, enabled: bool) -> bool:
+    val = bool(enabled)
+    await _set_chat_pref(chat_id, autodj_cache, "autodj", val)
+    return val
+
+
+async def is_welcome_song(chat_id: int) -> bool:
+    """Return True if member join VC welcome audio shoutout is enabled."""
+    return bool(await _get_chat_pref(chat_id, welcomesong_cache, "welcome_song", False))
+
+
+async def set_welcome_song(chat_id: int, enabled: bool) -> bool:
+    val = bool(enabled)
+    await _set_chat_pref(chat_id, welcomesong_cache, "welcome_song", val)
     return val
 
 

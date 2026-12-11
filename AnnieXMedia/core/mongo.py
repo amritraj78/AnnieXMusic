@@ -85,6 +85,16 @@ _EXTRA_INDEXES: Dict[str, List[List[Tuple[str, int]]]] = {
         [("user_id", 1)],
         [("xp", -1)],
     ],
+    "group_playlists": [
+        [("chat_id", 1), ("updated_at", -1)],
+    ],
+    "scheduled_parties": [
+        [("trigger_at", 1)],
+        [("chat_id", 1)],
+    ],
+    "user_quests": [
+        [("user_id", 1), ("day_key", 1)],
+    ],
 }
 
 

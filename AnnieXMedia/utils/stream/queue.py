@@ -71,6 +71,8 @@ async def put_queue(
     if isinstance(extra, dict):
         if extra.get("dedication"):
             put["dedication"] = str(extra["dedication"])[:240]
+        if extra.get("thumb"):
+            put["thumb"] = str(extra["thumb"])[:300]
     if forceplay:
         check = db.get(chat_id)
         if check:

@@ -31,13 +31,17 @@ from AnnieXMedia.utils.database import (
     group_assistant,
     is_247,
     is_autoend,
+    is_autolevel,
     is_autoplay,
+    is_autotrim,
     is_music_playing,
     music_off,
     music_on,
     mute,
     remove_active_chat,
     remove_active_video_chat,
+    set_autolevel,
+    set_autotrim,
     set_calls_assistant,
     set_loop,
     set_video_quality,
@@ -110,6 +114,7 @@ AUDIO_FX_FILTERS = {
     "nightcore": "asetrate=44100*1.18,aresample=44100",
 }
 chat_audio_fx: dict[int, dict[str, Union[str, int, float]]] = {}
+chat_audio_flags: dict[int, dict[str, bool]] = {}
 chat_video_quality: dict[int, str] = {}
 
 
@@ -131,6 +136,17 @@ async def sync_chat_video_quality(chat_id: int) -> str:
         chat_video_quality.clear()
     chat_video_quality[chat_id] = mode
     return mode
+
+
+async def sync_chat_audio_flags(chat_id: int) -> dict[str, bool]:
+    """Load persisted autolevel (dynaudnorm) and autotrim flags for FFmpeg filter chain."""
+    al = await is_autolevel(chat_id)
+    tr = await is_autotrim(chat_id)
+    if len(chat_audio_flags) > 2048:
+        chat_audio_flags.clear()
+    flags = {"autolevel": bool(al), "trim": bool(tr)}
+    chat_audio_flags[chat_id] = flags
+    return flags
 
 
 def get_track_elapsed_seconds(track: Optional[dict], *, is_playing: bool = True) -> int:
@@ -167,10 +183,15 @@ def get_audio_settings(chat_id: int) -> dict[str, Union[str, int, float]]:
 
 def build_ffmpeg_params(chat_id: int, base_params: str = None) -> Optional[str]:
     cfg = get_audio_settings(chat_id)
+    flags = chat_audio_flags.get(chat_id) or {}
     af_parts = []
+    if flags.get("trim"):
+        af_parts.append("silenceremove=start_periods=1:start_threshold=-45dB:detection=peak")
     fx_chain = AUDIO_FX_FILTERS.get(str(cfg["fx"]), "")
     if fx_chain:
         af_parts.append(fx_chain)
+    if flags.get("autolevel"):
+        af_parts.append("dynaudnorm=f=150:g=15")
     spd = float(cfg.get("speed") or 1.0)
     if abs(spd - 1.0) >= 0.01:
         af_parts.append(f"atempo={spd:.2f}")
@@ -257,7 +278,10 @@ async def send_now_playing_card(
         caption = _format_card_caption(_["stream_1"].format(config.SUPPORT_CHAT, safe_title, dur, user), track)
         card_kind = "tg"
     else:
-        photo = await get_thumb(videoid)
+        photo = await get_thumb(
+            videoid,
+            meta={"title": raw_title, "duration": dur, "thumb": track.get("thumb")},
+        )
         caption = _format_card_caption(
             _["stream_1"].format(f"https://t.me/{bot_user}?start=info_{videoid}", safe_title, dur, user),
             track,
@@ -589,6 +613,10 @@ class Call:
             if assistant is None:
                 return
             await assistant.pause(chat_id)
+            with contextlib.suppress(Exception):
+                from AnnieXMedia.core.party_sync import schedule_mirror_event
+
+                schedule_mirror_event(chat_id, "pause")
 
     @capture_internal_err
     async def resume_stream(self, chat_id: int) -> None:
@@ -597,6 +625,10 @@ class Call:
             if assistant is None:
                 return
             await assistant.resume(chat_id)
+            with contextlib.suppress(Exception):
+                from AnnieXMedia.core.party_sync import schedule_mirror_event
+
+                schedule_mirror_event(chat_id, "resume")
 
     @capture_internal_err
     async def mute_stream(self, chat_id: int) -> None:
@@ -619,6 +651,10 @@ class Call:
         async with self._lock_for(chat_id):
             assistant = await group_assistant(self, chat_id)
             await _clear_(chat_id)
+            with contextlib.suppress(Exception):
+                from AnnieXMedia.core.party_sync import schedule_mirror_event
+
+                schedule_mirror_event(chat_id, "stop")
             if chat_id not in self.active_calls or assistant is None:
                 self.active_calls.discard(chat_id)
                 return
@@ -731,10 +767,14 @@ class Call:
         fx: Optional[str] = None,
         volume: Optional[int] = None,
         speed: Optional[float] = None,
-    ) -> dict[str, Union[str, int, float]]:
+        autolevel: Optional[bool] = None,
+        trim: Optional[bool] = None,
+    ) -> dict[str, Union[str, int, float, bool]]:
         async with self._lock_for(chat_id):
             cur = get_audio_settings(chat_id)
             prev_cfg = dict(cur)
+            cur_flags = dict(chat_audio_flags.get(chat_id) or await sync_chat_audio_flags(chat_id))
+            prev_flags = dict(cur_flags)
             new_fx = str(cur["fx"])
             new_vol = int(cur["volume"])
             new_spd = float(cur.get("speed") or 1.0)
@@ -753,11 +793,18 @@ class Call:
                     new_spd = round(max(0.5, min(2.0, float(speed))), 2)
                 except (TypeError, ValueError):
                     raise AssistantErr("Speed must be between 0.5 and 2.0.")
+            if autolevel is not None:
+                cur_flags["autolevel"] = bool(autolevel)
+                await set_autolevel(chat_id, cur_flags["autolevel"])
+            if trim is not None:
+                cur_flags["trim"] = bool(trim)
+                await set_autotrim(chat_id, cur_flags["trim"])
 
             chat_audio_fx[chat_id] = {"fx": new_fx, "volume": new_vol, "speed": new_spd}
+            chat_audio_flags[chat_id] = cur_flags
             playing = db.get(chat_id) or []
             if not playing or not isinstance(playing[0], dict):
-                return {"fx": new_fx, "volume": new_vol, "speed": new_spd}
+                return {"fx": new_fx, "volume": new_vol, "speed": new_spd, **cur_flags}
 
             track = playing[0]
             file_path = str(track.get("file") or track.get("speed_path") or "")
@@ -812,6 +859,7 @@ class Call:
                 await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
             except Exception:
                 chat_audio_fx[chat_id] = prev_cfg
+                chat_audio_flags[chat_id] = prev_flags
                 raise
             self._mark_transition(chat_id)
             track["speed"] = new_spd
@@ -820,7 +868,7 @@ class Call:
             if not await is_music_playing(chat_id):
                 await music_on(chat_id)
             schedule_snapshot_save(chat_id, force=True)
-            return {"fx": new_fx, "volume": new_vol, "speed": new_spd}
+            return {"fx": new_fx, "volume": new_vol, "speed": new_spd, **cur_flags}
 
     @capture_internal_err
     async def speedup_stream(self, chat_id: int, file_path: str, speed: float, playing: list) -> None:
@@ -953,6 +1001,7 @@ class Call:
             if assistant is None:
                 raise AssistantErr(_["call_10"])
             await sync_chat_video_quality(chat_id)
+            await sync_chat_audio_flags(chat_id)
             stream = dynamic_media_stream(
                 path=link, video=bool(video), ffmpeg_params=ffmpeg_params, chat_id=chat_id
             )
@@ -1110,6 +1159,7 @@ class Call:
 
             video = str(streamtype) == "video"
             await sync_chat_video_quality(chat_id)
+            await sync_chat_audio_flags(chat_id)
 
             mystic = None
             if "vid_" in queued:
@@ -1159,6 +1209,18 @@ class Call:
                     _,
                     bot_username=self._bot_username(),
                 )
+                with contextlib.suppress(Exception):
+                    from AnnieXMedia.core.party_sync import maybe_queue_autodj_bump, schedule_mirror_event
+
+                    schedule_mirror_event(chat_id, "play", db[chat_id][0])
+                    spawn_task(
+                        maybe_queue_autodj_bump(
+                            original_chat_id,
+                            str(db[chat_id][0].get("title") or ""),
+                            str(db[chat_id][0].get("by") or "Member"),
+                        ),
+                        name=f"autodj_{chat_id}",
+                    )
 
             if chat_id in db and len(db[chat_id]) >= 2:
                 with contextlib.suppress(Exception):

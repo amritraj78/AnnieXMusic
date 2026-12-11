@@ -53,13 +53,17 @@ from AnnieXMedia.utils.database import (
     group_assistant,
     is_247,
     is_active_chat,
+    is_autolevel,
     is_autoplay,
+    is_autotrim,
     is_banned_user,
+    is_clean_mode,
     is_gbanned_user,
     is_maintenance,
     is_music_playing,
     is_nonadmin_chat,
     is_request_mode,
+    is_autodj,
     music_off,
     music_on,
     set_loop,
@@ -355,6 +359,10 @@ async def _build_overview_payload_for(
                     "vquality": vq_mode,
                     "fairqueue": fq_lim,
                     "request_mode": req_mode,
+                    "autolevel": await is_autolevel(cid),
+                    "autotrim": await is_autotrim(cid),
+                    "autodj": await is_autodj(cid),
+                    "clean_mode": await is_clean_mode(cid),
                     "is_247": await is_247(cid),
                     "sleep_sec": get_sleep_remaining(cid),
                     "current": _serialize_track(q_items[0]) if q_items else None,
@@ -764,6 +772,18 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
             return 400, {"error": "Unsupported video quality preset."}
         saved = await StreamController.apply_video_quality(chat_id, mode)
         return 200, {"ok": True, "action": "vquality", "vquality": saved}
+
+    if action == "autolevel":
+        cur = await is_autolevel(chat_id)
+        target = _parse_toggle_target(body.get("value"), cur)
+        cfg = await StreamController.apply_audio_settings(chat_id, autolevel=target)
+        return 200, {"ok": True, "action": "autolevel", "enabled": bool(cfg.get("autolevel"))}
+
+    if action == "autotrim":
+        cur = await is_autotrim(chat_id)
+        target = _parse_toggle_target(body.get("value"), cur)
+        cfg = await StreamController.apply_audio_settings(chat_id, trim=target)
+        return 200, {"ok": True, "action": "autotrim", "enabled": bool(cfg.get("trim"))}
 
     if not await is_active_chat(chat_id):
         return 404, {"error": "No active voice chat stream in that group."}
@@ -1437,6 +1457,65 @@ async def _handle_radio(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[
     return 200, {"ok": True, "station": station_key, "queued": queued_count}
 
 
+async def _handle_gplaylist_get(query_str: str, headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
+    from AnnieXMedia.core.party_sync import get_group_playlist
+
+    auth = _auth_user(headers)
+    if not auth:
+        return 401, {"error": "Telegram authentication required."}
+    uid = int(auth["user"]["id"])
+    params = parse_qs(query_str)
+    chat_id = await _parse_target_chat((params.get("chat_id") or [""])[0])
+    if not chat_id or chat_id >= 0:
+        return 400, {"error": "Valid group chat_id required."}
+    is_mem, _, _ = await _is_chat_admin(chat_id, uid)
+    if not is_mem:
+        return 403, {"error": "You must be a member of that group."}
+    return 200, {"ok": True, "chat_id": chat_id, "tracks": await get_group_playlist(chat_id)}
+
+
+async def _handle_gplaylist_add(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    from AnnieXMedia.core.party_sync import add_to_group_playlist, get_group_playlist
+
+    ctx, err_resp = await _verify_play_access(headers, body.get("chat_id"))
+    if err_resp:
+        return err_resp
+    user, _uid, chat_id = ctx
+    ok, msg = await add_to_group_playlist(
+        chat_id,
+        {"vidid": body.get("vidid"), "title": body.get("title"), "duration": body.get("duration") or "3:30"},
+        _display_name(user),
+    )
+    return (200 if ok else 400), {"ok": ok, "message": msg, "tracks": await get_group_playlist(chat_id)}
+
+
+async def _handle_gplaylist_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    from AnnieXMedia.core.party_sync import get_group_playlist
+
+    ctx, err_resp = await _verify_play_access(headers, body.get("chat_id"))
+    if err_resp:
+        return err_resp
+    user, uid, chat_id = ctx
+    tracks = await get_group_playlist(chat_id)
+    if not tracks:
+        return 400, {"error": "Group shared playlist is empty."}
+    user_mention = f"<a href='tg://user?id={uid}'>{html.escape(_display_name(user))}</a>"
+    cnt, err = await enqueue_track_batch(chat_id, uid, user_mention, tracks, max_count=10)
+    if cnt == 0:
+        return 400, {"error": err or "Could not start group playlist."}
+    return 200, {"ok": True, "queued_count": cnt}
+
+
+async def _handle_quests_get(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
+    from AnnieXMedia.core.party_sync import get_user_quests
+
+    auth = _auth_user(headers)
+    if not auth:
+        return 401, {"error": "Telegram authentication required."}
+    uid = int(auth["user"]["id"])
+    return 200, {"ok": True, **(await get_user_quests(uid))}
+
+
 async def handle_api_request(
     method: str,
     path: str,
@@ -1474,6 +1553,14 @@ async def handle_api_request(
         return await _handle_playlist_delete(headers, body)
     if path == "/api/playlists/play" and method == "POST":
         return await _handle_playlist_play(headers, body)
+    if path == "/api/gplaylist" and method == "GET":
+        return await _handle_gplaylist_get(query_str, headers)
+    if path == "/api/gplaylist/add" and method == "POST":
+        return await _handle_gplaylist_add(headers, body)
+    if path == "/api/gplaylist/play" and method == "POST":
+        return await _handle_gplaylist_play(headers, body)
+    if path == "/api/quests" and method == "GET":
+        return await _handle_quests_get(headers)
     if path == "/api/telemetry" and method == "GET":
         return await _handle_telemetry(headers)
     if path == "/api/telemetry/action" and method == "POST":

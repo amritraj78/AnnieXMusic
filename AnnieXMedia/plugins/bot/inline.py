@@ -5,11 +5,14 @@ from pyrogram.enums import ParseMode
 from pyrogram.types import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InlineQueryResultArticle,
     InlineQueryResultPhoto,
+    InputTextMessageContent,
 )
 from youtubesearchpython.aio import VideosSearch
 
 from AnnieXMedia.utils.inlinequery import answer
+import config
 from config import BANNED_USERS
 from AnnieXMedia import app
 
@@ -21,6 +24,54 @@ async def inline_query_handler(client, query):
     if text.strip() == "":
         try:
             await client.answer_inline_query(query.id, results=answer, cache_time=10)
+        except Exception:
+            return
+    elif text.startswith("challenge"):
+        from AnnieXMedia.core.webapp_api import GAME_LABELS
+        from AnnieXMedia.plugins.tools.webapp import _GAME_KEY_ALIASES
+
+        arg = text.split(None, 1)[1].strip() if " " in text else "beats"
+        g_key = _GAME_KEY_ALIASES.get(arg, "beats")
+        g_lbl = html.escape(GAME_LABELS.get(g_key, "Beat Tiles"))
+        bot_u = getattr(app, "username", None) or config.BOT_USERNAME
+        art = InlineQueryResultArticle(
+            id=f"chg_{g_key}",
+            title=f"⚔️ Challenge: {g_lbl}",
+            description="Send an interactive Neon Arcade battle invite!",
+            input_message_content=InputTextMessageContent(
+                f"⚔️ <b>ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ ᴄʜᴀʟʟᴇɴɢᴇ!</b>\n\n• <b>ɢᴀᴍᴇ :</b> <code>{g_lbl}</code>\n<i>ᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴀᴄᴄᴇᴘᴛ &amp; sᴇᴛ ᴀ ɴᴇᴡ #1 sᴄᴏʀᴇ!</i>",
+                parse_mode=ParseMode.HTML,
+            ),
+            reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton(f"🕹️ ᴘʟᴀʏ {g_lbl}", url=f"https://t.me/{bot_u}?start=game_{g_key}")]]
+            ),
+        )
+        try:
+            return await client.answer_inline_query(query.id, results=[art], cache_time=15)
+        except Exception:
+            return
+    elif text.startswith("radio"):
+        from AnnieXMedia.plugins.play.radio import _STATIONS
+
+        bot_u = getattr(app, "username", None) or config.BOT_USERNAME
+        arts = []
+        for skey, sdata in _STATIONS.items():
+            arts.append(
+                InlineQueryResultArticle(
+                    id=f"rad_{skey}",
+                    title=sdata["label"],
+                    description=f"Share Vibe Radio ({skey})",
+                    input_message_content=InputTextMessageContent(
+                        f"📻 <b>{sdata['label']}</b>\n\n<i>ʀᴜɴ <code>/radio {skey}</code> ɪɴ ᴀɴʏ ɢʀᴏᴜᴘ ᴠᴄ ᴛᴏ sᴛᴀʀᴛ ᴛʜɪs ᴠɪʙᴇ!</i>",
+                        parse_mode=ParseMode.HTML,
+                    ),
+                    reply_markup=InlineKeyboardMarkup(
+                        [[InlineKeyboardButton("🎵 ᴏᴘᴇɴ ᴍɪɴɪ ᴀᴘᴘ", url=f"https://t.me/{bot_u}?start=webapp")]]
+                    ),
+                )
+            )
+        try:
+            return await client.answer_inline_query(query.id, results=arts, cache_time=30)
         except Exception:
             return
     else:
@@ -63,16 +114,12 @@ async def inline_query_handler(client, query):
                 thumbnail = "https://telegra.ph/file/58afe55fee5ae99d6901b.jpg"
             published = item.get("publishedTime") or "Unknown"
             description = f"{views} | {duration} ᴍɪɴᴜᴛᴇs | {channel}  | {published}"
-            buttons = InlineKeyboardMarkup(
-                [
-                    [
-                        InlineKeyboardButton(
-                            text="ʏᴏᴜᴛᴜʙᴇ 🎄",
-                            url=link,
-                        )
-                    ],
-                ]
-            )
+            bot_u = getattr(app, "username", None) or config.BOT_USERNAME
+            vid = str(item.get("id") or "")
+            row_btns = [InlineKeyboardButton(text="ʏᴏᴜᴛᴜʙᴇ 🎄", url=link)]
+            if vid:
+                row_btns.insert(0, InlineKeyboardButton(text="▶ ᴘʟᴀʏ ɪɴ ʙᴏᴛ", url=f"https://t.me/{bot_u}?start=play_{vid}"))
+            buttons = InlineKeyboardMarkup([row_btns])
             searched_text = f"""
 ❄ <b>ᴛɪᴛʟᴇ :</b> <a href="{html.escape(link)}">{html.escape(title)}</a>
 

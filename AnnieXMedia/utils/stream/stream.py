@@ -10,6 +10,11 @@ from pyrogram.types import InlineKeyboardMarkup
 import config
 from AnnieXMedia import Carbon, YouTube, app
 from AnnieXMedia.core.call import StreamController
+from AnnieXMedia.core.party_sync import (
+    is_track_blocked_for_chat,
+    schedule_mirror_event,
+    schedule_quest_action,
+)
 from AnnieXMedia.misc import SUDOERS, db
 from AnnieXMedia.utils.database import add_active_video_chat, is_active_chat
 from AnnieXMedia.utils.exceptions import AssistantErr
@@ -236,6 +241,14 @@ async def stream(
         duration_min = result["duration_min"]
         thumbnail = result["thumb"]
 
+        blocked_kw = await is_track_blocked_for_chat(original_chat_id, title)
+        if blocked_kw and not is_privileged:
+            raise AssistantErr(f"🚫 ᴛʀᴀᴄᴋ ʙʟᴏᴄᴋᴇᴅ ʙʏ ɢʀᴏᴜᴘ ᴄʟᴇᴀɴ ғɪʟᴛᴇʀ (<code>{html.escape(blocked_kw)}</code>).")
+
+        merged_extra = dict(extra) if isinstance(extra, dict) else {}
+        if thumbnail:
+            merged_extra["thumb"] = thumbnail
+
         try:
             file_path, direct = await YouTube.download(
                 vidid, mystic, video=is_video, videoid=vidid, title=title
@@ -256,8 +269,9 @@ async def stream(
                 vidid,
                 user_id,
                 "video" if is_video else "audio",
-                extra=extra,
+                extra=merged_extra,
             )
+            schedule_quest_action(user_id, "play", user_name)
             position = max(len(db.get(chat_id) or []) - 1, 0)
             button = aq_markup(_, chat_id)
             await _safe_send_queued(
@@ -289,9 +303,12 @@ async def stream(
                 user_id,
                 "video" if is_video else "audio",
                 forceplay=forceplay,
-                extra=extra,
+                extra=merged_extra,
             )
-            img = await get_thumb(vidid)
+            schedule_quest_action(user_id, "play", user_name)
+            if db.get(chat_id):
+                schedule_mirror_event(chat_id, "play", db[chat_id][0])
+            img = await get_thumb(vidid, meta={"title": title, "duration": duration_min, "thumb": thumbnail})
             button = stream_markup(_, chat_id)
             stream_caption = _with_dedication(
                 _["stream_1"].format(

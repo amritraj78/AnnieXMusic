@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import unicodedata
-from typing import TYPE_CHECKING
+from typing import Optional, TYPE_CHECKING
 
 import aiofiles
 from youtubesearchpython.aio import VideosSearch
@@ -64,7 +65,7 @@ def _process_image(thumb_path: str, cache_path: str, title: str, views: str, is_
         with Image.open(thumb_path) as _src_img:
             base = _src_img.resize((1280, 720)).convert("RGBA")
         to_close.append(base)
-        blurred = base.filter(ImageFilter.BoxBlur(10))
+        blurred = base.resize((640, 360)).filter(ImageFilter.BoxBlur(6)).resize((1280, 720))
         to_close.append(blurred)
         bg = ImageEnhance.Brightness(blurred).enhance(0.6)
         to_close.append(bg)
@@ -114,8 +115,8 @@ def _process_image(thumb_path: str, cache_path: str, title: str, views: str, is_
             to_close.extend([ic, black_ic])
             bg.paste(black_ic, (ICONS_X, ICONS_Y), black_ic)
 
-        part_path = f"{cache_path}.part.png"
-        bg.save(part_path, "PNG")
+        part_path = f"{cache_path}.part.jpg"
+        bg.convert("RGB").save(part_path, "JPEG", quality=85, optimize=True)
         os.replace(part_path, cache_path)
     finally:
         for img in to_close:
@@ -140,10 +141,10 @@ def _clean_thumb_title(raw_title: str) -> str:
     return collapsed.title() if collapsed.isascii() else collapsed
 
 
-async def get_thumb(videoid: str) -> str:
+async def get_thumb(videoid: str, meta: Optional[dict] = None) -> str:
     safe_vid = sanitize_id_token(videoid, "track")
-    cache_p = safe_path_under(CACHE_DIR, f"{safe_vid}_v4.png")
-    thumb_p = safe_path_under(CACHE_DIR, f"thumb_{safe_vid}.png")
+    cache_p = safe_path_under(CACHE_DIR, f"{safe_vid}_v5.jpg")
+    thumb_p = safe_path_under(CACHE_DIR, f"thumb_{safe_vid}.jpg")
     if cache_p is None or thumb_p is None:
         return YOUTUBE_IMG_URL
     cache_path, thumb_path = str(cache_p), str(thumb_p)
@@ -151,25 +152,40 @@ async def get_thumb(videoid: str) -> str:
     if await asyncio.to_thread(os.path.exists, cache_path):
         return cache_path
 
-    # YouTube video data fetch
-    results = VideosSearch(f"https://www.youtube.com/watch?v={safe_vid}", limit=1)
-    try:
-        results_data = await asyncio.wait_for(results.next(), timeout=10.0)
-        result_items = (results_data or {}).get("result", []) if isinstance(results_data, dict) else []
-        if not result_items or not isinstance(result_items[0], dict):
-            return YOUTUBE_IMG_URL
-        data = result_items[0]
-        title = _clean_thumb_title(data.get("title", "Track"))
-        thumbs = data.get("thumbnails") or []
-        thumbnail = (
-            thumbs[0].get("url", YOUTUBE_IMG_URL)
-            if thumbs and isinstance(thumbs[0], dict)
-            else YOUTUBE_IMG_URL
-        )
-        duration = data.get("duration")
-        views = (data.get("viewCount") or {}).get("short", "Unknown Views")
-    except Exception:
-        return YOUTUBE_IMG_URL
+    # Use pre-resolved track metadata when passed to avoid redundant VideosSearch calls
+    title = ""
+    thumbnail = ""
+    duration = ""
+    views = "YouTube VC"
+    if isinstance(meta, dict):
+        title = _clean_thumb_title(str(meta.get("title") or "")) if meta.get("title") else ""
+        thumbnail = str(meta.get("thumb") or "").split("?")[0]
+        duration = str(meta.get("duration") or "")
+        if meta.get("views"):
+            views = str(meta.get("views"))
+
+    if not thumbnail or not title:
+        results = VideosSearch(f"https://www.youtube.com/watch?v={safe_vid}", limit=1)
+        try:
+            results_data = await asyncio.wait_for(results.next(), timeout=10.0)
+            result_items = (results_data or {}).get("result", []) if isinstance(results_data, dict) else []
+            if not result_items or not isinstance(result_items[0], dict):
+                return YOUTUBE_IMG_URL
+            data = result_items[0]
+            title = title or _clean_thumb_title(data.get("title", "Track"))
+            thumbs = data.get("thumbnails") or []
+            if not thumbnail:
+                thumbnail = (
+                    thumbs[0].get("url", YOUTUBE_IMG_URL)
+                    if thumbs and isinstance(thumbs[0], dict)
+                    else YOUTUBE_IMG_URL
+                )
+            duration = duration or data.get("duration")
+            views = (data.get("viewCount") or {}).get("short", "Unknown Views")
+        except Exception:
+            if not title:
+                return YOUTUBE_IMG_URL
+            thumbnail = thumbnail or f"https://img.youtube.com/vi/{safe_vid}/hqdefault.jpg"
 
     is_live = not duration or str(duration).strip().lower() in {"", "live", "live now"}
     duration_text = "Live" if is_live else duration or "Unknown Mins"
@@ -208,3 +224,80 @@ async def get_thumb(videoid: str) -> str:
         await asyncio.to_thread(_rm_thumb)
 
     return cache_path if os.path.exists(cache_path) else YOUTUBE_IMG_URL
+
+
+def _build_story_card_sync(
+    out_path: str, thumb_src: Optional[str], title: str, requester: str, duration: str, chat_title: str, deep_link: str
+) -> bool:
+    """Render a 720x1280 9:16 Velvet Aurora Story Card with embedded QR code."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    import qrcode
+
+    to_close = []
+    try:
+        canvas = Image.new("RGB", (720, 1280), (10, 8, 22))
+        to_close.append(canvas)
+        if thumb_src and os.path.isfile(thumb_src):
+            with Image.open(thumb_src) as src:
+                bg = src.convert("RGB").resize((720, 1280)).filter(ImageFilter.BoxBlur(14))
+                cover = src.convert("RGB").resize((540, 540))
+            to_close.extend([bg, cover])
+            dark = Image.new("RGB", (720, 1280), (9, 7, 20))
+            to_close.append(dark)
+            canvas = Image.blend(bg, dark, 0.62)
+            to_close.append(canvas)
+            canvas.paste(cover, (90, 210))
+
+        draw = ImageDraw.Draw(canvas)
+        draw.rounded_rectangle([(86, 206), (634, 754)], radius=24, outline=(255, 77, 148), width=4)
+        try:
+            f_title = ImageFont.truetype("AnnieXMedia/assets/thumb/font2.ttf", 36)
+            f_sub = ImageFont.truetype("AnnieXMedia/assets/thumb/font.ttf", 24)
+        except OSError:
+            f_title = f_sub = ImageFont.load_default()
+
+        draw.text((90, 80), f"NOW PLAYING IN {chat_title[:24].upper()}", fill=(0, 245, 212), font=f_sub)
+        draw.text((90, 790), trim_to_width(title, f_title, 540), fill=(255, 255, 255), font=f_title)
+        draw.text((90, 848), f"Requested by {requester[:26]} • {duration}", fill=(205, 196, 235), font=f_sub)
+        draw.rounded_rectangle([(90, 910), (630, 922)], radius=6, fill=(52, 42, 84))
+        draw.rounded_rectangle([(90, 910), (390, 922)], radius=6, fill=(255, 77, 148))
+
+        qr = qrcode.QRCode(box_size=5, border=2)
+        qr.add_data(deep_link)
+        qr.make(fit=True)
+        qr_img = qr.make_image(fill_color="black", back_color="white").convert("RGB").resize((176, 176))
+        to_close.append(qr_img)
+        canvas.paste(qr_img, (272, 985))
+        draw.text((195, 1182), "Scan to join AnnieXMusic VC", fill=(255, 184, 77), font=f_sub)
+
+        part = f"{out_path}.part.jpg"
+        canvas.save(part, "JPEG", quality=88, optimize=True)
+        os.replace(part, out_path)
+        return os.path.isfile(out_path)
+    finally:
+        for im in to_close:
+            with contextlib.suppress(Exception):
+                im.close()
+
+
+async def generate_story_card(track: dict, chat_title: str, deep_link: str) -> Optional[str]:
+    """Generate a temporary 9:16 portrait Neon Story Card for `/npcard`."""
+    vidid = sanitize_id_token(str((track or {}).get("vidid") or "story"), "story")
+    out_p = safe_path_under(CACHE_DIR, f"story_{vidid}.jpg")
+    if out_p is None:
+        return None
+    out_path = str(out_p)
+    thumb_src = await get_thumb(vidid, meta={"title": track.get("title"), "duration": track.get("dur")})
+    raw_src = thumb_src if (thumb_src and os.path.isfile(thumb_src)) else None
+    clean_req = " ".join(re.sub(r"<[^>]+>", "", str(track.get("by") or "Listener")).split())
+    ok = await asyncio.to_thread(
+        _build_story_card_sync,
+        out_path,
+        raw_src,
+        _clean_thumb_title(str(track.get("title") or "Unknown Track")),
+        clean_req,
+        str(track.get("dur") or "0:00"),
+        str(chat_title or "Voice Chat"),
+        deep_link,
+    )
+    return out_path if ok else None

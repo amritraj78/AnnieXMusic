@@ -291,6 +291,11 @@ async def queue_smart_autoplay_track(
                 low_t = cand_title.lower()
                 if any(w in low_t and w not in seed_low for w in _NOISE_WORDS):
                     continue
+                with contextlib.suppress(Exception):
+                    from AnnieXMedia.core.party_sync import is_track_blocked_for_chat
+
+                    if await is_track_blocked_for_chat(chat_id, cand_title):
+                        continue
                 dur_str = str(item.get("duration") or "").strip()
                 if not dur_str or dur_str.lower() == "none":
                     continue

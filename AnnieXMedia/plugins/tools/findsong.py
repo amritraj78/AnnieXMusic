@@ -8,15 +8,18 @@ import os
 import re
 import tempfile
 
+import aiohttp
 from pyrogram import filters
 from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardMarkup, Message
 from youtubesearchpython.aio import VideosSearch
 
 from AnnieXMedia import app
+from AnnieXMedia.core.http_pool import get_http_session
 from AnnieXMedia.utils.decorators.language import language
 from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.inline import track_markup
+import config
 from config import BANNED_USERS
 
 _CLEAN_FN_RE = re.compile(r"\.[a-z0-9]{2,5}$|[\[\]\(\)_]+", re.I)
@@ -46,16 +49,51 @@ async def _ffprobe_tags(path: str) -> str:
         return ""
 
 
-@app.on_message(filters.command(["findsong", "identify"]) & ~BANNED_USERS)
+async def _audd_recognize(sample_path: str) -> str:
+    """Optionally recognize hummed/recorded audio via AudD REST API if AUDD_API_TOKEN is set."""
+    token = str(getattr(config, "AUDD_API_TOKEN", None) or "").strip()
+    if not token or not os.path.isfile(sample_path):
+        return ""
+    clip_path = f"{sample_path}.clip.mp3"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-t", "10", "-i", sample_path, "-ac", "1", "-ar", "16000", "-b:a", "48k", clip_path,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+        await asyncio.wait_for(proc.communicate(), timeout=12.0)
+        target_f = clip_path if (os.path.isfile(clip_path) and os.path.getsize(clip_path) > 512) else sample_path
+        session = await get_http_session()
+        form = aiohttp.FormData()
+        form.add_field("api_token", token)
+        with open(target_f, "rb") as fp:
+            form.add_field("file", fp, filename="clip.mp3", content_type="audio/mpeg")
+            async with session.post("https://api.audd.io/", data=form, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                data = await resp.json(content_type=None)
+        res = (data or {}).get("result") if isinstance(data, dict) else None
+        if isinstance(res, dict) and res.get("title"):
+            artist = str(res.get("artist") or "").strip()
+            title = str(res.get("title") or "").strip()
+            return f"{artist} {title}".strip()
+    except Exception:
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            if os.path.exists(clip_path):
+                os.remove(clip_path)
+    return ""
+
+
+@app.on_message(filters.command(["findsong", "identify", "voiceplay"]) & ~BANNED_USERS)
 @capture_err
 @language
 async def cmd_findsong(_, message: Message, _lang):
-    """Identify a song from replied audio/video tags or lyric/query text and return Play buttons."""
+    """Identify a song from voice notes, audio/video tags, or lyric hints and return Play buttons."""
     query = message.text.split(None, 1)[1].strip() if len(message.command or []) > 1 else ""
     reply = message.reply_to_message
 
     if not query and reply:
         aud = getattr(reply, "audio", None)
+        voi = getattr(reply, "voice", None)
         vid = getattr(reply, "video", None)
         doc = getattr(reply, "document", None)
         if aud:
@@ -71,8 +109,8 @@ async def cmd_findsong(_, message: Message, _lang):
         elif doc and getattr(doc, "file_name", None):
             query = _CLEAN_FN_RE.sub(" ", str(doc.file_name)).strip()
 
-        if not query and (aud or vid or doc):
-            media_obj = aud or vid or doc
+        if not query and (aud or voi or vid or doc):
+            media_obj = aud or voi or vid or doc
             fsize = int(getattr(media_obj, "file_size", 0) or 0)
             if 0 < fsize <= 12 * 1024 * 1024:
                 with tempfile.TemporaryDirectory(prefix="fs_") as tmp:
@@ -82,6 +120,8 @@ async def cmd_findsong(_, message: Message, _lang):
                     )
                     if dl and os.path.isfile(dl):
                         query = await _ffprobe_tags(dl)
+                        if not query:
+                            query = await _audd_recognize(dl)
 
         if not query and getattr(reply, "text", None):
             query = str(reply.text).strip()[:100]

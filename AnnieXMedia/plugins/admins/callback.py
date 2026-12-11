@@ -285,6 +285,15 @@ async def vibe_and_charts_callback(_, callback: CallbackQuery):
         if not playing or not await is_active_chat(chat_id):
             return await callback.answer("🎵 ɴᴏ sᴏɴɢ ɪs ᴄᴜʀʀᴇɴᴛʟʏ ᴘʟᴀʏɪɴɢ.", show_alert=True)
         res = await toggle_track_vibe(chat_id, playing[0], callback.from_user.id)
+        if res.get("liked"):
+            with contextlib.suppress(Exception):
+                from AnnieXMedia.core.party_sync import schedule_quest_action
+
+                schedule_quest_action(
+                    callback.from_user.id,
+                    "vibe",
+                    callback.from_user.first_name or "Listener",
+                )
         lbl = "❤️ ᴠɪʙᴇᴅ!" if res["liked"] else "🤍 ᴠɪʙᴇ ʀᴇᴍᴏᴠᴇᴅ"
         return await callback.answer(
             f"{lbl} ({res['likes']} ᴠɪʙᴇs · {res['plays']} ᴘʟᴀʏs)",

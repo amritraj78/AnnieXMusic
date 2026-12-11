@@ -46,8 +46,11 @@ HELP_2 = """
 • /stop (/end) : ꜱᴛᴏᴘ ᴘʟᴀʏʙᴀᴄᴋ &amp; ᴄʟᴇᴀʀ ǫᴜᴇᴜᴇ.
 • /player | /queue : ᴠɪᴇᴡ ᴘʟᴀʏᴇʀ &amp; ǫᴜᴇᴜᴇ.
 • /vquality [ᴀᴜᴛᴏ | 480ᴘ | 720ᴘ] : ᴠᴄ ᴠɪᴅᴇᴏ ʀᴇꜱᴏʟᴜᴛɪᴏɴ.
+• /autolevel | /autotrim | /autodj : ʟᴏᴜᴅɴᴇꜱꜱ ʟᴇᴠᴇʟᴇʀ, ꜱɪʟᴇɴᴄᴇ ᴛʀɪᴍ &amp; ᴀɪ ᴅᴊ.
+• /cleanmode | /blockword | /welcomesong : ꜰɪʟᴛᴇʀ &amp; ᴡᴇʟᴄᴏᴍᴇ ɢʀᴇᴇᴛɪɴɢꜱ.
 • /fairqueue [ᴏɴ | ᴏꜰꜰ | 1-10] : ᴘᴇʀ-ᴜꜱᴇʀ ǫᴜᴇᴜᴇ ʟɪᴍɪᴛ.
 • /requestmode [ᴏɴ | ᴏꜰꜰ] : ᴀᴅᴍɪɴ ᴀᴘᴘʀᴏᴠᴀʟ ꜰᴏʀ ʀᴇǫᴜᴇꜱᴛꜱ.
+• /partytime &lt;+15ᴍ&gt; &lt;ꜱᴏɴɢ&gt; · /partylink &lt;ɪᴅ&gt; : ꜱᴄʜᴇᴅᴜʟᴇᴅ &amp; ᴍɪʀʀᴏʀ ᴘᴀʀᴛɪᴇꜱ.
 • /bass, /8d, /lofi, /vocal, /slowed, /nightcore, /normal (/resetfx) : ᴀᴜᴅɪᴏ ꜰx.
 • /volume (/vol) &lt;10-200&gt; : ᴠᴄ ᴠᴏʟᴜᴍᴇ.
 • /sleeptimer (/stimer) &lt;ᴍɪɴꜱ | ᴏꜰꜰ&gt; : ᴀᴜᴛᴏ-ꜱᴛᴏᴘ.
@@ -144,6 +147,8 @@ HELP_10 = """
 <b><u>ɢᴀᴍᴇꜱ &amp; 13-ɪɴ-1 ᴀʀᴄᴀᴅᴇ :</u></b>
 • /game (/arcade) · /challenge [ɢᴀᴍᴇ] : 13-ɪɴ-1 ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ &amp; ɢʀᴏᴜᴘ ʙᴀᴛᴛʟᴇ.
 • /quiz [ᴘᴀᴄᴋ | ʀᴏᴜɴᴅꜱ | ᴍᴇɴᴜ | ꜱᴛᴏᴘ] : ᴍᴜʟᴛɪ-ʀᴏᴜɴᴅ ᴍᴜꜱɪᴄ ǫᴜɪᴢ (+xᴘ).
+• /songbattle &lt;ꜱᴏɴɢ1&gt; vs &lt;ꜱᴏɴɢ2&gt; : ᴠᴏᴛᴇ ᴡʜɪᴄʜ ꜱᴏɴɢ ᴘʟᴀʏꜱ ɴᴇxᴛ (+xᴘ).
+• /quests : ᴅᴀɪʟʏ ᴍᴜꜱɪᴄ &amp; ᴀʀᴄᴀᴅᴇ ǫᴜᴇꜱᴛꜱ + ʀᴀʀᴇ ᴛɪᴛʟᴇꜱ.
 • /chess, /ludo, /ttt (/tictactoe) : ꜱᴛʀᴀᴛᴇɢʏ &amp; ʙᴏᴀʀᴅ ɢᴀᴍᴇꜱ.
 • /shooter, /tetris, /stack, /wordle : ᴀʀᴄᴀᴅᴇ &amp; ᴡᴏʀᴅ ɢᴀᴍᴇꜱ.
 • /rps [ʀᴇᴘʟʏ] : ʀᴏᴄᴋ-ᴘᴀᴘᴇʀ-ꜱᴄɪꜱꜱᴏʀꜱ ᴅᴜᴇʟ.
@@ -272,8 +277,10 @@ HELP_20 = """
 • /cplay | /cvplay | /cplayforce | /cvplayforce : ᴄʜᴀɴɴᴇʟ ᴠᴄ.
 • /dedicate [@ᴜꜱᴇʀ] &lt;ꜱᴏɴɢ&gt; [| &lt;ɴᴏᴛᴇ&gt;] : ᴅᴇᴅɪᴄᴀᴛᴇ ᴀ ᴛʀᴀᴄᴋ ɪɴ ᴠᴄ.
 • /radio [ʟᴏꜰɪ | ʀᴇᴛʀᴏ | ᴘʜᴏɴᴋ | ꜱᴀᴅ | ᴘᴀʀᴛʏ | ᴘᴜɴᴊᴀʙɪ] : ᴠɪʙᴇ ꜱᴛᴀᴛɪᴏɴꜱ.
+• /gadd · /gplaylist · /gplay · /gremove : ɢʀᴏᴜᴘ ꜱʜᴀʀᴇᴅ ᴘʟᴀʏʟɪꜱᴛ.
+• /ambient · /pomodoro · /npcard : ꜰᴏᴄᴜꜱ ꜱᴏᴜɴᴅꜱ, ᴛɪᴍᴇʀ &amp; ꜱᴛᴏʀʏ ᴄᴀʀᴅ.
 • /playmode (/mode) : ᴄᴏɴꜰɪɢᴜʀᴇ ᴅɪʀᴇᴄᴛ/ɪɴʟɪɴᴇ &amp; ᴀᴅᴍɪɴ ʀᴜʟᴇꜱ.
-• /findsong (/identify) [ʀᴇᴘʟʏ|ʜɪɴᴛ] : ᴍᴀᴛᴄʜ ᴛʀᴀᴄᴋ ᴛᴀɢꜱ/ʟʏʀɪᴄꜱ ᴡɪᴛʜ ᴘʟᴀʏ ʙᴜᴛᴛᴏɴꜱ.
+• /findsong (/voiceplay) [ʀᴇᴘʟʏ|ʜɪɴᴛ] : ɪᴅᴇɴᴛɪꜰʏ ꜰʀᴏᴍ ᴠᴏɪᴄᴇ/ᴀᴜᴅɪᴏ/ʜɪɴᴛꜱ.
 • /vibe (/like) · /toptracks (/charts) · /wrapped : ʟɪᴋᴇꜱ, ɢʀᴏᴜᴘ ʜɪᴛꜱ &amp; ᴍᴜꜱɪᴄ ᴡʀᴀᴘᴘᴇᴅ.
 • /importplaylist &lt;ᴜʀʟ&gt; · /playplaylist : ꜱᴀᴠᴇ &amp; ᴘʟᴀʏ ꜱᴘᴏᴛɪꜰʏ/ʏᴛ ʟɪʙʀᴀʀʏ.
 """

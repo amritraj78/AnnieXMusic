@@ -1,0 +1,179 @@
+# Authored By Certified Coders © 2025
+"""Live Group Song Battle (/songbattle): 2-track group poll whose winner auto-plays in VC + XP."""
+import asyncio
+import contextlib
+import html
+import random
+import time
+from typing import Any, Dict
+
+from pyrogram import filters
+from pyrogram.enums import ParseMode
+from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+
+from AnnieXMedia import YouTube, app
+from AnnieXMedia.core.assistant_helper import ensure_assistant_in_chat
+from AnnieXMedia.core.charts import update_arcade_profile
+from AnnieXMedia.core.party_sync import schedule_quest_action
+from AnnieXMedia.core.tasks import spawn_task
+from AnnieXMedia.core.track_cache import track_cachedb
+from AnnieXMedia.utils.database import get_cmode, get_lang
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
+from AnnieXMedia.utils.formatters import time_to_seconds
+from AnnieXMedia.utils.stream.stream import stream
+import config
+from config import BANNED_USERS
+from strings import get_string
+
+_ACTIVE_BATTLES: Dict[int, Dict[str, Any]] = {}
+_BATTLE_DURATION = 25.0
+
+
+def _battle_markup(bid: str, t1: str, t2: str, c1: int, c2: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(f"1️⃣ {t1[:22]} ({c1})", callback_data=f"sbattle|{bid}|0")],
+            [InlineKeyboardButton(f"2️⃣ {t2[:22]} ({c2})", callback_data=f"sbattle|{bid}|1")],
+        ]
+    )
+
+
+async def _pick_default_pair() -> tuple[str, str]:
+    docs = []
+    with contextlib.suppress(Exception):
+        async for d in track_cachedb.find({"mode": "audio"}).limit(20):
+            if d.get("vidid"):
+                docs.append(str(d["vidid"]))
+    if len(docs) >= 2:
+        a, b = random.sample(docs, 2)
+        return a, b
+    return random.sample(["Kesariya", "Tum Hi Ho", "Apna Bana Le", "Chaleya", "O Maahi", "Heeriye"], 2)
+
+
+async def _finish_battle(chat_id: int, bid: str, panel: Message) -> None:
+    await asyncio.sleep(_BATTLE_DURATION)
+    b = _ACTIVE_BATTLES.get(chat_id)
+    if not b or b.get("id") != bid:
+        return
+    _ACTIVE_BATTLES.pop(chat_id, None)
+
+    v0 = [uid for uid, choice in b["votes"].items() if choice == 0]
+    v1 = [uid for uid, choice in b["votes"].items() if choice == 1]
+    win_idx = 0 if len(v0) >= len(v1) else 1
+    winner = b["tracks"][win_idx]
+    win_voters = v0 if win_idx == 0 else v1
+
+    for uid in win_voters[:15]:
+        with contextlib.suppress(Exception):
+            await update_arcade_profile(uid, b["names"].get(uid, "Voter"), "battle", 30)
+            schedule_quest_action(uid, "quiz", b["names"].get(uid, "Voter"))
+
+    vc_cid = b["vc_chat_id"]
+    w_title = html.escape(str(winner.get("title") or "Track")[:52])
+    with contextlib.suppress(Exception):
+        await panel.edit_text(
+            f"🏆 <b>sᴏɴɢ ʙᴀᴛᴛʟᴇ ᴡɪɴɴᴇʀ!</b> (<code>{len(v0)} ᴠs {len(v1)}</code>)\n\n"
+            f"• <b>ᴡɪɴɴɪɴɢ ᴛʀᴀᴄᴋ :</b> <code>{w_title}</code>\n"
+            "• <i>ǫᴜᴇᴜɪɴɢ ɴᴏᴡ ɪɴ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ (+xᴘ ᴛᴏ ᴡɪɴɴɪɴɢ ᴠᴏᴛᴇʀs)!</i>",
+            parse_mode=ParseMode.HTML,
+        )
+
+    with contextlib.suppress(Exception):
+        ok_ass, _err = await ensure_assistant_in_chat(vc_cid)
+        if not ok_ass:
+            return
+        _ = get_string(await get_lang(chat_id))
+        await stream(
+            _,
+            panel,
+            b["starter_id"] or chat_id,
+            winner,
+            vc_cid,
+            "⚔️ Battle Winner",
+            chat_id,
+            video=False,
+            streamtype="youtube",
+            extra={"dedication": f"⚔️ Battle Winner ({len(win_voters)} votes)"},
+        )
+
+
+@app.on_message(filters.command(["songbattle", "battle"]) & filters.group & ~BANNED_USERS)
+@capture_err
+async def cmd_songbattle(_, message: Message):
+    """Start a 25s group poll between 2 tracks; winner plays automatically in VC."""
+    chat_id = message.chat.id
+    if chat_id in _ACTIVE_BATTLES:
+        return await message.reply_text("⚔️ <b>ᴀ sᴏɴɢ ʙᴀᴛᴛʟᴇ ɪs ᴀʟʀᴇᴀᴅʏ ʀᴜɴɴɪɴɢ ɪɴ ᴛʜɪs ɢʀᴏᴜᴘ!</b>", parse_mode=ParseMode.HTML)
+
+    raw = (message.text or "").split(None, 1)
+    body = raw[1].strip() if len(raw) > 1 else ""
+    if " vs " in body.lower():
+        parts = body.split(" vs ", 1) if " vs " in body else body.split(" VS ", 1)
+        q1, q2 = parts[0].strip(), parts[1].strip()
+    elif "|" in body:
+        q1, q2 = [x.strip() for x in body.split("|", 1)]
+    else:
+        q1, q2 = await _pick_default_pair()
+
+    prep = await message.reply_text("⚔️ <b>sᴇᴛᴛɪɴɢ ᴜᴘ sᴏɴɢ ʙᴀᴛᴛʟᴇ...</b>", parse_mode=ParseMode.HTML)
+    try:
+        (d1, _), (d2, _) = await asyncio.gather(YouTube.track(q1), YouTube.track(q2))
+    except Exception:
+        return await prep.edit_text(
+            "❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ʟᴏᴀᴅ ʙᴏᴛʜ sᴏɴɢs.</b>\n<i>ᴛʀʏ: /songbattle Kesariya vs Tum Hi Ho</i>",
+            parse_mode=ParseMode.HTML,
+        )
+
+    for d in (d1, d2):
+        if not d.get("duration_min") or time_to_seconds(d["duration_min"]) > config.DURATION_LIMIT:
+            return await prep.edit_text("⚠️ <b>ʙᴏᴛʜ ᴛʀᴀᴄᴋs ᴍᴜsᴛ ʙᴇ ɴᴏɴ-ʟɪᴠᴇ & ᴡɪᴛʜɪɴ ᴅᴜʀᴀᴛɪᴏɴ ʟɪᴍɪᴛ.</b>", parse_mode=ParseMode.HTML)
+
+    if len(_ACTIVE_BATTLES) >= 64:
+        _ACTIVE_BATTLES.pop(next(iter(_ACTIVE_BATTLES)), None)
+    vc_cid = await get_cmode(chat_id) or chat_id
+    bid = f"{int(time.time())}_{random.randint(10, 99)}"
+    t1 = str(d1.get("title") or q1)[:42]
+    t2 = str(d2.get("title") or q2)[:42]
+    _ACTIVE_BATTLES[chat_id] = {
+        "id": bid,
+        "tracks": [d1, d2],
+        "vc_chat_id": vc_cid,
+        "starter_id": message.from_user.id if message.from_user else 0,
+        "votes": {},
+        "names": {},
+    }
+    panel = await prep.edit_text(
+        f"⚔️ <b>ɢʀᴏᴜᴘ sᴏɴɢ ʙᴀᴛᴛʟᴇ!</b> (<code>25s</code>)\n\n"
+        f"• <b>1️⃣ :</b> <code>{html.escape(t1)}</code> (<code>{html.escape(str(d1['duration_min']))}</code>)\n"
+        f"• <b>2️⃣ :</b> <code>{html.escape(t2)}</code> (<code>{html.escape(str(d2['duration_min']))}</code>)\n\n"
+        "<i>ᴛᴀᴘ ᴛᴏ ᴠᴏᴛᴇ! ᴡɪɴɴᴇʀ ᴘʟᴀʏs ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ ɪɴ ᴠᴄ.</i>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_battle_markup(bid, t1, t2, 0, 0),
+    )
+    spawn_task(_finish_battle(chat_id, bid, panel), name=f"battle_{chat_id}")
+
+
+@app.on_callback_query(filters.regex(r"^sbattle\|") & ~BANNED_USERS)
+@capture_callback_err
+async def cb_songbattle(_, callback: CallbackQuery):
+    if not callback.from_user or not callback.message or not callback.message.chat:
+        return await callback.answer()
+    parts = (callback.data or "").split("|")
+    if len(parts) != 3:
+        return await callback.answer()
+    bid, raw_idx = parts[1], parts[2]
+    chat_id = callback.message.chat.id
+    b = _ACTIVE_BATTLES.get(chat_id)
+    if not b or b.get("id") != bid:
+        return await callback.answer("⏰ Battle already ended!", show_alert=True)
+    idx = 0 if raw_idx == "0" else 1
+    uid = callback.from_user.id
+    b["votes"][uid] = idx
+    b["names"][uid] = callback.from_user.first_name or "Voter"
+    c1 = sum(1 for v in b["votes"].values() if v == 0)
+    c2 = sum(1 for v in b["votes"].values() if v == 1)
+    t1 = str(b["tracks"][0].get("title") or "Song 1")[:42]
+    t2 = str(b["tracks"][1].get("title") or "Song 2")[:42]
+    await callback.answer(f"Voted #{idx + 1}!")
+    with contextlib.suppress(Exception):
+        await callback.edit_message_reply_markup(_battle_markup(bid, t1, t2, c1, c2))
