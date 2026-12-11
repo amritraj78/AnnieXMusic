@@ -48,6 +48,7 @@ HELP_2 = """
 • /vquality [ᴀᴜᴛᴏ | 480ᴘ | 720ᴘ] : ᴠᴄ ᴠɪᴅᴇᴏ ʀᴇꜱᴏʟᴜᴛɪᴏɴ.
 • /autolevel | /autotrim | /autodj : ʟᴏᴜᴅɴᴇꜱꜱ ʟᴇᴠᴇʟᴇʀ, ꜱɪʟᴇɴᴄᴇ ᴛʀɪᴍ &amp; ᴀɪ ᴅᴊ.
 • /cleanmode | /blockword | /welcomesong : ꜰɪʟᴛᴇʀ &amp; ᴡᴇʟᴄᴏᴍᴇ ɢʀᴇᴇᴛɪɴɢꜱ.
+• /cleanplayer [ᴏɴ | ᴏꜰꜰ] : ᴀᴜᴛᴏ-ᴄʟᴇᴀɴ ᴘʀᴇᴠɪᴏᴜꜱ ɴᴏᴡ-ᴘʟᴀʏɪɴɢ ᴄᴀʀᴅꜱ.
 • /fairqueue [ᴏɴ | ᴏꜰꜰ | 1-10] : ᴘᴇʀ-ᴜꜱᴇʀ ǫᴜᴇᴜᴇ ʟɪᴍɪᴛ.
 • /requestmode [ᴏɴ | ᴏꜰꜰ] : ᴀᴅᴍɪɴ ᴀᴘᴘʀᴏᴠᴀʟ ꜰᴏʀ ʀᴇǫᴜᴇꜱᴛꜱ.
 • /partytime &lt;+15ᴍ&gt; &lt;ꜱᴏɴɢ&gt; · /partylink &lt;ɪᴅ&gt; : ꜱᴄʜᴇᴅᴜʟᴇᴅ &amp; ᴍɪʀʀᴏʀ ᴘᴀʀᴛɪᴇꜱ.
@@ -148,6 +149,8 @@ HELP_10 = """
 • /game (/arcade) · /challenge [ɢᴀᴍᴇ] : 13-ɪɴ-1 ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ &amp; ɢʀᴏᴜᴘ ʙᴀᴛᴛʟᴇ.
 • /quiz [ᴘᴀᴄᴋ | ʀᴏᴜɴᴅꜱ | ᴍᴇɴᴜ | ꜱᴛᴏᴘ] : ᴍᴜʟᴛɪ-ʀᴏᴜɴᴅ ᴍᴜꜱɪᴄ ǫᴜɪᴢ (+xᴘ).
 • /songbattle &lt;ꜱᴏɴɢ1&gt; vs &lt;ꜱᴏɴɢ2&gt; : ᴠᴏᴛᴇ ᴡʜɪᴄʜ ꜱᴏɴɢ ᴘʟᴀʏꜱ ɴᴇxᴛ (+xᴘ).
+• /lyricquiz : ꜰɪɴɪꜱʜ-ᴛʜᴇ-ʟʏʀɪᴄ ᴛʀɪᴠɪᴀ (+xᴘ).
+• /twin [ʀᴇᴘʟʏ] · /djboard : ᴍᴜꜱɪᴄ ᴄᴏᴍᴘᴀᴛɪʙɪʟɪᴛʏ &amp; ɢʀᴏᴜᴘ ʜᴀʟʟ ᴏꜰ ꜰᴀᴍᴇ.
 • /quests : ᴅᴀɪʟʏ ᴍᴜꜱɪᴄ &amp; ᴀʀᴄᴀᴅᴇ ǫᴜᴇꜱᴛꜱ + ʀᴀʀᴇ ᴛɪᴛʟᴇꜱ.
 • /chess, /ludo, /ttt (/tictactoe) : ꜱᴛʀᴀᴛᴇɢʏ &amp; ʙᴏᴀʀᴅ ɢᴀᴍᴇꜱ.
 • /shooter, /tetris, /stack, /wordle : ᴀʀᴄᴀᴅᴇ &amp; ᴡᴏʀᴅ ɢᴀᴍᴇꜱ.
@@ -281,6 +284,7 @@ HELP_20 = """
 • /ambient · /pomodoro · /npcard : ꜰᴏᴄᴜꜱ ꜱᴏᴜɴᴅꜱ, ᴛɪᴍᴇʀ &amp; ꜱᴛᴏʀʏ ᴄᴀʀᴅ.
 • /playmode (/mode) : ᴄᴏɴꜰɪɢᴜʀᴇ ᴅɪʀᴇᴄᴛ/ɪɴʟɪɴᴇ &amp; ᴀᴅᴍɪɴ ʀᴜʟᴇꜱ.
 • /findsong (/voiceplay) [ʀᴇᴘʟʏ|ʜɪɴᴛ] : ɪᴅᴇɴᴛɪꜰʏ ꜰʀᴏᴍ ᴠᴏɪᴄᴇ/ᴀᴜᴅɪᴏ/ʜɪɴᴛꜱ.
+• /lyrics [ꜱᴏɴɢ] · /song &lt;ꜱᴏɴɢ&gt; · /artist &lt;ɴᴀᴍᴇ&gt; : ʟʏʀɪᴄꜱ, ᴅᴏᴡɴʟᴏᴀᴅꜱ &amp; ᴀʀᴛɪꜱᴛ ʜɪᴛꜱ.
 • /vibe (/like) · /toptracks (/charts) · /wrapped : ʟɪᴋᴇꜱ, ɢʀᴏᴜᴘ ʜɪᴛꜱ &amp; ᴍᴜꜱɪᴄ ᴡʀᴀᴘᴘᴇᴅ.
 • /importplaylist &lt;ᴜʀʟ&gt; · /playplaylist : ꜱᴀᴠᴇ &amp; ᴘʟᴀʏ ꜱᴘᴏᴛɪꜰʏ/ʏᴛ ʟɪʙʀᴀʀʏ.
 """

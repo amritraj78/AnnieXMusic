@@ -23,6 +23,7 @@ from AnnieXMedia.core.call import (
     resolve_track_source,
 )
 from AnnieXMedia.core.dir import prune_storage_cache
+from AnnieXMedia.core.lyrics_utils import _LYRICS_CACHE, fetch_lyrics_data
 from AnnieXMedia.core.mongo import mongodb
 from AnnieXMedia.core.prefetch import clean_song_title, schedule_prefetch_next
 from AnnieXMedia.core.self_heal import (
@@ -79,8 +80,6 @@ from config import BANNED_USERS, time_to_seconds
 from strings import get_string
 
 _YOUTUBE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{11}$")
-_LRC_LINE_RE = re.compile(r"^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$")
-_LYRICS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 playlistsdb = mongodb.user_playlists
 _RATE_BUCKETS: Dict[Tuple[Any, str], List[float]] = {}
 _CHAT_ACCESS_CACHE: Dict[Tuple[int, int], Tuple[float, Tuple[bool, bool, str]]] = {}
@@ -1056,75 +1055,12 @@ async def _handle_lyrics(query_str: str, headers: Dict[str, str]) -> Tuple[int, 
     raw_title = (params.get("title") or [""])[0].strip()
     if len(raw_title) < 2 or len(raw_title) > 150:
         return 400, {"error": "Provide a valid track title."}
-
-    cleaned = clean_song_title(raw_title)
-    cache_key = cleaned.lower()
-    now = time.time()
-    if cached := _LYRICS_CACHE.get(cache_key):
-        if now - cached[0] < 3600:
-            return 200, cached[1]
-        _LYRICS_CACHE.pop(cache_key, None)
-
-    bot_un = getattr(app, "username", None) or config.BOT_USERNAME
-    url = f"https://lrclib.net/api/search?q={quote(cleaned)}"
-    ok, status, _, body_bytes = await fetch_url_limited(
-        url,
-        max_bytes=512 * 1024,
-        timeout=6.0,
-        headers={"User-Agent": f"AnnieXMusic/2.0 (https://t.me/{bot_un})"},
-    )
-    if not ok or status >= 400 or not body_bytes:
-        return 200, {"ok": True, "found": False, "title": cleaned, "lines": [], "plain": ""}
-
     try:
-        items = json.loads(body_bytes.decode("utf-8", errors="ignore"))
-    except Exception:
-        items = []
+        target_sec = max(0, min(3600, int((params.get("dur") or ["0"])[0])))
+    except (TypeError, ValueError):
+        target_sec = 0
 
-    best = None
-    if isinstance(items, list):
-        best = next(
-            (it for it in items if isinstance(it, dict) and (it.get("syncedLyrics") or it.get("plainLyrics"))),
-            None,
-        )
-    if not best:
-        res = {"ok": True, "found": False, "title": cleaned, "lines": [], "plain": ""}
-        if len(_LYRICS_CACHE) >= 256:
-            _LYRICS_CACHE.pop(next(iter(_LYRICS_CACHE)), None)
-        _LYRICS_CACHE[cache_key] = (now, res)
-        return 200, res
-
-    synced_raw = str(best.get("syncedLyrics") or "")
-    lines: List[Dict[str, Any]] = []
-    for raw_ln in synced_raw.splitlines():
-        m = _LRC_LINE_RE.match(raw_ln.strip())
-        if not m:
-            continue
-        mins = int(m.group(1))
-        secs = int(m.group(2))
-        frac_str = m.group(3) or "0"
-        frac = int(frac_str) / (10 ** len(frac_str))
-        txt = m.group(4).strip()
-        if txt:
-            lines.append({"time_sec": round(mins * 60 + secs + frac, 2), "text": txt})
-
-    plain_raw = str(best.get("plainLyrics") or "").strip()
-    if not plain_raw and lines:
-        plain_raw = "\n".join(x["text"] for x in lines)
-
-    res = {
-        "ok": True,
-        "found": bool(lines or plain_raw),
-        "title": str(best.get("trackName") or cleaned),
-        "artist": str(best.get("artistName") or ""),
-        "synced": bool(lines),
-        "lines": lines[:200],
-        "plain": plain_raw[:6000],
-    }
-    if len(_LYRICS_CACHE) >= 256:
-        _LYRICS_CACHE.pop(next(iter(_LYRICS_CACHE)), None)
-    _LYRICS_CACHE[cache_key] = (now, res)
-    return 200, res
+    return 200, await fetch_lyrics_data(raw_title, target_sec=target_sec)
 
 
 async def _handle_playlists_get(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:

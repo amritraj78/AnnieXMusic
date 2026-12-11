@@ -15,10 +15,12 @@ from AnnieXMedia.utils.database import (
     is_autolevel,
     is_autotrim,
     is_clean_mode,
+    is_clean_player,
     is_welcome_song,
     set_autodj,
     set_blocked_words,
     set_clean_mode,
+    set_clean_player,
     set_welcome_song,
 )
 from AnnieXMedia.utils.decorators import AdminRightsCheck
@@ -154,6 +156,22 @@ async def cmd_welcomesong(cli, message: Message, _, chat_id: int):
         desc="ɢʀᴇᴇᴛs ɴᴇᴡ ᴍᴇᴍʙᴇʀs ᴡʜᴇɴ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ɪs ʟɪᴠᴇ.",
         getter=is_welcome_song,
         setter=set_welcome_song,
+    )
+
+
+@app.on_message(filters.command(["cleanplayer", "singlecard"]) & filters.group & ~BANNED_USERS)
+@capture_err
+@AdminRightsCheck
+async def cmd_cleanplayer(cli, message: Message, _, chat_id: int):
+    """Toggle auto-deleting previous Now Playing cards to keep group chat clean."""
+    await _toggle_setting(
+        message,
+        message.chat.id,
+        _,
+        title="ᴄʟᴇᴀɴ ᴄʜᴀᴛ ᴘʟᴀʏᴇʀ",
+        desc="ᴀᴜᴛᴏ-ᴅᴇʟᴇᴛᴇs ᴏʟᴅ ɴᴏᴡ-ᴘʟᴀʏɪɴɢ ᴄᴀʀᴅs ᴡʜᴇɴ sᴏɴɢs ᴄʜᴀɴɢᴇ.",
+        getter=is_clean_player,
+        setter=set_clean_player,
     )
 
 

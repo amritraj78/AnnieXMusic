@@ -312,6 +312,10 @@ async def send_now_playing_card(
     if run is not None:
         track["mystic"] = run
         track["markup"] = card_kind
+        with contextlib.suppress(Exception):
+            from AnnieXMedia.core.party_sync import register_and_clean_previous_card
+
+            spawn_task(register_and_clean_previous_card(target_chat_id, run), name=f"clean_np_{target_chat_id}")
     return run
 
 

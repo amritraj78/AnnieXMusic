@@ -1107,7 +1107,8 @@ async function loadLyrics(title) {
   bodyEl.innerHTML = '<div class="empty">Searching lyrics…</div>';
   metaEl.textContent = title;
   try {
-    const data = await api("/api/lyrics?title=" + encodeURIComponent(title));
+    const durParam = state.localTotal > 0 ? ("&dur=" + Math.round(state.localTotal)) : "";
+    const data = await api("/api/lyrics?title=" + encodeURIComponent(title) + durParam);
     state.lyricsData = data;
     if (!data.found) {
       bodyEl.innerHTML = '<div class="empty">Lyrics not available for this track.</div>';

@@ -31,7 +31,19 @@ async def timer():
                     cur_played = int(playing[0].get("played") or 0)
                     if cur_played >= duration:
                         continue
-                    played = cur_played + 1
+                    last_written = playing[0].get("_seeker_last_int")
+                    if last_written is not None and cur_played != last_written:
+                        cur_f = float(cur_played)
+                    else:
+                        cur_f = float(playing[0].get("_played_f", cur_played))
+                    try:
+                        spd = max(0.5, min(2.0, float(playing[0].get("speed") or 1.0)))
+                    except (TypeError, ValueError):
+                        spd = 1.0
+                    next_f = min(float(duration), cur_f + spd)
+                    played = int(next_f)
+                    playing[0]["_played_f"] = next_f
+                    playing[0]["_seeker_last_int"] = played
                     playing[0]["played"] = played
                     remaining = duration - played
                     if 0 < remaining <= 22 and len(playing) >= 2:

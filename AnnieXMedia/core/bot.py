@@ -42,6 +42,10 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("queue", "Show queued tracks"),
     BotCommand("lyrics", "Fetch song lyrics"),
     BotCommand("song", "Download audio or video song"),
+    BotCommand("artist", "Browse artist top hits"),
+    BotCommand("twin", "Check music taste compatibility"),
+    BotCommand("lyricquiz", "Finish-the-lyric trivia game"),
+    BotCommand("djboard", "Group Top DJs & Hall of Fame"),
     BotCommand("findsong", "Identify song from audio/text"),
     BotCommand("vibe", "Like / vibe current VC track"),
     BotCommand("toptracks", "View group top hit charts"),
@@ -93,6 +97,7 @@ _ADMIN_BOT_COMMANDS = [
     BotCommand("autotrim", "Trim leading dead silence in VC"),
     BotCommand("autodj", "Enable AI DJ voice transitions"),
     BotCommand("cleanmode", "Filter spam/earrape tracks in VC"),
+    BotCommand("cleanplayer", "Auto-delete previous Now Playing card"),
     BotCommand("partytime", "Schedule group listening party"),
     BotCommand("partylink", "Mirror playback with another group"),
 ]

@@ -12,9 +12,11 @@ from AnnieXMedia import Carbon, YouTube, app
 from AnnieXMedia.core.call import StreamController
 from AnnieXMedia.core.party_sync import (
     is_track_blocked_for_chat,
+    register_and_clean_previous_card,
     schedule_mirror_event,
     schedule_quest_action,
 )
+from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.misc import SUDOERS, db
 from AnnieXMedia.utils.database import add_active_video_chat, is_active_chat
 from AnnieXMedia.utils.exceptions import AssistantErr
@@ -35,19 +37,23 @@ async def _send_now_playing(
     """Send photo Now Playing card with automatic text fallback if media upload fails."""
     markup = InlineKeyboardMarkup(buttons)
     try:
-        return await app.send_photo(
+        msg = await app.send_photo(
             original_chat_id,
             photo=photo,
             caption=caption,
             reply_markup=markup,
         )
+        spawn_task(register_and_clean_previous_card(original_chat_id, msg), name=f"clean_np_{original_chat_id}")
+        return msg
     except Exception:
         with contextlib.suppress(Exception):
-            return await app.send_message(
+            msg = await app.send_message(
                 original_chat_id,
                 text=caption,
                 reply_markup=markup,
             )
+            spawn_task(register_and_clean_previous_card(original_chat_id, msg), name=f"clean_np_{original_chat_id}")
+            return msg
     return None
 
 

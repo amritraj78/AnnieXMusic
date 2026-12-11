@@ -62,6 +62,7 @@ cleanmode_cache = {}
 blockedwords_cache = {}
 autodj_cache = {}
 welcomesong_cache = {}
+cleanplay_cache = {}
 _autoupdate_cache = None
 _AUTOUPDATE_KEY = "autoupdate_flag"
 _autoend_cache: Optional[bool] = None
@@ -574,6 +575,17 @@ async def is_welcome_song(chat_id: int) -> bool:
 async def set_welcome_song(chat_id: int, enabled: bool) -> bool:
     val = bool(enabled)
     await _set_chat_pref(chat_id, welcomesong_cache, "welcome_song", val)
+    return val
+
+
+async def is_clean_player(chat_id: int) -> bool:
+    """Return True if old Now Playing cards are automatically cleaned when tracks change."""
+    return bool(await _get_chat_pref(chat_id, cleanplay_cache, "clean_player", False))
+
+
+async def set_clean_player(chat_id: int, enabled: bool) -> bool:
+    val = bool(enabled)
+    await _set_chat_pref(chat_id, cleanplay_cache, "clean_player", val)
     return val
 
 

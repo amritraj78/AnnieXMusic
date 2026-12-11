@@ -1290,6 +1290,7 @@ def _trim_all_runtime_caches(
         "blockedwords_cache",
         "autodj_cache",
         "welcomesong_cache",
+        "cleanplay_cache",
     ):
         obj = getattr(udb, d_name, None)
         if isinstance(obj, dict):
@@ -1350,12 +1351,15 @@ def _trim_all_runtime_caches(
         from AnnieXMedia.core import party_sync
         from AnnieXMedia.plugins.admins.djmode import prune_pending_requests
         from AnnieXMedia.plugins.admins.voteskip import _VOTESKIP_STATE
+        from AnnieXMedia.plugins.tools.social import _ACTIVE_LYRIC_QUIZ
         from AnnieXMedia.plugins.tools.songbattle import _ACTIVE_BATTLES
 
         trimmed += _trim_dict_to(_VOTESKIP_STATE, 512 if aggressive else 1024, protected_keys=active_set)
         trimmed += _trim_dict_to(_ACTIVE_BATTLES, 64, protected_keys=active_set)
+        trimmed += _trim_dict_to(_ACTIVE_LYRIC_QUIZ, 64, protected_keys=active_set)
         trimmed += _trim_dict_to(party_sync._WELCOME_COOLDOWN, 256, protected_keys=active_set)
         trimmed += _trim_dict_to(party_sync._AUTODJ_COUNTERS, 256, protected_keys=active_set)
+        trimmed += _trim_dict_to(party_sync._LAST_PLAYER_MSG, 512 if aggressive else 1024, protected_keys=active_set)
         trimmed += prune_pending_requests()
     with contextlib.suppress(Exception):
         from AnnieXMedia.core.webapp_api import _LYRICS_CACHE, _PLAY_LOCKS, _RATE_BUCKETS, _CHAT_ACCESS_CACHE

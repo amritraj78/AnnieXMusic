@@ -44,6 +44,7 @@ _MIRROR_RUNNING: Set[int] = set()
 # ── Welcome music cooldown (chat_id -> monotonic timestamp) ──
 _WELCOME_COOLDOWN: Dict[int, float] = {}
 _AUTODJ_COUNTERS: Dict[int, int] = {}
+_LAST_PLAYER_MSG: Dict[int, int] = {}
 
 QUEST_GOALS = {
     "play": {"label": "🎵 Play Tracks", "target": 3, "xp": 30},
@@ -427,3 +428,22 @@ async def maybe_queue_autodj_bump(chat_id: int, next_title: str, requester: str)
 
         with contextlib.suppress(Exception):
             await app.send_voice(chat_id, voice=clip, caption=f"🎙️ <b>ᴀɪ ᴅᴊ :</b> <i>ɴᴏᴡ sᴘɪɴɴɪɴɢ {html.escape(clean_t)}</i>")
+
+
+async def register_and_clean_previous_card(chat_id: int, new_msg) -> None:
+    """When /cleanplayer is enabled, delete previous Now Playing bot message cleanly."""
+    new_id = getattr(new_msg, "id", None)
+    if not new_id:
+        return
+    prev_id = _LAST_PLAYER_MSG.get(chat_id)
+    if len(_LAST_PLAYER_MSG) > 1024:
+        _LAST_PLAYER_MSG.clear()
+    _LAST_PLAYER_MSG[chat_id] = int(new_id)
+    if prev_id and prev_id != int(new_id):
+        from AnnieXMedia.utils.database import is_clean_player
+
+        if await is_clean_player(chat_id):
+            from AnnieXMedia import app
+
+            with contextlib.suppress(Exception):
+                await app.delete_messages(chat_id, prev_id)
