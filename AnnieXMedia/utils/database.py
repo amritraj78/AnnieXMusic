@@ -34,6 +34,7 @@ playtypedb = mongodb.playtypedb
 skipdb = mongodb.skipmode
 sudoersdb = mongodb.sudoers
 usersdb = mongodb.tgusersdb
+chatprefsdb = mongodb.chatprefs
 
 
 active = []
@@ -52,6 +53,9 @@ pause = {}
 playmode = {}
 playtype = {}
 skipmode = {}
+vquality_cache = {}
+fairqueue_cache = {}
+requestmode_cache = {}
 _autoupdate_cache = None
 _AUTOUPDATE_KEY = "autoupdate_flag"
 _autoend_cache: Optional[bool] = None
@@ -425,6 +429,78 @@ async def get_247_count() -> int:
         return await mode_247db.count_documents({"enabled": True})
     except Exception:
         return sum(1 for v in mode_247.values() if v)
+
+
+async def _get_chat_pref(chat_id: int, cache: dict, field: str, default):
+    if chat_id in cache:
+        return cache[chat_id]
+    try:
+        doc = await chatprefsdb.find_one({"chat_id": chat_id})
+    except Exception as exc:
+        _db_heal(exc, f"get_{field}")
+        return default
+    val = doc.get(field, default) if isinstance(doc, dict) else default
+    if val is None:
+        val = default
+    if len(cache) > 2048:
+        cache.clear()
+    cache[chat_id] = val
+    return val
+
+
+async def _set_chat_pref(chat_id: int, cache: dict, field: str, value) -> None:
+    if len(cache) > 2048:
+        cache.clear()
+    cache[chat_id] = value
+    try:
+        await chatprefsdb.update_one(
+            {"chat_id": chat_id}, {"$set": {field: value}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, f"set_{field}")
+
+
+async def get_video_quality(chat_id: int) -> str:
+    """Return configured per-chat VC video quality: 'auto', '480p', or '720p'."""
+    val = str(await _get_chat_pref(chat_id, vquality_cache, "vquality", "auto")).lower()
+    return val if val in ("auto", "480p", "720p") else "auto"
+
+
+async def set_video_quality(chat_id: int, mode: str) -> str:
+    clean = str(mode or "auto").strip().lower()
+    if clean not in ("auto", "480p", "720p"):
+        clean = "auto"
+    await _set_chat_pref(chat_id, vquality_cache, "vquality", clean)
+    return clean
+
+
+async def get_fairqueue_limit(chat_id: int) -> int:
+    """Return max upcoming queued tracks per non-admin user (0 = disabled)."""
+    try:
+        val = int(await _get_chat_pref(chat_id, fairqueue_cache, "fairqueue_limit", 0))
+    except (TypeError, ValueError):
+        val = 0
+    return max(0, min(10, val))
+
+
+async def set_fairqueue_limit(chat_id: int, limit: int) -> int:
+    try:
+        val = max(0, min(10, int(limit)))
+    except (TypeError, ValueError):
+        val = 0
+    await _set_chat_pref(chat_id, fairqueue_cache, "fairqueue_limit", val)
+    return val
+
+
+async def is_request_mode(chat_id: int) -> bool:
+    """Return True if non-admin song requests require admin approval in chat."""
+    return bool(await _get_chat_pref(chat_id, requestmode_cache, "request_mode", False))
+
+
+async def set_request_mode(chat_id: int, enabled: bool) -> bool:
+    val = bool(enabled)
+    await _set_chat_pref(chat_id, requestmode_cache, "request_mode", val)
+    return val
 
 
 async def get_loop(chat_id: int) -> int:

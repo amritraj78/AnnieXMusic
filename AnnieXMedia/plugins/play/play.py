@@ -15,6 +15,7 @@ import config
 from config import AYU, BANNED_USERS, lyrical
 from AnnieXMedia import Apple, Resso, SoundCloud, Spotify, Telegram, YouTube, app
 from AnnieXMedia.core.security import redact_secrets
+from AnnieXMedia.plugins.admins.djmode import maybe_submit_dj_request
 from AnnieXMedia.utils import time_to_seconds
 from AnnieXMedia.utils.channelplay import get_channeplayCB
 from AnnieXMedia.utils.decorators.language import languageCB
@@ -479,6 +480,24 @@ async def play_command(
                     _["play_13"],
                     reply_markup=InlineKeyboardMarkup(buttons),
                 )
+
+        if not plist_type and not fplay:
+            req_id = await maybe_submit_dj_request(
+                vc_chat_id=chat_id,
+                original_chat_id=message.chat.id,
+                user_id=user_id,
+                user_name=user_name,
+                details=details,
+                streamtype=internal_type,
+                video=bool(video),
+                spotify=bool(spotify),
+            )
+            if req_id:
+                await mystic.edit_text(
+                    "🎛️ <b>ᴅᴊ ʀᴇǫᴜᴇsᴛ sᴜʙᴍɪᴛᴛᴇᴅ!</b>\n<i>ᴡᴀɪᴛɪɴɢ ғᴏʀ ᴀɴ ᴀᴅᴍɪɴ ᴛᴏ ✅ ᴀᴘᴘʀᴏᴠᴇ ɪɴ ᴄʜᴀᴛ.</i>",
+                    parse_mode=ParseMode.HTML,
+                )
+                return
 
         try:
             await stream(

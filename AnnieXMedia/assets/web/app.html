@@ -274,11 +274,14 @@
     </div>
     <div class="card">
       <div class="sec-head">
-        <div class="sec-title">Up Next Queue</div>
+        <div class="sec-title">Up Next Queue <span id="queueDurTotal" style="color:var(--accent2);font-weight:700;"></span></div>
         <div class="q-acts" id="qHeadActs" style="display:none;">
           <button class="q-mini" onclick="sendControl('shuffle')">🔀 Shuffle</button>
           <button class="q-mini" onclick="sendControl('clear_queue')">🗑 Clear</button>
         </div>
+      </div>
+      <div id="queueFilterWrap" class="input-row" style="display:none;margin-bottom:8px;">
+        <input id="queueFilterInput" placeholder="🔍 Filter upcoming queue tracks..." oninput="renderQueueList()">
       </div>
       <div id="queueList"><div class="empty">Queue is empty. Search a song in the Search tab!</div></div>
     </div>
@@ -294,16 +297,28 @@
       <div class="input-row">
         <input id="manualChatId" placeholder="Group ID (e.g. -1004478038866) or @groupusername">
       </div>
+      <div class="input-row">
+        <input id="dedicateInput" placeholder="💝 Optional dedication note (e.g. For @friend — Happy Bday!)">
+      </div>
       <div class="sec-title" style="margin-top:8px;">Search Song / YouTube URL</div>
       <div class="input-row">
         <input id="searchInput" placeholder="Type song name (e.g. Tum Hi Ho, Dilbar)...">
         <button class="primary" style="width:92px;" onclick="runSearch()">Search</button>
       </div>
-      <div class="chips">
+      <div class="chips" style="margin-bottom:7px;">
         <span class="chip" onclick="quickSearch('Arijit Singh Hits')">Arijit Hits</span>
         <span class="chip" onclick="quickSearch('Punjabi Latest Songs')">Punjabi</span>
         <span class="chip" onclick="quickSearch('Lofi Hindi Chill')">Lofi</span>
         <span class="chip" onclick="quickSearch('Alan Walker Faded')">EDM</span>
+      </div>
+      <div class="chips" style="margin-bottom:8px;">
+        <span style="font-size:0.7rem;color:var(--accent2);align-self:center;font-weight:700;">📻 Radio:</span>
+        <span class="chip" onclick="tuneRadio('lofi', this)">🎧 Lo-Fi</span>
+        <span class="chip" onclick="tuneRadio('retro', this)">🎬 90s Hindi</span>
+        <span class="chip" onclick="tuneRadio('phonk', this)">🏋️ Phonk</span>
+        <span class="chip" onclick="tuneRadio('sad', this)">💔 Sad</span>
+        <span class="chip" onclick="tuneRadio('party', this)">🔥 Party</span>
+        <span class="chip" onclick="tuneRadio('punjabi', this)">🥃 Punjabi</span>
       </div>
       <div id="recentSearchRow" class="chips" style="display:none;margin-top:4px;"></div>
       <div id="searchResults"><div class="empty">Search any song to stream directly into your Voice Chat.</div></div>
@@ -668,9 +683,14 @@ function renderOverview(data) {
 
   const chipsEl = document.getElementById("sessionChips");
   const qHeadActs = document.getElementById("qHeadActs");
+  const qDurTot = document.getElementById("queueDurTotal");
+  const qFilterWrap = document.getElementById("queueFilterWrap");
   if (!state.sessions.length) {
+    state.activeSession = null;
     chipsEl.innerHTML = "";
     if (qHeadActs) qHeadActs.style.display = "none";
+    if (qDurTot) qDurTot.textContent = "";
+    if (qFilterWrap) qFilterWrap.style.display = "none";
     if (state.lyricsOpen) toggleLyrics(false);
     document.getElementById("playerArea").innerHTML =
       `<div class="empty">${data.authenticated ? "No active Voice Chats visible for your account right now. Use the Play tab to start a song!" : "Open via Telegram bot Menu Button to view & control Voice Chats."}</div>`;
@@ -683,9 +703,12 @@ function renderOverview(data) {
   ).join("");
 
   const cur = state.sessions.find(s => s.chat_id === state.selectedChatId);
+  state.activeSession = cur || null;
   if (!cur || !cur.active || !cur.current) {
     state.localPlaying = false; state.localPlayed = 0; state.localTotal = 0;
     if (qHeadActs) qHeadActs.style.display = "none";
+    if (qDurTot) qDurTot.textContent = "";
+    if (qFilterWrap) qFilterWrap.style.display = "none";
     if (state.lyricsOpen) toggleLyrics(false);
     const idleBtn = cur && cur.can_control
       ? `<div style="margin-top:10px;"><button class="${cur.is_247 ? "cyan" : ""}" onclick="sendControl('247')">🌙 24/7 Mode: ${cur.is_247 ? "ON" : "OFF"}</button></div>`
@@ -715,8 +738,11 @@ function renderOverview(data) {
       <div class="np-meta">
         <div class="np-title">${esc(t.title)}</div>
         <div class="np-sub">${esc(t.by || "User")} • ${esc(t.streamtype.toUpperCase())}</div>
+        ${t.dedication ? `<div class="np-sub" style="color:var(--gold);">💝 Dedicated: ${esc(t.dedication)}</div>` : ""}
         <span class="badge ${cur.playing ? "" : "paused"}">${cur.playing ? "▶ Playing" : "⏸ Paused"}</span>
         ${cur.loop ? `<span class="badge" style="margin-left:5px;">🔁 Loop ${cur.loop}</span>` : ""}
+        ${cur.fairqueue > 0 ? `<span class="badge" style="margin-left:5px;">🎚️ Fair ${cur.fairqueue}</span>` : ""}
+        ${cur.request_mode ? `<span class="badge" style="margin-left:5px;">🎛️ DJ Gate</span>` : ""}
       </div>
     </div>
     <div class="seek-wrap">
@@ -759,10 +785,16 @@ function renderOverview(data) {
           `<span class="chip ${Math.abs((cur.speed || 1.0) - sp) < 0.05 ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('speed',${sp})"` : ""}>${sp}x</span>`
         ).join("")}
       </div>
-      <div class="chips" style="margin-bottom:0;">
+      <div class="chips" style="margin-bottom:4px;">
         <span style="font-size:0.72rem;color:var(--muted);align-self:center;">⏳ Sleep:</span>
         ${[[0,"Off"],[15,"15m"],[30,"30m"],[60,"60m"]].map(([m,lbl]) =>
           `<span class="chip ${m === 0 && !cur.sleep_sec ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('sleep',${m})"` : ""}>${lbl}</span>`
+        ).join("")}
+      </div>
+      <div class="chips" style="margin-bottom:0;">
+        <span style="font-size:0.72rem;color:var(--muted);align-self:center;">🎬 Video:</span>
+        ${[["auto","Auto"],["480p","480p ⚡"],["720p","720p HD"]].map(([vq,lbl]) =>
+          `<span class="chip ${(cur.vquality || "auto") === vq ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('vquality','${vq}')"` : ""}>${lbl}</span>`
         ).join("")}
       </div>
     </div>
@@ -774,26 +806,50 @@ function renderOverview(data) {
   }
   syncLyricsHighlight();
 
+  if (qDurTot) {
+    qDurTot.textContent = (cur.queue && cur.queue.length && cur.queue_total_sec > 0)
+      ? `(${cur.queue.length} • ⏱ ${fmtSec(cur.queue_total_sec)})`
+      : (cur.queue && cur.queue.length ? `(${cur.queue.length})` : "");
+  }
+  renderQueueList();
+}
+
+function renderQueueList() {
+  const cur = state.activeSession;
   const qEl = document.getElementById("queueList");
-  if (qHeadActs) qHeadActs.style.display = (cur.queue && cur.queue.length && cur.can_control) ? "flex" : "none";
-  if (!cur.queue || !cur.queue.length) {
-    qEl.innerHTML = `<div class="empty">${cur.autoplay ? "Queue empty — Smart Autoplay Radio will pick the next song!" : "No upcoming tracks queued."}</div>`;
-  } else {
-    qEl.innerHTML = cur.queue.map((item, i) => `
+  const qHeadActs = document.getElementById("qHeadActs");
+  const qFilterWrap = document.getElementById("queueFilterWrap");
+  if (!cur || !cur.queue || !cur.queue.length) {
+    if (qHeadActs) qHeadActs.style.display = "none";
+    if (qFilterWrap) qFilterWrap.style.display = "none";
+    qEl.innerHTML = `<div class="empty">${cur && cur.autoplay ? "Queue empty — Smart Autoplay Radio will pick the next song!" : "No upcoming tracks queued."}</div>`;
+    return;
+  }
+  if (qHeadActs) qHeadActs.style.display = cur.can_control ? "flex" : "none";
+  if (qFilterWrap) qFilterWrap.style.display = cur.queue.length >= 3 ? "flex" : "none";
+  const fq = ((document.getElementById("queueFilterInput") || {}).value || "").trim().toLowerCase();
+  const indexed = cur.queue.map((item, idx) => ({ item, origPos: idx + 1 }))
+    .filter(({ item }) => !fq || (item.title || "").toLowerCase().includes(fq) || (item.by || "").toLowerCase().includes(fq));
+  if (!indexed.length) {
+    qEl.innerHTML = '<div class="empty">No queued tracks match that filter.</div>';
+    return;
+  }
+  qEl.innerHTML = indexed.map(({ item, origPos }) => {
+    const i = origPos - 1;
+    return `
       <div class="q-item">
-        <div class="q-item-title">${i + 1}. ${esc(item.title)} <span style="color:var(--muted);font-size:0.71rem;">· ${esc(item.by || "User")}</span></div>
+        <div class="q-item-title">${origPos}. ${esc(item.title)} <span style="color:var(--muted);font-size:0.71rem;">· ${esc(item.by || "User")}</span></div>
         <div class="q-acts">
           <span style="color:var(--muted);font-size:0.75rem;">${esc(item.duration)}</span>
           ${cur.can_control ? `
-            ${i > 0 ? `<button class="q-mini" title="Move Up" onclick="sendControl('move_up', ${i + 1})">↑</button>` : ""}
-            ${i < cur.queue.length - 1 ? `<button class="q-mini" title="Move Down" onclick="sendControl('move_down', ${i + 1})">↓</button>` : ""}
-            ${i > 0 ? `<button class="q-mini" title="Play Next" onclick="sendControl('move_top', ${i + 1})">⏫</button>` : ""}
-            <button class="q-mini" title="Remove" onclick="sendControl('remove', ${i + 1})">✕</button>
+            ${i > 0 ? `<button class="q-mini" title="Move Up" onclick="sendControl('move_up', ${origPos})">↑</button>` : ""}
+            ${i < cur.queue.length - 1 ? `<button class="q-mini" title="Move Down" onclick="sendControl('move_down', ${origPos})">↓</button>` : ""}
+            ${i > 0 ? `<button class="q-mini" title="Play Next" onclick="sendControl('move_top', ${origPos})">⏫</button>` : ""}
+            <button class="q-mini" title="Remove" onclick="sendControl('remove', ${origPos})">✕</button>
           ` : ""}
         </div>
-      </div>`
-    ).join("");
-  }
+      </div>`;
+  }).join("");
 }
 
 function selectSession(cid) { state.selectedChatId = cid; refreshOverview(); }
@@ -866,8 +922,9 @@ async function runSearch() {
           <div class="res-info">${esc(tr.duration)} • ${esc(tr.channel)}</div>
         </div>
         <div class="res-actions">
-          <button class="primary" onclick="playTrackIdx(${idx}, false, this)">▶ Audio</button>
-          <button onclick="playTrackIdx(${idx}, true, this)">🎬 Video</button>
+          <button class="primary" onclick="playTrackIdx(${idx}, false, this, false)">▶ Audio</button>
+          <button onclick="playTrackIdx(${idx}, true, this, false)">🎬 Video</button>
+          <button onclick="playTrackIdx(${idx}, false, this, true)">⚡ Next</button>
           <button onclick="saveSearchTrack(${idx}, this)">❤️ Save</button>
         </div>
       </div>`;
@@ -877,11 +934,12 @@ async function runSearch() {
   }
 }
 
-async function playTrackIdx(idx, video, btn) {
+async function playTrackIdx(idx, video, btn, playNext = false) {
   const tr = state.searchTracks[idx];
   if (!tr) return;
   const target = document.getElementById("manualChatId").value.trim() || document.getElementById("targetSelect").value;
   if (!target) return showToast("Select a group or enter its Chat ID (-100...)");
+  const dedication = ((document.getElementById("dedicateInput") || {}).value || "").trim();
   haptic("medium");
   const orig = btn.textContent;
   btn.disabled = true; btn.textContent = "…";
@@ -895,16 +953,43 @@ async function playTrackIdx(idx, video, btn) {
         title: tr.title,
         duration: tr.duration,
         thumb: tr.thumb,
-        video: !!video
+        video: !!video,
+        play_next: !!playNext,
+        dedication
       }),
     });
-    showToast((res.status === "queued" ? "Queued #" + res.position : "Now Playing") + ": " + res.title);
+    if (res.status === "requested") {
+      showToast("🎛️ Sent to Group Admins for approval: " + res.title);
+    } else {
+      showToast((res.status === "queued" ? "Queued #" + res.position : "Now Playing") + ": " + res.title);
+    }
     await refreshOverview();
     switchTab("player");
   } catch (e) {
     showToast(e.message);
   } finally {
     btn.disabled = false; btn.textContent = orig;
+  }
+}
+
+async function tuneRadio(station, chipEl) {
+  const target = document.getElementById("manualChatId").value.trim() || document.getElementById("targetSelect").value;
+  if (!target) return showToast("Select a group or enter its Chat ID (-100...)");
+  haptic("medium");
+  showToast("📻 Tuning " + station.toUpperCase() + " Radio…");
+  if (chipEl) chipEl.style.opacity = "0.6";
+  try {
+    const res = await api("/api/radio", {
+      method: "POST",
+      body: JSON.stringify({ chat_id: target, station })
+    });
+    showToast("📻 Tuned " + station.toUpperCase() + " (" + res.queued + " tracks)");
+    await refreshOverview();
+    switchTab("player");
+  } catch (e) {
+    showToast(e.message);
+  } finally {
+    if (chipEl) chipEl.style.opacity = "1";
   }
 }
 

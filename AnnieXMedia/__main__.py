@@ -10,7 +10,7 @@ from pytgcalls.exceptions import NoActiveGroupCall
 import config
 from AnnieXMedia import Carbon, LOGGER, app, userbot
 from AnnieXMedia.core.call import StreamController
-from AnnieXMedia.core.dir import prune_storage_cache, snapshot_protected_paths
+from AnnieXMedia.core.dir import prune_storage_cache, purge_stale_playback_dir, snapshot_protected_paths
 from AnnieXMedia.core.mongo import ensure_indexes
 from AnnieXMedia.core.self_heal import (
     _release_memory_async,
@@ -52,6 +52,7 @@ async def init():
         sys.exit(1)
 
     await ensure_indexes()
+    await asyncio.to_thread(purge_stale_playback_dir)
     await asyncio.to_thread(prune_storage_cache, 3600)
 
     if (

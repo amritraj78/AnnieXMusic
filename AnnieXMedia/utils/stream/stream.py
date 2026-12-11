@@ -3,20 +3,20 @@ import contextlib
 import html
 import os
 from random import randint
-from typing import Union
+from typing import Optional, Union
 
 from pyrogram.types import InlineKeyboardMarkup
 
 import config
 from AnnieXMedia import Carbon, YouTube, app
 from AnnieXMedia.core.call import StreamController
-from AnnieXMedia.misc import db
+from AnnieXMedia.misc import SUDOERS, db
 from AnnieXMedia.utils.database import add_active_video_chat, is_active_chat
 from AnnieXMedia.utils.exceptions import AssistantErr
 from AnnieXMedia.utils.inline import aq_markup, close_markup, stream_markup
 from AnnieXMedia.utils.pastebin import ANNIEBIN
 from AnnieXMedia.utils.security import is_safe_http_url, sanitize_telegram_user_html
-from AnnieXMedia.utils.stream.queue import put_queue, put_queue_index
+from AnnieXMedia.utils.stream.queue import check_queue_constraints, put_queue, put_queue_index
 from AnnieXMedia.utils.thumbnails import get_thumb
 from AnnieXMedia.utils.errors import capture_internal_err
 
@@ -60,6 +60,13 @@ async def _safe_send_queued(
         )
 
 
+def _with_dedication(caption: str, extra: Optional[dict]) -> str:
+    ded = str((extra or {}).get("dedication") or "").strip() if isinstance(extra, dict) else ""
+    if not ded:
+        return caption
+    return f"{caption}\n\n💝 <b>ᴅᴇᴅɪᴄᴀᴛᴇᴅ :</b> {ded}"
+
+
 @capture_internal_err
 async def stream(
     _,
@@ -73,6 +80,7 @@ async def stream(
     streamtype: Union[bool, str] = None,
     spotify: Union[bool, str] = None,
     forceplay: Union[bool, str] = None,
+    extra: Optional[dict] = None,
 ) -> None:
     if not result:
         return
@@ -81,6 +89,16 @@ async def stream(
     is_video = bool(video)
     safe_user = sanitize_telegram_user_html(user_name)
     bot_user = getattr(app, "username", None) or config.BOT_USERNAME
+
+    is_privileged = (user_id in SUDOERS) or (
+        user_id in (config.adminlist.get(original_chat_id) or [])
+    )
+    await check_queue_constraints(
+        chat_id,
+        user_id,
+        bypass_fairqueue=is_privileged,
+        forceplay=forceplay,
+    )
 
     if forceplay:
         await StreamController.force_stop_stream(chat_id)
@@ -238,12 +256,16 @@ async def stream(
                 vidid,
                 user_id,
                 "video" if is_video else "audio",
+                extra=extra,
             )
             position = max(len(db.get(chat_id) or []) - 1, 0)
             button = aq_markup(_, chat_id)
             await _safe_send_queued(
                 original_chat_id,
-                _["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
+                _with_dedication(
+                    _["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
+                    extra,
+                ),
                 button,
             )
         else:
@@ -267,14 +289,18 @@ async def stream(
                 user_id,
                 "video" if is_video else "audio",
                 forceplay=forceplay,
+                extra=extra,
             )
             img = await get_thumb(vidid)
             button = stream_markup(_, chat_id)
-            stream_caption = _["stream_1"].format(
-                f"https://t.me/{bot_user}?start=info_{vidid}",
-                html.escape(title[:23]),
-                duration_min,
-                safe_user,
+            stream_caption = _with_dedication(
+                _["stream_1"].format(
+                    f"https://t.me/{bot_user}?start=info_{vidid}",
+                    html.escape(title[:23]),
+                    duration_min,
+                    safe_user,
+                ),
+                extra,
             )
             run = await _send_now_playing(original_chat_id, img, stream_caption, button)
             if run and chat_id in db and db[chat_id]:

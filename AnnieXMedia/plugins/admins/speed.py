@@ -30,8 +30,8 @@ async def playback(cli, message: Message, _, chat_id):
     duration_seconds = int(playing[0]["seconds"])
     if duration_seconds == 0:
         return await message.reply_text(_["admin_27"])
-    file_path = playing[0]["file"]
-    if "downloads" not in file_path:
+    file_path = str(playing[0].get("file") or "")
+    if "live_" in file_path or "index_" in file_path:
         return await message.reply_text(_["admin_27"])
     upl = speed_markup(_, chat_id)
     return await message.reply_text(
@@ -69,8 +69,8 @@ async def manage_callback(client, CallbackQuery, _):
     duration_seconds = int(playing[0]["seconds"])
     if duration_seconds == 0:
         return await CallbackQuery.answer(_["admin_27"], show_alert=True)
-    file_path = playing[0]["file"]
-    if "downloads" not in file_path:
+    file_path = str(playing[0].get("file") or "")
+    if "live_" in file_path or "index_" in file_path:
         return await CallbackQuery.answer(_["admin_27"], show_alert=True)
     checkspeed = (playing[0]).get("speed")
     if checkspeed:
@@ -103,12 +103,19 @@ async def manage_callback(client, CallbackQuery, _):
             parse_mode=ParseMode.HTML,
         )
         try:
-            await StreamController.speedup_stream(
-                chat_id,
-                file_path,
-                speed,
-                playing,
-            )
+            spd_val = float(speed)
+            is_video = str(playing[0].get("streamtype") or "audio") == "video"
+            if not is_video:
+                await StreamController.apply_audio_settings(chat_id, speed=spd_val)
+                if db.get(chat_id) and isinstance(db[chat_id][0], dict):
+                    db[chat_id][0]["speed"] = spd_val
+            else:
+                await StreamController.speedup_stream(
+                    chat_id,
+                    file_path,
+                    spd_val,
+                    playing,
+                )
         except Exception:
             return await mystic.edit_text(_["admin_33"], reply_markup=close_markup(_))
         await mystic.edit_text(

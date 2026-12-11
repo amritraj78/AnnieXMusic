@@ -40,6 +40,7 @@ SONG_DOWNLOAD_DURATION_LIMIT = _env_int("SONG_DOWNLOAD_DURATION_LIMIT", 1800)
 TG_AUDIO_FILESIZE_LIMIT = _env_int("TG_AUDIO_FILESIZE_LIMIT", 157286400)
 TG_VIDEO_FILESIZE_LIMIT = _env_int("TG_VIDEO_FILESIZE_LIMIT", 1288490189)
 PLAYLIST_FETCH_LIMIT = _env_int("PLAYLIST_FETCH_LIMIT", 30)
+MAX_QUEUE_SIZE = max(10, _env_int("MAX_QUEUE_SIZE", 100))
 
 # ── External APIs ──────────────────────────────────────────────────────────────
 COOKIE_URL = getenv("COOKIE_URL")  # required (paste link)

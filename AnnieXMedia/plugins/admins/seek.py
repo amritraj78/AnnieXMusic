@@ -5,10 +5,15 @@ from pyrogram import filters
 from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 
-from AnnieXMedia import YouTube, app
-from AnnieXMedia.core.call import StreamController
+from AnnieXMedia import app
+from AnnieXMedia.core.call import (
+    StreamController,
+    get_track_elapsed_seconds,
+    resolve_track_source,
+)
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils import AdminRightsCheck, seconds_to_min
+from AnnieXMedia.utils.database import is_music_playing
 from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.inline import close_markup
 from config import BANNED_USERS
@@ -39,10 +44,7 @@ async def seek_comm(cli, message: Message, _, chat_id):
     file_path = str(playing[0]["file"])
     if "index_" in file_path or "live_" in file_path:
         return await message.reply_text(_["admin_22"])
-    try:
-        duration_played = int(playing[0]["played"])
-    except (ValueError, TypeError):
-        duration_played = 0
+    duration_played = get_track_elapsed_seconds(playing[0], is_playing=await is_music_playing(chat_id))
     duration_to_skip = int(query)
     duration = playing[0]["dur"]
     if message.command[0].lower().endswith("back"):
@@ -64,9 +66,14 @@ async def seek_comm(cli, message: Message, _, chat_id):
     if check:
         file_path = check
     elif "vid_" in file_path:
-        n, file_path = await YouTube.video(playing[0]["vidid"], True)
-        if n == 0 or not file_path:
+        is_vid = str(playing[0].get("streamtype") or "") == "video"
+        file_path, direct, _ = await resolve_track_source(
+            playing[0], is_video=is_vid, prefer_download=True
+        )
+        if not file_path:
             return await mystic.edit_text(_["admin_22"], reply_markup=close_markup(_))
+        if direct and db.get(chat_id):
+            db[chat_id][0]["file"] = file_path
     try:
         await StreamController.seek_stream(
             chat_id,

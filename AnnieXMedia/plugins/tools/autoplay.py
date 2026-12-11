@@ -32,7 +32,7 @@ from AnnieXMedia.utils.inline import close_markup
 from config import BANNED_USERS, OWNER_ID
 
 
-@app.on_message(filters.command(["autoplay", "radio"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["autoplay", "smartradio"]) & filters.group & ~BANNED_USERS)
 @capture_err
 @language
 async def cmd_autoplay(_, message: Message, _lang):

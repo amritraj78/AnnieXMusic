@@ -229,6 +229,31 @@ async def game_callback(_, query: CallbackQuery):
     await query.answer(url=game_url)
 
 
+@app.on_message(filters.command(["challenge", "arcadebattle"]) & filters.group & ~BANNED_USERS)
+@capture_err
+async def cmd_arcade_challenge(_, message: Message):
+    """Post a group Neon Arcade battle challenge card for any of the 13 games."""
+    arg = message.command[1].strip().lower() if len(message.command or []) > 1 else "beats"
+    game_key = _GAME_KEY_ALIASES.get(arg, "beats")
+    label = html.escape(GAME_LABELS.get(game_key, "Beat Tiles"))
+    challenger = message.from_user.mention if message.from_user else "Player"
+    bot_user = _bot_username()
+    if _WEBAPP_URL.startswith("https://"):
+        btn = InlineKeyboardMarkup(
+            [[InlineKeyboardButton(f"⚔️ ᴀᴄᴄᴇᴘᴛ {label}", url=f"https://t.me/{bot_user}?start=game_{game_key}")]]
+        )
+    else:
+        btn = None
+    await message.reply_text(
+        f"⚔️ <b>ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ ɢʀᴏᴜᴘ ᴄʜᴀʟʟᴇɴɢᴇ!</b>\n\n"
+        f"• <b>ᴄʜᴀʟʟᴇɴɢᴇʀ :</b> {challenger}\n"
+        f"• <b>ɢᴀᴍᴇ :</b> <code>{label}</code>\n\n"
+        "<i>ᴛᴀᴘ ʙᴇʟᴏᴡ, sᴇᴛ ʏᴏᴜʀ ʜɪɢʜ sᴄᴏʀᴇ &amp; ᴄʟᴀɪᴍ #1 ᴏɴ ᴛʜᴇ ʟᴇᴀᴅᴇʀʙᴏᴀʀᴅ! 🏆</i>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=btn,
+    )
+
+
 @app.on_message(
     filters.command("setmenubutton")
     & SUDOERS

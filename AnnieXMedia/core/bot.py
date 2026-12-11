@@ -28,7 +28,10 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("pause", "Pause current playback"),
     BotCommand("resume", "Resume paused playback"),
     BotCommand("skip", "Skip to next track"),
+    BotCommand("voteskip", "Vote to skip active VC track"),
     BotCommand("stop", "Stop playback and leave voice chat"),
+    BotCommand("dedicate", "Dedicate a song to a group member"),
+    BotCommand("radio", "Start a curated Vibe Radio station"),
     BotCommand("queue", "Show queued tracks"),
     BotCommand("lyrics", "Fetch song lyrics"),
     BotCommand("song", "Download audio or video song"),
@@ -59,6 +62,7 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("app", "Open Velvet Aurora Music Mini App"),
     BotCommand("game", "Play 13-in-1 Neon Arcade games"),
     BotCommand("quiz", "Start Group Music Quiz game"),
+    BotCommand("challenge", "Challenge group in Neon Arcade"),
     BotCommand("rps", "Play Rock Paper Scissors game"),
     BotCommand("wordchain", "Start Word Chain Antakshari game"),
     BotCommand("auth", "Authorize user for VC controls"),
@@ -74,6 +78,10 @@ _DEFAULT_BOT_COMMANDS = [
 
 _ADMIN_BOT_COMMANDS = [
     c for c in _DEFAULT_BOT_COMMANDS
+] + [
+    BotCommand("vquality", "Set VC video resolution 480p or 720p"),
+    BotCommand("fairqueue", "Limit upcoming tracks per member"),
+    BotCommand("requestmode", "Require admin approval for song requests"),
 ]
 
 _OWNER_BOT_COMMANDS = _DEFAULT_BOT_COMMANDS + [

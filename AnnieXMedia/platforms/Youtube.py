@@ -23,8 +23,8 @@ from AnnieXMedia.utils.cookie_handler import get_valid_cookie_file
 from AnnieXMedia.utils.database import is_on_off
 from AnnieXMedia.utils.downloader import extract_video_id, yt_dlp_download
 from AnnieXMedia.utils.errors import capture_internal_err
-from AnnieXMedia.utils.formatters import time_to_seconds
-from AnnieXMedia.utils.tuning import YTDLP_TIMEOUT, YOUTUBE_META_MAX, YOUTUBE_META_TTL
+from AnnieXMedia.utils.formatters import seconds_to_min, time_to_seconds
+from AnnieXMedia.utils.tuning import LOW_RESOURCE_HOST, YTDLP_TIMEOUT, YOUTUBE_META_MAX, YOUTUBE_META_TTL
 
 
 # === Caches ===
@@ -205,6 +205,51 @@ class YouTubeAPI:
         except json.JSONDecodeError:
             return False
 
+    async def _fallback_video_info(
+        self, prepared_link: str, search_err: Optional[Exception] = None
+    ) -> Dict:
+        """Resolve YouTube metadata via oEmbed + cached search or yt-dlp JSON when search API fails."""
+        oembed = await self._fetch_oembed_info(prepared_link) if prepared_link.startswith("http") else None
+        if oembed:
+            search_res = await cached_youtube_search(oembed["title"])
+            if search_res:
+                return search_res[0]
+            vid = extract_video_id(prepared_link)
+            return {
+                "id": vid or "",
+                "title": oembed["title"],
+                "webpage_url": prepared_link,
+                "duration": None,
+                "thumbnail": oembed.get("thumbnail_url", ""),
+            }
+        if not await self.exists(prepared_link) or not await is_safe_http_url(prepared_link):
+            raise ValueError(f"Unsupported or invalid YouTube target: '{prepared_link[:80]}'")
+        stdout, stderr = await _exec_proc(
+            "yt-dlp", *(_cookies_args()), "--dump-json", "--no-warnings", "--", prepared_link
+        )
+        if not stdout:
+            stderr_msg = stderr.decode("utf-8", errors="replace").strip() if stderr else "Empty response"
+            raise ValueError(
+                f"Both methods failed for '{prepared_link}':\n"
+                f"  1. youtubesearchpython error: {search_err}\n"
+                f"  2. yt-dlp error: {stderr_msg[:300]}"
+            )
+        try:
+            info = json.loads(stdout.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError as json_err:
+            raw = stdout.decode("utf-8", errors="replace")[:400]
+            raise ValueError(
+                f"Both methods failed for '{prepared_link}':\n"
+                f"  1. youtubesearchpython error: {search_err}\n"
+                f"  2. yt-dlp JSON error: {json_err}\n"
+                f"     Raw: {raw}..."
+            ) from json_err
+        if not info.get("duration") and info.get("duration_string"):
+            info["duration"] = info["duration_string"]
+        elif isinstance(info.get("duration"), (int, float)) and info["duration"] > 0:
+            info["duration"] = seconds_to_min(int(info["duration"]))
+        return info
+
     async def details(
         self, link: str, videoid: Union[str, bool, None] = None
     ) -> Tuple[str, Optional[str], int, str, str]:
@@ -215,16 +260,23 @@ class YouTubeAPI:
             if not info:
                 raise ValueError("No results from youtubesearchpython (VideosSearch)")
         except Exception as search_err:
-            raise ValueError("Video not found", {"cause": str(search_err)}) from search_err
+            try:
+                info = await self._fallback_video_info(prepared_link, search_err)
+            except Exception as fb_err:
+                raise ValueError("Video not found", {"cause": str(fb_err)}) from fb_err
 
         dt = info.get("duration")
-        ds = int(time_to_seconds(dt)) if dt else 0
+        if isinstance(dt, (int, float)) and dt > 0:
+            ds = int(dt)
+            dt = seconds_to_min(ds)
+        else:
+            ds = int(time_to_seconds(dt)) if dt else 0
         thumb = (
             info.get("thumbnail")
             or (info.get("thumbnails") or [{}])[-1].get("url", "")
         ).split("?")[0]
 
-        return info.get("title", ""), dt, ds, thumb, info.get("id", "")
+        return info.get("title", ""), dt if isinstance(dt, str) else None, ds, thumb, info.get("id", "")
 
     @capture_internal_err
     async def title(self, link: str, videoid: Union[str, bool, None] = None) -> str:
@@ -271,48 +323,7 @@ class YouTubeAPI:
                     f"for query/URL: '{prepared_link}'"
                 )
         except Exception as search_err:
-            oembed = await self._fetch_oembed_info(prepared_link) if prepared_link.startswith("http") else None
-            if oembed:
-                search_res = await cached_youtube_search(oembed["title"])
-                if search_res:
-                    info = search_res[0]
-                else:
-                    vid = extract_video_id(prepared_link)
-                    info = {
-                        "id": vid,
-                        "title": oembed["title"],
-                        "webpage_url": prepared_link,
-                        "duration": None,
-                        "thumbnail": oembed.get("thumbnail_url", ""),
-                    }
-            else:
-                if not await self.exists(prepared_link) or not await is_safe_http_url(prepared_link):
-                    raise ValueError(
-                        f"Unsupported or invalid YouTube target: '{prepared_link[:80]}'"
-                    )
-                stdout, stderr = await _exec_proc(
-                    "yt-dlp", *(_cookies_args()), "--dump-json", "--no-warnings", "--", prepared_link
-                )
-
-                def _both_failed(details: str) -> ValueError:
-                    return ValueError(
-                        f"Both methods failed for '{prepared_link}':\n"
-                        f"  1. youtubesearchpython error: {search_err}\n"
-                        f"{details}"
-                    )
-
-                if not stdout:
-                    stderr_msg = stderr.decode("utf-8", errors="replace").strip() if stderr else "Empty response"
-                    raise _both_failed(f"  2. yt-dlp error: {stderr_msg[:300]}")
-
-                try:
-                    info = json.loads(stdout.decode("utf-8", errors="replace"))
-                except json.JSONDecodeError as json_err:
-                    raw = stdout.decode("utf-8", errors="replace")[:400]
-                    raise _both_failed(
-                        f"  2. yt-dlp JSON error: {json_err}\n"
-                        f"     Raw: {raw}..."
-                    ) from json_err
+            info = await self._fallback_video_info(prepared_link, search_err)
 
         thumb = (
             info.get("thumbnail")
@@ -338,22 +349,29 @@ class YouTubeAPI:
         link = self._prepare_link(link, videoid)
         if not await self.exists(link) or not await is_safe_http_url(link):
             return 0, "Invalid YouTube URL"
-        stdout, stderr = await _exec_proc(
-            "yt-dlp",
-            "--no-playlist",
-            *(_cookies_args()),
-            "-g",
-            "-f",
-            "best[height<=?720][width<=?1280]",
-            "--",
-            link,
+        fmt_pref = (
+            "best[height<=?480][width<=?854]/best[height<=?720][width<=?1280]/best"
+            if LOW_RESOURCE_HOST
+            else "best[height<=?720][width<=?1280]/best[height<=?480]/best"
         )
-        out_url = stdout.decode("utf-8", errors="replace").strip().split("\n")[0].strip() if stdout else ""
-        return (
-            (1, out_url)
-            if out_url
-            else (0, stderr.decode("utf-8", errors="replace")[:300])
-        )
+        last_err = b""
+        for fmt in (fmt_pref, "best"):
+            stdout, stderr = await _exec_proc(
+                "yt-dlp",
+                "--no-playlist",
+                *(_cookies_args()),
+                "-g",
+                "-f",
+                fmt,
+                "--",
+                link,
+            )
+            out_url = stdout.decode("utf-8", errors="replace").strip().split("\n")[0].strip() if stdout else ""
+            if out_url:
+                return 1, out_url
+            if stderr:
+                last_err = stderr
+        return 0, last_err.decode("utf-8", errors="replace")[:300]
 
     @capture_internal_err
     async def playlist(

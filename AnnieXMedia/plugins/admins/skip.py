@@ -8,7 +8,7 @@ from pyrogram.types import InlineKeyboardMarkup, LinkPreviewOptions, Message
 
 import config
 from AnnieXMedia import YouTube, app
-from AnnieXMedia.core.call import StreamController
+from AnnieXMedia.core.call import StreamController, resolve_track_source, send_now_playing_card
 from AnnieXMedia.core.prefetch import (
     queue_smart_autoplay_track,
     record_played_track,
@@ -19,9 +19,8 @@ from AnnieXMedia.misc import db
 from AnnieXMedia.utils.database import get_loop, is_autoplay, music_on, set_loop
 from AnnieXMedia.utils.decorators import AdminRightsCheck
 from AnnieXMedia.utils.errors import capture_err
-from AnnieXMedia.utils.inline import close_markup, stream_markup
+from AnnieXMedia.utils.inline import close_markup
 from AnnieXMedia.utils.stream.autoclear import auto_clean
-from AnnieXMedia.utils.thumbnails import get_thumb
 from config import BANNED_USERS
 
 
@@ -122,17 +121,15 @@ async def skip(cli, message: Message, _, chat_id):
         return
 
     await set_loop(chat_id, 0)
-    bot_user = getattr(app, "username", None) or config.BOT_USERNAME
     queued = check[0]["file"]
     title = (check[0]["title"]).title()
     safe_title = html.escape(title)
-    safe_short_title = html.escape(title[:23])
-    user = check[0]["by"]
     streamtype = check[0]["streamtype"]
     videoid = check[0]["vidid"]
     status = True if str(streamtype) == "video" else None
     db[chat_id][0]["played"] = 0
     db[chat_id][0]["played_started_at"] = time.time()
+    db[chat_id][0]["_vc_chat_id"] = chat_id
     record_played_track(chat_id, check[0])
     schedule_snapshot_save(chat_id, force=True)
     exis = (check[0]).get("old_dur")
@@ -141,173 +138,56 @@ async def skip(cli, message: Message, _, chat_id):
         db[chat_id][0]["seconds"] = check[0]["old_second"]
         db[chat_id][0]["speed_path"] = None
         db[chat_id][0]["speed"] = 1.0
-    if "live_" in queued:
-        n, link = await YouTube.video(videoid, True)
-        if n == 0:
-            return await message.reply_text(_["admin_7"].format(safe_title), parse_mode=ParseMode.HTML)
-        try:
-            image = await YouTube.thumbnail(videoid, True)
-        except Exception:
-            image = None
-        try:
-            await StreamController.skip_stream(chat_id, link, video=status, image=image)
-        except Exception:
-            return await message.reply_text(_["call_6"])
-        await music_on(chat_id)
-        if not db.get(chat_id):
-            return
-        button = stream_markup(_, chat_id)
-        img = await get_thumb(videoid)
-        run = await _send_skip_card(
-            message,
-            photo=img,
-            caption=_["stream_1"].format(
-                f"https://t.me/{bot_user}?start=info_{videoid}",
-                safe_short_title,
-                check[0]["dur"],
-                user,
-            ),
-            markup=InlineKeyboardMarkup(button),
-        )
-        if db.get(chat_id):
-            db[chat_id][0]["mystic"] = run
-            db[chat_id][0]["markup"] = "tg"
-    elif "vid_" in queued:
+
+    mystic = None
+    if "vid_" in queued:
         mystic = await message.reply_text(_["call_7"], link_preview_options=LinkPreviewOptions(is_disabled=True))
-        try:
-            file_path, direct = await YouTube.download(
-                videoid,
-                mystic,
-                videoid=True,
-                video=status,
-                title=title,
-            )
-        except Exception:
+
+    src, direct, _is_live = await resolve_track_source(
+        check[0], is_video=bool(status), mystic=mystic, prefer_download=True
+    )
+    if not src:
+        err_msg = _["admin_7"].format(safe_title) if "live_" in queued else _["call_6"]
+        if mystic:
             with contextlib.suppress(Exception):
-                await mystic.edit_text(_["call_6"])
-            return
-        if not file_path:
-            with contextlib.suppress(Exception):
-                await mystic.edit_text(_["call_6"])
-            return
-        try:
+                await mystic.edit_text(err_msg)
+        else:
+            await message.reply_text(err_msg, parse_mode=ParseMode.HTML)
+        return
+
+    image = None
+    if "index_" not in queued and videoid not in ("telegram", "soundcloud"):
+        with contextlib.suppress(Exception):
             image = await YouTube.thumbnail(videoid, True)
-        except Exception:
-            image = None
-        try:
-            await StreamController.skip_stream(chat_id, file_path, video=status, image=image)
-        except Exception:
+
+    try:
+        await StreamController.skip_stream(chat_id, src, video=status, image=image)
+    except Exception:
+        if mystic:
             with contextlib.suppress(Exception):
                 await mystic.edit_text(_["call_6"])
-            return
-        await music_on(chat_id)
-        if not db.get(chat_id):
+        else:
+            await message.reply_text(_["call_6"])
+        return
+
+    await music_on(chat_id)
+    if not db.get(chat_id):
+        if mystic:
             with contextlib.suppress(Exception):
                 await mystic.delete()
-            return
-        if direct and chat_id in db and db[chat_id]:
-            db[chat_id][0]["file"] = file_path
-        button = stream_markup(_, chat_id)
-        img = await get_thumb(videoid)
-        run = await _send_skip_card(
-            message,
-            photo=img,
-            caption=_["stream_1"].format(
-                f"https://t.me/{bot_user}?start=info_{videoid}",
-                safe_short_title,
-                check[0]["dur"],
-                user,
-            ),
-            markup=InlineKeyboardMarkup(button),
-        )
-        if db.get(chat_id):
-            db[chat_id][0]["mystic"] = run
-            db[chat_id][0]["markup"] = "stream"
+        return
+    if direct and "vid_" in queued:
+        db[chat_id][0]["file"] = src
+    db[chat_id][0]["played"] = 0
+    db[chat_id][0]["played_started_at"] = time.time()
+    if mystic:
         with contextlib.suppress(Exception):
             await mystic.delete()
-    elif "index_" in queued:
-        try:
-            await StreamController.skip_stream(chat_id, videoid, video=status)
-        except Exception:
-            return await message.reply_text(_["call_6"])
-        await music_on(chat_id)
-        if not db.get(chat_id):
-            return
-        button = stream_markup(_, chat_id)
-        run = await _send_skip_card(
-            message,
-            photo=config.STREAM_IMG_URL,
-            caption=_["stream_2"].format(user),
-            markup=InlineKeyboardMarkup(button),
-        )
-        if db.get(chat_id):
-            db[chat_id][0]["mystic"] = run
-            db[chat_id][0]["markup"] = "tg"
-    else:
-        if videoid in ("telegram", "soundcloud"):
-            image = None
-        else:
-            try:
-                image = await YouTube.thumbnail(videoid, True)
-            except Exception:
-                image = None
-        try:
-            from AnnieXMedia.core.track_cache import resolve_missing_local_file
 
-            queued = await resolve_missing_local_file(check[0] if check else None, queued)
-            await StreamController.skip_stream(chat_id, queued, video=status, image=image)
-        except Exception:
-            return await message.reply_text(_["call_6"])
-        await music_on(chat_id)
-        if not db.get(chat_id):
-            return
-        db[chat_id][0]["played"] = 0
-        db[chat_id][0]["played_started_at"] = __import__("time").time()
-        if videoid == "telegram":
-            button = stream_markup(_, chat_id)
-            run = await _send_skip_card(
-                message,
-                photo=config.TELEGRAM_AUDIO_URL
-                if str(streamtype) == "audio"
-                else config.TELEGRAM_VIDEO_URL,
-                caption=_["stream_1"].format(
-                    config.SUPPORT_CHAT, safe_short_title, check[0]["dur"], user
-                ),
-                markup=InlineKeyboardMarkup(button),
-            )
-            if db.get(chat_id):
-                db[chat_id][0]["mystic"] = run
-                db[chat_id][0]["markup"] = "tg"
-        elif videoid == "soundcloud":
-            button = stream_markup(_, chat_id)
-            run = await _send_skip_card(
-                message,
-                photo=config.SOUNCLOUD_IMG_URL
-                if str(streamtype) == "audio"
-                else config.TELEGRAM_VIDEO_URL,
-                caption=_["stream_1"].format(
-                    config.SUPPORT_CHAT, safe_short_title, check[0]["dur"], user
-                ),
-                markup=InlineKeyboardMarkup(button),
-            )
-            if db.get(chat_id):
-                db[chat_id][0]["mystic"] = run
-                db[chat_id][0]["markup"] = "tg"
-        else:
-            button = stream_markup(_, chat_id)
-            img = await get_thumb(videoid)
-            run = await _send_skip_card(
-                message,
-                photo=img,
-                caption=_["stream_1"].format(
-                    f"https://t.me/{bot_user}?start=info_{videoid}",
-                    safe_short_title,
-                    check[0]["dur"],
-                    user,
-                ),
-                markup=InlineKeyboardMarkup(button),
-            )
-            if db.get(chat_id):
-                db[chat_id][0]["mystic"] = run
-                db[chat_id][0]["markup"] = "stream"
+    await send_now_playing_card(
+        message.chat.id,
+        db[chat_id][0],
+        _,
+        reply_msg=message,
+    )
     schedule_prefetch_next(chat_id)

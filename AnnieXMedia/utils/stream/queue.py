@@ -1,10 +1,38 @@
 # Authored By Certified Coders © 2025
 import asyncio
-from typing import Union
+from typing import Optional, Union
 
 from AnnieXMedia.misc import db
+from AnnieXMedia.utils.database import get_fairqueue_limit
+from AnnieXMedia.utils.exceptions import AssistantErr
 from AnnieXMedia.utils.formatters import check_duration, seconds_to_min
-from config import autoclean, time_to_seconds
+from config import MAX_QUEUE_SIZE, autoclean, time_to_seconds
+
+
+async def check_queue_constraints(
+    chat_id: int,
+    user_id: Optional[int] = None,
+    *,
+    bypass_fairqueue: bool = False,
+    forceplay: bool = False,
+) -> None:
+    """Enforce per-chat total queue cap and optional Fair DJ per-user limit."""
+    q = db.get(chat_id) or []
+    if not forceplay and len(q) >= MAX_QUEUE_SIZE:
+        raise AssistantErr(f"📋 ǫᴜᴇᴜᴇ ɪs ғᴜʟʟ (ᴍᴀx {MAX_QUEUE_SIZE} ᴛʀᴀᴄᴋs ɪɴ ɢʀᴏᴜᴘ).")
+    if forceplay or bypass_fairqueue or not user_id:
+        return
+    fq_limit = await get_fairqueue_limit(chat_id)
+    if fq_limit > 0 and len(q) > 0:
+        upcoming = sum(
+            1
+            for item in q[1:]
+            if isinstance(item, dict) and item.get("user_id") == user_id
+        )
+        if upcoming >= fq_limit:
+            raise AssistantErr(
+                f"🎚️ ғᴀɪʀ ᴅᴊ ᴍᴏᴅᴇ: ʏᴏᴜ ᴀʟʀᴇᴀᴅʏ ʜᴀᴠᴇ {upcoming}/{fq_limit} sᴏɴɢs ᴡᴀɪᴛɪɴɢ ɪɴ ǫᴜᴇᴜᴇ."
+            )
 
 
 async def put_queue(
@@ -18,7 +46,10 @@ async def put_queue(
     user_id,
     stream,
     forceplay: Union[bool, str] = None,
+    extra: Optional[dict] = None,
 ):
+    if not forceplay and len(db.get(chat_id) or []) >= MAX_QUEUE_SIZE:
+        raise AssistantErr(f"📋 ǫᴜᴇᴜᴇ ɪs ғᴜʟʟ (ᴍᴀx {MAX_QUEUE_SIZE} ᴛʀᴀᴄᴋs ɪɴ ɢʀᴏᴜᴘ).")
     title = str(title or "Track").title()
     try:
         duration_in_seconds = max(time_to_seconds(duration) - 3, 0)
@@ -31,11 +62,15 @@ async def put_queue(
         "by": user,
         "user_id": user_id,
         "chat_id": original_chat_id,
+        "_vc_chat_id": chat_id,
         "file": file,
         "vidid": vidid,
         "seconds": duration_in_seconds,
         "played": 0,
     }
+    if isinstance(extra, dict):
+        if extra.get("dedication"):
+            put["dedication"] = str(extra["dedication"])[:240]
     if forceplay:
         check = db.get(chat_id)
         if check:
@@ -77,6 +112,8 @@ async def put_queue_index(
     stream,
     forceplay: Union[bool, str] = None,
 ):
+    if not forceplay and len(db.get(chat_id) or []) >= MAX_QUEUE_SIZE:
+        raise AssistantErr(f"📋 ǫᴜᴇᴜᴇ ɪs ғᴜʟʟ (ᴍᴀx {MAX_QUEUE_SIZE} ᴛʀᴀᴄᴋs ɪɴ ɢʀᴏᴜᴘ).")
     if "20.212.146.162" in vidid:
         try:
             raw_dur = await asyncio.to_thread(check_duration, vidid)

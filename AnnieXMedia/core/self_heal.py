@@ -1281,6 +1281,9 @@ def _trim_all_runtime_caches(
         "playtype",
         "skipmode",
         "mute",
+        "vquality_cache",
+        "fairqueue_cache",
+        "requestmode_cache",
     ):
         obj = getattr(udb, d_name, None)
         if isinstance(obj, dict):
@@ -1320,7 +1323,7 @@ def _trim_all_runtime_caches(
         trimmed += _trim_dict_to(vc_state._last_save_ts, 512 if aggressive else 1024, protected_keys=active_set)
         trimmed += _trim_dict_to(vc_state._snap_locks, 512, protected_keys=active_set, skip_locked=True)
     with contextlib.suppress(Exception):
-        from AnnieXMedia.core.call import StreamController, autoend, chat_audio_fx
+        from AnnieXMedia.core.call import StreamController, autoend, chat_audio_fx, chat_video_quality
 
         for k in list(StreamController._locks.keys()):
             if k not in StreamController.active_calls and k not in active_set and not StreamController._locks[k].locked():
@@ -1329,6 +1332,13 @@ def _trim_all_runtime_caches(
         trimmed += _trim_dict_to(StreamController._last_transition_ts, 1024, protected_keys=active_set)
         trimmed += _trim_dict_to(autoend, 1024, protected_keys=active_set)
         trimmed += _trim_dict_to(chat_audio_fx, 512 if aggressive else 1024, protected_keys=active_set)
+        trimmed += _trim_dict_to(chat_video_quality, 512 if aggressive else 1024, protected_keys=active_set)
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.plugins.admins.djmode import prune_pending_requests
+        from AnnieXMedia.plugins.admins.voteskip import _VOTESKIP_STATE
+
+        trimmed += _trim_dict_to(_VOTESKIP_STATE, 512 if aggressive else 1024, protected_keys=active_set)
+        trimmed += prune_pending_requests()
     with contextlib.suppress(Exception):
         from AnnieXMedia.core.webapp_api import _LYRICS_CACHE, _PLAY_LOCKS, _RATE_BUCKETS, _CHAT_ACCESS_CACHE
 

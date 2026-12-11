@@ -16,7 +16,12 @@ from youtubesearchpython.aio import VideosSearch
 import config
 from AnnieXMedia import YouTube, app
 from AnnieXMedia.core.assistant_helper import ensure_assistant_in_chat
-from AnnieXMedia.core.call import AUDIO_FX_FILTERS, StreamController, get_audio_settings
+from AnnieXMedia.core.call import (
+    AUDIO_FX_FILTERS,
+    StreamController,
+    get_audio_settings,
+    resolve_track_source,
+)
 from AnnieXMedia.core.dir import prune_storage_cache
 from AnnieXMedia.core.mongo import mongodb
 from AnnieXMedia.core.prefetch import clean_song_title, schedule_prefetch_next
@@ -40,9 +45,11 @@ from AnnieXMedia.utils.database import (
     get_247_count,
     get_active_chats,
     get_authuser_names,
+    get_fairqueue_limit,
     get_lang,
     get_loop,
     get_playtype,
+    get_video_quality,
     group_assistant,
     is_247,
     is_active_chat,
@@ -52,6 +59,7 @@ from AnnieXMedia.utils.database import (
     is_maintenance,
     is_music_playing,
     is_nonadmin_chat,
+    is_request_mode,
     music_off,
     music_on,
     set_loop,
@@ -61,7 +69,7 @@ from AnnieXMedia.utils.formatters import int_to_alpha, seconds_to_min
 from AnnieXMedia.utils.inline import aq_markup, stream_markup
 from AnnieXMedia.utils.security import fetch_url_limited, is_safe_http_url, redact_secrets
 from AnnieXMedia.utils.stream.autoclear import auto_clean
-from AnnieXMedia.utils.stream.queue import put_queue
+from AnnieXMedia.utils.stream.queue import check_queue_constraints, put_queue
 from AnnieXMedia.utils.thumbnails import get_thumb
 from config import BANNED_USERS, time_to_seconds
 from strings import get_string
@@ -285,6 +293,7 @@ def _serialize_track(item: Dict[str, Any]) -> Dict[str, Any]:
         "by": raw_by or "User",
         "vidid": str(item.get("vidid") or ""),
         "streamtype": str(item.get("streamtype") or "audio"),
+        "dedication": str(item.get("dedication") or ""),
     }
 
 
@@ -324,6 +333,14 @@ async def _build_overview_payload_for(
             q_items = db.get(cid) or []
             is_active = cid in active_ids and bool(q_items)
             fx_cfg = get_audio_settings(cid)
+            vq_mode = await get_video_quality(cid)
+            fq_lim = await get_fairqueue_limit(cid)
+            req_mode = await is_request_mode(cid)
+            q_total_sec = sum(
+                max(0, int(t.get("seconds") or 0))
+                for t in q_items[1:]
+                if isinstance(t, dict)
+            )
             sessions.append(
                 {
                     "chat_id": cid,
@@ -335,11 +352,15 @@ async def _build_overview_payload_for(
                     "fx": fx_cfg["fx"],
                     "volume": fx_cfg["volume"],
                     "speed": fx_cfg.get("speed", 1.0),
+                    "vquality": vq_mode,
+                    "fairqueue": fq_lim,
+                    "request_mode": req_mode,
                     "is_247": await is_247(cid),
                     "sleep_sec": get_sleep_remaining(cid),
                     "current": _serialize_track(q_items[0]) if q_items else None,
-                    "queue": [_serialize_track(t) for t in q_items[1:12]] if len(q_items) > 1 else [],
+                    "queue": [_serialize_track(t) for t in q_items[1:25]] if len(q_items) > 1 else [],
                     "queue_count": len(q_items),
+                    "queue_total_sec": q_total_sec,
                     "can_control": can_ctrl,
                 }
             )
@@ -520,7 +541,7 @@ async def _verify_play_access(
 
 
 async def _send_now_playing_card(
-    chat_id: int, vidid: str, raw_title: str, raw_dur: str, user_mention: str, _lang
+    chat_id: int, vidid: str, raw_title: str, raw_dur: str, user_mention: str, _lang, dedication: str = ""
 ) -> None:
     """Post the Now Playing stream photo card (falling back to text card if media fails)."""
     bot_user = getattr(app, "username", None) or config.BOT_USERNAME
@@ -530,6 +551,8 @@ async def _send_now_playing_card(
         html.escape(str(raw_dur or "0:00")),
         user_mention,
     )
+    if dedication:
+        cap += f"\n\n💝 <b>ᴅᴇᴅɪᴄᴀᴛᴇᴅ :</b> {dedication}"
     markup = InlineKeyboardMarkup(stream_markup(_lang, chat_id))
     run = None
     try:
@@ -553,6 +576,9 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
 
     query = str(body.get("query") or "").strip()
     is_video = bool(body.get("video", False))
+    play_next = bool(body.get("play_next", False))
+    raw_ded = str(body.get("dedication") or "").strip()[:120]
+    dedication_html = html.escape(raw_ded) if raw_ded else ""
     hint_vidid = str(body.get("vidid") or "").strip()
     hint_title = str(body.get("title") or "").strip()
 
@@ -579,8 +605,30 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
         return 400, {"error": f"Track exceeds duration limit ({config.DURATION_LIMIT_MIN} min)."}
 
     safe_dur = html.escape(str(duration_min))
+    _, can_ctrl, _ = await _is_chat_admin(chat_id, uid)
+
+    if not can_ctrl:
+        from AnnieXMedia.plugins.admins.djmode import maybe_submit_dj_request
+
+        req_id = await maybe_submit_dj_request(
+            vc_chat_id=chat_id,
+            original_chat_id=chat_id,
+            user_id=uid,
+            user_name=_display_name(user),
+            details=details,
+            streamtype="youtube",
+            video=is_video,
+            extra={"dedication": dedication_html} if dedication_html else None,
+        )
+        if req_id:
+            return 200, {"ok": True, "status": "requested", "title": title}
 
     async with _play_lock_for(chat_id):
+        try:
+            await check_queue_constraints(chat_id, uid, bypass_fairqueue=can_ctrl)
+        except Exception as exc:
+            return 400, {"error": str(exc)[:220]}
+
         was_active = await is_active_chat(chat_id)
         if not was_active:
             ok_ass, err_ass = await ensure_assistant_in_chat(chat_id)
@@ -604,6 +652,7 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
         _ = get_string(language)
         stream_label = "video" if is_video else "audio"
         thumb_url = str(details.get("thumb") or "")
+        extra_meta = {"dedication": dedication_html} if dedication_html else None
 
         try:
             if await is_active_chat(chat_id):
@@ -617,8 +666,17 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
                     vidid,
                     uid,
                     stream_label,
+                    extra=extra_meta,
                 )
-                pos = max(len(db.get(chat_id) or []) - 1, 1)
+                q_now = db.get(chat_id) or []
+                if play_next and can_ctrl and len(q_now) > 2:
+                    item = q_now.pop(-1)
+                    q_now.insert(1, item)
+                    pos = 1
+                    schedule_snapshot_save(chat_id, force=True)
+                    schedule_prefetch_next(chat_id)
+                else:
+                    pos = max(len(q_now) - 1, 1)
                 try:
                     await app.send_message(
                         chat_id=chat_id,
@@ -644,13 +702,16 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
                     vidid,
                     uid,
                     stream_label,
+                    extra=extra_meta,
                 )
             except Exception:
                 await StreamController.stop_stream(chat_id)
                 raise
             if db.get(chat_id) and isinstance(db[chat_id][0], dict):
                 db[chat_id][0]["played_started_at"] = time.time()
-            await _send_now_playing_card(chat_id, vidid, title, str(duration_min), user_mention, _)
+            await _send_now_playing_card(
+                chat_id, vidid, title, str(duration_min), user_mention, _, dedication=dedication_html
+            )
             return 200, {"ok": True, "status": "playing", "title": title}
         except Exception as exc:
             if type(exc).__name__ != "AssistantErr":
@@ -696,6 +757,13 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
         else:
             await disable_247(chat_id)
         return 200, {"ok": True, "action": "247", "enabled": target}
+
+    if action == "vquality":
+        mode = str(body.get("value") or "auto").strip().lower()
+        if mode not in ("auto", "480p", "720p"):
+            return 400, {"error": "Unsupported video quality preset."}
+        saved = await StreamController.apply_video_quality(chat_id, mode)
+        return 200, {"ok": True, "action": "vquality", "vquality": saved}
 
     if not await is_active_chat(chat_id):
         return 404, {"error": "No active voice chat stream in that group."}
@@ -794,14 +862,19 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
                 head_dur = str(head.get("dur") or seconds_to_min(dur_sec))
                 head_mode = str(head.get("streamtype") or "audio")
                 speed_path = head.get("speed_path")
-            if "vid_" in file_path:
-                n, stream_link = await YouTube.video(head_vid, True)
-                if n == 0 or not stream_link:
-                    return 400, {"error": "Could not resolve seekable stream."}
-                file_path = stream_link
+                head_copy = dict(head)
             if speed_path:
                 file_path = str(speed_path)
-            if "index_" in file_path:
+            elif "vid_" in file_path:
+                resolved, direct, _ = await resolve_track_source(
+                    head_copy, is_video=(head_mode == "video"), prefer_download=True
+                )
+                if not resolved:
+                    return 400, {"error": "Could not resolve seekable stream."}
+                file_path = resolved
+                if direct and db.get(chat_id) and isinstance(db[chat_id][0], dict):
+                    db[chat_id][0]["file"] = resolved
+            elif "index_" in file_path:
                 file_path = head_vid
             await StreamController.seek_stream(
                 chat_id,
@@ -1127,6 +1200,8 @@ async def enqueue_track_batch(
                 return 0, err_ass or "Assistant could not join that group."
 
         for item in tracks[:max_count]:
+            if len(db.get(chat_id) or []) >= config.MAX_QUEUE_SIZE:
+                break
             if not isinstance(item, dict):
                 continue
             vid = str(item.get("vidid") or "").strip()
@@ -1323,6 +1398,45 @@ async def _handle_telemetry_action(headers: Dict[str, str], body: Dict[str, Any]
     return 200, {"ok": True, "action": act, "telemetry": await _build_telemetry_payload()}
 
 
+async def _handle_radio(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    """Start one of the curated Vibe Radio stations directly from the Mini App."""
+    from AnnieXMedia.plugins.play.radio import _STATIONS
+
+    ctx, err_resp = await _verify_play_access(headers, body.get("chat_id"))
+    if err_resp:
+        return err_resp
+    user, uid, chat_id = ctx
+    station_key = str(body.get("station") or "lofi").strip().lower()
+    st = _STATIONS.get(station_key)
+    if not st:
+        return 400, {"error": "Unknown radio station."}
+
+    query = random.choice(st["queries"])
+    try:
+        res = await asyncio.wait_for(VideosSearch(query, limit=8).next(), timeout=10.0)
+        items = [
+            {
+                "vidid": str(it.get("id") or ""),
+                "title": str(it.get("title") or "Track"),
+                "duration": str(it.get("duration") or "3:30"),
+            }
+            for it in ((res or {}).get("result") or [])
+            if isinstance(it, dict) and it.get("id") and it.get("duration")
+        ]
+    except Exception:
+        items = []
+    if not items:
+        return 502, {"error": "Could not fetch tracks for that radio station."}
+
+    random.shuffle(items)
+    await autoplay_on(chat_id)
+    user_mention = f"<a href='tg://user?id={uid}'>{html.escape(_display_name(user))}</a>"
+    queued_count, err_msg = await enqueue_track_batch(chat_id, uid, user_mention, items[:3], max_count=3)
+    if queued_count == 0:
+        return 400, {"error": err_msg or "Could not tune Vibe Radio."}
+    return 200, {"ok": True, "station": station_key, "queued": queued_count}
+
+
 async def handle_api_request(
     method: str,
     path: str,
@@ -1346,6 +1460,8 @@ async def handle_api_request(
         return await _handle_search(query_str, headers)
     if path == "/api/play" and method == "POST":
         return await _handle_play(headers, body)
+    if path == "/api/radio" and method == "POST":
+        return await _handle_radio(headers, body)
     if path == "/api/control" and method == "POST":
         return await _handle_control(headers, body)
     if path == "/api/lyrics" and method == "GET":

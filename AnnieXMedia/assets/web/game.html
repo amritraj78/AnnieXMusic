@@ -113,6 +113,7 @@
         <button class="btn btn-primary" onclick="startGame()">▶ Play Now</button>
         <button class="btn btn-secondary" onclick="toggleLB()">🏆 Leaderboard</button>
         <button class="btn btn-secondary" id="share-btn" style="display:none" onclick="shareScore()">📤 Share</button>
+        <button class="btn btn-secondary" id="challenge-btn" onclick="shareChallenge()">⚔️ Challenge Group</button>
       </div>
     </div>
     <div id="lb-panel" style="display:none">
@@ -232,20 +233,25 @@ function getViewerId() {
   }
   return 0;
 }
+let canvasW = 260, canvasH = 300, canvasDpr = 1;
 function canvasPos(e) {
   const rect = canvas.getBoundingClientRect();
   return {
-    x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width,
-    y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height
+    x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvasW,
+    y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvasH
   };
 }
 let lbReqSeq = 0;
 
 function resizeCanvas() {
-  const w = wrap.clientWidth || 260;
-  const h = wrap.clientHeight || 300;
-  canvas.width = Math.max(220, w);
-  canvas.height = Math.max(200, h);
+  const w = Math.max(220, wrap.clientWidth || 260);
+  const h = Math.max(200, wrap.clientHeight || 300);
+  canvasDpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvasW = w;
+  canvasH = h;
+  canvas.width = Math.round(w * canvasDpr);
+  canvas.height = Math.round(h * canvasDpr);
+  ctx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
 }
 window.addEventListener("resize", resizeCanvas);
 if (tg && typeof tg.onEvent === "function") tg.onEvent("viewportChanged", resizeCanvas);
@@ -300,7 +306,11 @@ function toast(msg, ms = 2200) {
   el._t = setTimeout(() => { el.style.opacity = "0"; }, ms);
 }
 
-function setScore(v) { score = v; document.getElementById("score-display").textContent = v; }
+function setScore(v) {
+  if (v > score) haptic("light");
+  score = v;
+  document.getElementById("score-display").textContent = v;
+}
 function setLives(v) {
   lives = v;
   document.getElementById("lives-display").textContent = v < 0 ? "⚡" : ("❤️".repeat(v) + "🖤".repeat(Math.max(0, 3 - v)));
@@ -471,6 +481,28 @@ function shareScore() {
   toast(txt);
 }
 
+function shareChallenge() {
+  haptic("medium");
+  const gTitle = (GAMES[currentGame] && GAMES[currentGame].title) || currentGame;
+  const bestVal = Math.max(score || 0, hiscore || 0);
+  const txt = bestVal > 0
+    ? `⚔️ Beat my ${gTitle} record (${bestVal}) in Neon Arcade! Run /challenge ${currentGame}`
+    : `⚔️ Challenge you to a ${gTitle} match in Neon Arcade! Run /challenge ${currentGame}`;
+  try {
+    if (tg && typeof tg.switchInlineQuery === "function") {
+      tg.switchInlineQuery(txt, ["groups", "users"]);
+      return;
+    }
+  } catch (e) {}
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => toast("⚔️ Challenge copied — paste in your group!")).catch(() => toast(txt));
+      return;
+    }
+  } catch (e) {}
+  toast(txt);
+}
+
 function switchGame(name) {
   if (!GAMES[name]) return;
   stopGame();
@@ -539,7 +571,7 @@ function stopGame() {
   if (animFrame) { cancelAnimationFrame(animFrame); animFrame = null; }
   if (gameCtrl) { gameCtrl.abort(); gameCtrl = null; }
   document.getElementById("dpad").style.display = "none";
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
   ctx.globalAlpha = 1;
   ctx.shadowBlur = 0;
   ctx.shadowOffsetX = 0;
@@ -548,7 +580,7 @@ function stopGame() {
   ctx.textBaseline = "alphabetic";
   ctx.lineWidth = 1;
   ctx.setLineDash([]);
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.clearRect(0, 0, canvasW, canvasH);
 }
 
 function startGame() {
@@ -637,7 +669,7 @@ function startBeats() {
   let spawnTimer = 0, lastTs = performance.now();
 
   function hitCol(col, cy) {
-    const H = canvas.height, HZ = H - 84;
+    const H = canvasH, HZ = H - 84;
     let bestIdx = -1, bestY = -9999;
     for (let i = 0; i < tiles.length; i++) {
       const t = tiles[i];
@@ -665,21 +697,21 @@ function startBeats() {
   canvas.addEventListener("pointerdown", e => {
     if (!gameRunning) return;
     const rect = canvas.getBoundingClientRect();
-    const cx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
-    const cy = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
-    const col = Math.min(COLS - 1, Math.max(0, Math.floor(cx / (canvas.width / COLS))));
+    const cx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvasW;
+    const cy = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvasH;
+    const col = Math.min(COLS - 1, Math.max(0, Math.floor(cx / (canvasW / COLS))));
     hitCol(col, cy);
   }, { signal: sig });
 
   const keyMap = { "1": 0, "d": 0, "2": 1, "f": 1, "3": 2, "j": 2, "4": 3, "k": 3 };
   document.addEventListener("keydown", e => {
     const col = keyMap[e.key.toLowerCase()];
-    if (col !== undefined && gameRunning) hitCol(col, canvas.height - 60);
+    if (col !== undefined && gameRunning) hitCol(col, canvasH - 60);
   }, { signal: sig });
 
   function loop(ts) {
     if (!gameRunning) return;
-    const W = canvas.width, H = canvas.height, colW = W / COLS, tileH = 74, HZ = H - 84;
+    const W = canvasW, H = canvasH, colW = W / COLS, tileH = 74, HZ = H - 84;
     const dtMs = Math.min(48, ts - lastTs); lastTs = ts;
     const dt = dtMs / 16.667;
     const speed = 3.2 + (level - 1) * 0.55;
@@ -752,8 +784,8 @@ function startSnake() {
   const sig = gameCtrl.signal;
   document.getElementById("dpad").style.display = "grid";
   const SZ = 20;
-  let COLS = Math.max(8, Math.floor(canvas.width / SZ));
-  let ROWS = Math.max(8, Math.floor((canvas.height - 116) / SZ));
+  let COLS = Math.max(8, Math.floor(canvasW / SZ));
+  let ROWS = Math.max(8, Math.floor((canvasH - 116) / SZ));
   let snake = [{ x: Math.floor(COLS / 2), y: Math.floor(ROWS / 2) }];
   let dir = { x: 1, y: 0 }, nextDir = { x: 1, y: 0 };
   let food = rndFood(), stepMs = 135, lastStep = performance.now();
@@ -803,8 +835,8 @@ function startSnake() {
     if (ts - lastStep < stepMs) { animFrame = requestAnimationFrame(loop); return; }
     lastStep = ts;
 
-    COLS = Math.max(8, Math.floor(canvas.width / SZ));
-    ROWS = Math.max(8, Math.floor((canvas.height - 116) / SZ));
+    COLS = Math.max(8, Math.floor(canvasW / SZ));
+    ROWS = Math.max(8, Math.floor((canvasH - 116) / SZ));
     if (!food || food.x >= COLS || food.y >= ROWS) {
       food = rndFood();
       if (!food) { finishMatch("Snake Board Cleared!", true, false); return; }
@@ -828,7 +860,7 @@ function startSnake() {
       }
     } else { snake.pop(); }
 
-    const W = canvas.width, H = canvas.height, offX = Math.floor((W - COLS * SZ) / 2);
+    const W = canvasW, H = canvasH, offX = Math.floor((W - COLS * SZ) / 2);
     ctx.clearRect(0, 0, W, H);
     ctx.strokeStyle = "rgba(196,181,253,.14)"; ctx.lineWidth = 1;
     ctx.strokeRect(offX, 4, COLS * SZ, ROWS * SZ);
@@ -852,7 +884,7 @@ function startSnake() {
 // ═══════════════════════════════════════════════════════
 function startFlappy() {
   const sig = gameCtrl.signal;
-  let bird = { x: canvas.width * 0.26, y: canvas.height * 0.48, vy: 0, r: 14 };
+  let bird = { x: canvasW * 0.26, y: canvasH * 0.48, vy: 0, r: 14 };
   const GRAV = 0.42, FLAP = -7.6, PIPE_W = 44;
   let pipes = [], spawnDist = 0, started = false, frame = 0, lastTs = performance.now();
 
@@ -881,7 +913,7 @@ function startFlappy() {
 
   function loop(ts) {
     if (!gameRunning) return;
-    const W = canvas.width, H = canvas.height;
+    const W = canvasW, H = canvasH;
     const dt = Math.min(2.2, Math.max(0.4, (ts - lastTs) / 16.667));
     lastTs = ts;
     frame += dt;
@@ -956,8 +988,8 @@ function startBreaker() {
   let bricks = [], drops = [], sparks = [];
   let launched = false, wideUntil = 0;
   const keys = { left: false, right: false };
-  const paddle = { x: Math.max(4, (canvas.width - 88) / 2), w: 88, h: 13 };
-  const ball = { x: canvas.width / 2, y: canvas.height - 40, vx: 2.9, vy: -4.9, r: 7.5 };
+  const paddle = { x: Math.max(4, (canvasW - 88) / 2), w: 88, h: 13 };
+  const ball = { x: canvasW / 2, y: canvasH - 40, vx: 2.9, vy: -4.9, r: 7.5 };
   let lastTs = performance.now();
 
   function buildBricks(lv) {
@@ -981,7 +1013,7 @@ function startBreaker() {
 
   function movePaddleTo(clientX) {
     const rect = canvas.getBoundingClientRect();
-    const W = canvas.width;
+    const W = canvasW;
     const cx = ((clientX - rect.left) / Math.max(1, rect.width)) * W;
     paddle.x = Math.max(4, Math.min(W - paddle.w - 4, cx - paddle.w / 2));
   }
@@ -1018,7 +1050,7 @@ function startBreaker() {
 
   function loop(ts) {
     if (!gameRunning) return;
-    const W = canvas.width, H = canvas.height;
+    const W = canvasW, H = canvasH;
     const dt = Math.min(2.0, Math.max(0.4, (ts - lastTs) / 16.667));
     lastTs = ts;
 
@@ -1299,8 +1331,8 @@ function start2048() {
   canvas.addEventListener("pointerdown", e => {
     if (!gameRunning) return;
     const rect = canvas.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
-    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
+    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvasW;
+    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvasH;
     usedArrowTap = false;
     for (const ab of arrowButtons) {
       if (px >= ab.x && px <= ab.x + ab.w && py >= ab.y && py <= ab.y + ab.h) {
@@ -1331,7 +1363,7 @@ function start2048() {
 
   function loop(ts) {
     if (!gameRunning) return;
-    const W = canvas.width, H = canvas.height;
+    const W = canvasW, H = canvasH;
     const dt = Math.min(2.0, Math.max(0.4, (ts - lastTs) / 16.667));
     lastTs = ts;
     ctx.clearRect(0, 0, W, H);
@@ -1498,9 +1530,9 @@ function startMemory() {
     if (!gameRunning || phase !== "play") return;
     e.preventDefault();
     const rect = canvas.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
-    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
-    const pads = getPadRects(canvas.width, canvas.height);
+    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvasW;
+    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvasH;
+    const pads = getPadRects(canvasW, canvasH);
     for (let i = 0; i < pads.length; i++) {
       const p = pads[i];
       if (px >= p.x && px <= p.x + p.w && py >= p.y && py <= p.y + p.h) {
@@ -1520,7 +1552,7 @@ function startMemory() {
 
   function loop(ts) {
     if (!gameRunning) return;
-    const W = canvas.width, H = canvas.height;
+    const W = canvasW, H = canvasH;
     const dt = Math.min(2.0, Math.max(0.4, (ts - lastTs) / 16.667));
     lastTs = ts;
     ctx.clearRect(0, 0, W, H);
@@ -1742,9 +1774,9 @@ function startTicTacToe() {
     if (vsAI && turn !== "X") return;
     e.preventDefault();
     const rect = canvas.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
-    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
-    const g = gridMetrics(canvas.width, canvas.height);
+    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvasW;
+    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvasH;
+    const g = gridMetrics(canvasW, canvasH);
     if (px < g.x0 || px > g.x0 + g.size || py < g.y0 || py > g.y0 + g.size) return;
     const col = Math.floor((px - g.x0) / g.cell);
     const row = Math.floor((py - g.y0) / g.cell);
@@ -1761,7 +1793,7 @@ function startTicTacToe() {
 
   function loop() {
     if (!gameRunning) return;
-    const W = canvas.width, H = canvas.height;
+    const W = canvasW, H = canvasH;
     ctx.clearRect(0, 0, W, H);
     const g = gridMetrics(W, H);
 
@@ -2124,9 +2156,9 @@ function startLudo() {
     if (pObj.bot) return;
     e.preventDefault();
     const rect = canvas.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
-    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
-    const L = layoutMetrics(canvas.width, canvas.height);
+    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvasW;
+    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvasH;
+    const L = layoutMetrics(canvasW, canvasH);
 
     if (phase === "roll") {
       if (px >= L.btnX - 10 && px <= L.btnX + L.btnW + 10 && py >= L.btnY - 8 && py <= L.btnY + L.btnH + 8) {
@@ -2170,7 +2202,7 @@ function startLudo() {
 
   function loop(ts) {
     if (!gameRunning) return;
-    const W = canvas.width, H = canvas.height;
+    const W = canvasW, H = canvasH;
     ctx.clearRect(0, 0, W, H);
     const L = layoutMetrics(W, H);
     const c = L.cell;
@@ -2788,9 +2820,9 @@ function startChess() {
     if (vsAI && st.turn !== "w") return;
     e.preventDefault();
     const rect = canvas.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
-    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
-    const B = boardMetrics(canvas.width, canvas.height);
+    const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvasW;
+    const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvasH;
+    const B = boardMetrics(canvasW, canvasH);
 
     if (promoPending) {
       const pw = Math.min(B.size - 24, 240), ph = 56;
@@ -2837,7 +2869,7 @@ function startChess() {
 
   function loop() {
     if (!gameRunning) return;
-    const W = canvas.width, H = canvas.height;
+    const W = canvasW, H = canvasH;
     ctx.clearRect(0, 0, W, H);
     const B = boardMetrics(W, H);
     const c = B.cell;
@@ -2934,7 +2966,7 @@ function startChess() {
 // ═══════════════════════════════════════════════════════
 function startShooter() {
   const sig = gameCtrl.signal;
-  const W = () => canvas.width, H = () => canvas.height;
+  const W = () => canvasW, H = () => canvasH;
   const ship = { x: W() / 2, y: H() - 56, vx: 0, targetX: null, targetY: null, tripleUntil: 0, shieldUntil: 0, invulnUntil: 0 };
   const bullets = [], eBullets = [], enemies = [], drops = [], sparks = [];
   const stars = Array.from({ length: 48 }, () => ({
@@ -3368,7 +3400,7 @@ function startTetris() {
   }
 
   function layout() {
-    const cw = canvas.width, ch = canvas.height;
+    const cw = canvasW, ch = canvasH;
     const padCtrl = 58;
     const cell = Math.max(11, Math.floor(Math.min((cw - 88) / COLS, (ch - padCtrl - 18) / ROWS)));
     const bw = cell * COLS, bh = cell * ROWS;
@@ -3507,7 +3539,7 @@ function startStack() {
   const sig = gameCtrl.signal;
   const SLAB_H = 22;
   const COLORS = ["#ff4d94", "#00f5d4", "#ffb84d", "#c084fc", "#38bdf8", "#2ee59d"];
-  const cw0 = canvas.width, startW = Math.min(180, cw0 * 0.48);
+  const cw0 = canvasW, startW = Math.min(180, cw0 * 0.48);
   const stack = [{ x: (cw0 - startW) / 2, w: startW, col: COLORS[0] }];
   const falling = [];
   let combo = 0, camY = 0;
@@ -3522,7 +3554,7 @@ function startStack() {
       combo += 1;
       let nw = prev.w;
       if (combo % 5 === 0) nw = Math.min(startW, nw + 12);
-      const placedX = Math.max(12, Math.min(canvas.width - 12 - nw, prev.x));
+      const placedX = Math.max(12, Math.min(canvasW - 12 - nw, prev.x));
       stack.push({ x: placedX, w: nw, col: active.col });
       setScore(score + 10 + combo * 4);
       toast(combo >= 2 ? "✨ PERFECT x" + combo + "!" : "✨ PERFECT!");
@@ -3534,12 +3566,12 @@ function startStack() {
       const oR = Math.min(active.x + active.w, prev.x + prev.w);
       const ow = oR - oL;
       if (ow <= 4) {
-        falling.push({ x: active.x, y: canvas.height - 60 - stack.length * SLAB_H + camY, w: active.w, vy: 40, col: active.col });
+        falling.push({ x: active.x, y: canvasH - 60 - stack.length * SLAB_H + camY, w: active.w, vy: 40, col: active.col });
         finishMatch("Tower Collapsed! Height: " + (stack.length - 1), false);
         return;
       }
       const cutX = diff > 0 ? oR : active.x;
-      falling.push({ x: cutX, y: canvas.height - 60 - stack.length * SLAB_H + camY, w: Math.abs(diff), vy: 30, col: active.col });
+      falling.push({ x: cutX, y: canvasH - 60 - stack.length * SLAB_H + camY, w: Math.abs(diff), vy: 30, col: active.col });
       stack.push({ x: oL, w: ow, col: active.col });
       setScore(score + 10);
       beep(420, 0.05, "sine", 0.05);
@@ -3551,7 +3583,7 @@ function startStack() {
     const nextW = stack[stack.length - 1].w;
     const fromLeft = stack.length % 2 === 1;
     active = {
-      x: fromLeft ? 10 : Math.max(10, canvas.width - nextW - 10),
+      x: fromLeft ? 10 : Math.max(10, canvasW - nextW - 10),
       w: nextW,
       dir: fromLeft ? 1 : -1,
       spd: Math.min(430, 165 + stack.length * 7.5),
@@ -3571,7 +3603,7 @@ function startStack() {
     if (!gameRunning) return;
     const dt = Math.max(0, Math.min(0.05, (now - lastT) / 1000));
     lastT = now;
-    const cw = canvas.width, ch = canvas.height;
+    const cw = canvasW, ch = canvasH;
 
     active.x += active.dir * active.spd * dt;
     if (active.x <= 8) { active.x = 8; active.dir = 1; }
@@ -3725,7 +3757,7 @@ function startWordle() {
 
   function loop() {
     if (!gameRunning) return;
-    const cw = canvas.width, ch = canvas.height;
+    const cw = canvasW, ch = canvasH;
     ctx.clearRect(0, 0, cw, ch);
 
     const kbH = 148, topPad = 14;

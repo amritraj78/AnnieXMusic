@@ -76,6 +76,23 @@ def _prune_stale_subdirs(root: str, now: float, age_limit: int) -> int:
     return removed
 
 
+def purge_stale_playback_dir() -> int:
+    """Remove leftover disk-reencoded speed files from playback/ on startup."""
+    removed = 0
+    if not os.path.isdir(PLAYBACK_DIR):
+        return 0
+    try:
+        for root, _, fnames in os.walk(PLAYBACK_DIR):
+            for fn in fnames:
+                fp = os.path.join(root, fn)
+                with contextlib.suppress(OSError):
+                    os.remove(fp)
+                    removed += 1
+    except OSError:
+        pass
+    return removed
+
+
 def prune_storage_cache(
     max_age_seconds: int = 10800,
     max_total_bytes: int = 450 * 1024 * 1024,
@@ -160,6 +177,23 @@ def prune_storage_cache(
             except OSError:
                 pass
 
+    return removed
+
+
+def purge_stale_playback_dir() -> int:
+    """Remove leftover disk-reencoded speed files from playback/ on startup."""
+    removed = 0
+    if not os.path.isdir(PLAYBACK_DIR):
+        return 0
+    try:
+        for root, _, fnames in os.walk(PLAYBACK_DIR):
+            for fn in fnames:
+                fp = os.path.join(root, fn)
+                with contextlib.suppress(OSError):
+                    os.remove(fp)
+                    removed += 1
+    except OSError:
+        pass
     return removed
 
 

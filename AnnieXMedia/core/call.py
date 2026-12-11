@@ -27,6 +27,7 @@ from AnnieXMedia.utils.database import (
     add_active_video_chat,
     get_lang,
     get_loop,
+    get_video_quality,
     group_assistant,
     is_247,
     is_autoend,
@@ -39,7 +40,9 @@ from AnnieXMedia.utils.database import (
     remove_active_video_chat,
     set_calls_assistant,
     set_loop,
+    set_video_quality,
 )
+from AnnieXMedia.utils.tuning import LOW_RESOURCE_HOST
 from AnnieXMedia.core.prefetch import (
     queue_smart_autoplay_track,
     record_played_track,
@@ -107,6 +110,41 @@ AUDIO_FX_FILTERS = {
     "nightcore": "asetrate=44100*1.18,aresample=44100",
 }
 chat_audio_fx: dict[int, dict[str, Union[str, int, float]]] = {}
+chat_video_quality: dict[int, str] = {}
+
+
+def get_effective_video_quality(chat_id: Optional[int] = None) -> VideoQuality:
+    """Return adaptive or chat-configured VideoQuality (defaults to SD_480p on low-CPU hosts)."""
+    sd_480 = getattr(VideoQuality, "SD_480p", VideoQuality.HD_720p)
+    mode = chat_video_quality.get(chat_id, "auto") if chat_id is not None else "auto"
+    if mode == "720p":
+        return VideoQuality.HD_720p
+    if mode == "480p":
+        return sd_480
+    return sd_480 if LOW_RESOURCE_HOST else VideoQuality.HD_720p
+
+
+async def sync_chat_video_quality(chat_id: int) -> str:
+    """Load persisted video quality preference into fast lookup cache."""
+    mode = await get_video_quality(chat_id)
+    if len(chat_video_quality) > 2048:
+        chat_video_quality.clear()
+    chat_video_quality[chat_id] = mode
+    return mode
+
+
+def get_track_elapsed_seconds(track: Optional[dict], *, is_playing: bool = True) -> int:
+    """Return accurate elapsed seconds for active track, falling back to wall-clock delta."""
+    if not isinstance(track, dict):
+        return 0
+    dur = max(0, int(track.get("seconds") or 0))
+    played = max(0, int(track.get("played") or 0))
+    if played == 0 and is_playing:
+        started_at = float(track.get("played_started_at") or 0.0)
+        if started_at > 0:
+            spd = max(0.5, min(2.0, float(track.get("speed") or 1.0)))
+            played = max(0, int((time.time() - started_at) * spd))
+    return min(played, dur) if dur > 0 else played
 
 
 def get_audio_settings(chat_id: int) -> dict[str, Union[str, int, float]]:
@@ -159,7 +197,7 @@ def dynamic_media_stream(
         return MediaStream(
             media_path=path,
             audio_parameters=AudioQuality.HIGH,
-            video_parameters=VideoQuality.HD_720p,
+            video_parameters=get_effective_video_quality(chat_id),
             audio_flags=MediaStream.Flags.REQUIRED,
             video_flags=MediaStream.Flags.REQUIRED,
             ffmpeg_parameters=final_params,
@@ -172,6 +210,133 @@ def dynamic_media_stream(
             video_flags=MediaStream.Flags.IGNORE,
             ffmpeg_parameters=final_params,
         )
+
+
+def _format_card_caption(base_caption: str, track: Optional[dict]) -> str:
+    ded = str((track or {}).get("dedication") or "").strip() if isinstance(track, dict) else ""
+    if not ded:
+        return base_caption
+    return f"{base_caption}\n\n💝 <b>ᴅᴇᴅɪᴄᴀᴛᴇᴅ :</b> {ded}"
+
+
+async def send_now_playing_card(
+    target_chat_id: int,
+    track: dict,
+    _,
+    *,
+    markup: Optional[InlineKeyboardMarkup] = None,
+    bot_username: Optional[str] = None,
+    reply_msg=None,
+    short_title: bool = True,
+):
+    """Send standardized Now Playing card across VC transitions, skips, and Mini App."""
+    if not isinstance(track, dict):
+        return None
+    bot_user = bot_username or getattr(app, "username", None) or config.BOT_USERNAME
+    raw_title = str(track.get("title") or "Unknown").title()
+    safe_title = html.escape(raw_title[:23] if short_title else raw_title[:60])
+    user = sanitize_telegram_user_html(track.get("by"))
+    queued = str(track.get("file") or "")
+    videoid = str(track.get("vidid") or "")
+    streamtype = str(track.get("streamtype") or "audio")
+    dur = str(track.get("dur") or "0:00")
+    chat_key = int(track.get("_vc_chat_id") or target_chat_id)
+    if markup is None:
+        markup = InlineKeyboardMarkup(stream_markup(_, chat_key))
+
+    if "index_" in queued:
+        photo = config.STREAM_IMG_URL
+        caption = _format_card_caption(_["stream_2"].format(user), track)
+        card_kind = "tg"
+    elif videoid == "telegram":
+        photo = config.TELEGRAM_AUDIO_URL if streamtype == "audio" else config.TELEGRAM_VIDEO_URL
+        caption = _format_card_caption(_["stream_1"].format(config.SUPPORT_CHAT, safe_title, dur, user), track)
+        card_kind = "tg"
+    elif videoid == "soundcloud":
+        photo = config.SOUNCLOUD_IMG_URL if streamtype == "audio" else config.TELEGRAM_VIDEO_URL
+        caption = _format_card_caption(_["stream_1"].format(config.SUPPORT_CHAT, safe_title, dur, user), track)
+        card_kind = "tg"
+    else:
+        photo = await get_thumb(videoid)
+        caption = _format_card_caption(
+            _["stream_1"].format(f"https://t.me/{bot_user}?start=info_{videoid}", safe_title, dur, user),
+            track,
+        )
+        card_kind = "tg" if "live_" in queued else "stream"
+
+    run = None
+    send_photo_fn = (lambda: reply_msg.reply_photo(photo=photo, caption=caption, reply_markup=markup)) if reply_msg else (
+        lambda: app.send_photo(chat_id=target_chat_id, photo=photo, caption=caption, reply_markup=markup)
+    )
+    send_text_fn = (lambda: reply_msg.reply_text(caption, reply_markup=markup)) if reply_msg else (
+        lambda: app.send_message(chat_id=target_chat_id, text=caption, reply_markup=markup)
+    )
+    try:
+        run = await send_photo_fn()
+    except FloodWait as fw:
+        wait_s = min(int(getattr(fw, "value", 1) or 1), 5)
+        await asyncio.sleep(wait_s)
+        try:
+            run = await send_photo_fn()
+        except Exception:
+            with contextlib.suppress(Exception):
+                run = await send_text_fn()
+    except Exception:
+        with contextlib.suppress(Exception):
+            run = await send_text_fn()
+
+    if run is not None:
+        track["mystic"] = run
+        track["markup"] = card_kind
+    return run
+
+
+async def resolve_track_source(
+    track: dict,
+    *,
+    is_video: bool = False,
+    mystic=None,
+    prefer_download: bool = True,
+) -> tuple[Optional[str], bool, bool]:
+    """Resolve playable path/URL for queued entry. Returns (source, direct, is_live)."""
+    if not isinstance(track, dict):
+        return None, False, False
+    queued = str(track.get("file") or "")
+    vidid = str(track.get("vidid") or "")
+    title = str(track.get("title") or "")
+
+    if "live_" in queued:
+        n, link = await YouTube.video(vidid, True)
+        return (link if n and link else None), True, True
+
+    if "vid_" in queued:
+        if prefer_download:
+            with contextlib.suppress(Exception):
+                file_path, direct = await YouTube.download(
+                    vidid, mystic, videoid=True, video=is_video, title=title
+                )
+                if file_path:
+                    return file_path, bool(direct), False
+            n, link = await YouTube.video(vidid, True)
+            if n and link:
+                return link, False, False
+            return None, False, False
+        n, link = await YouTube.video(vidid, True)
+        if n and link:
+            return link, False, False
+        file_path, direct = await YouTube.download(
+            vidid, mystic, videoid=True, video=is_video, title=title
+        )
+        return file_path, bool(direct), False
+
+    if "index_" in queued:
+        return vidid, False, False
+
+    if not queued.startswith(("http://", "https://")) and not os.path.exists(queued) and is_valid_vidid(vidid):
+        from AnnieXMedia.core.track_cache import resolve_missing_local_file
+
+        queued = await resolve_missing_local_file(track, queued)
+    return (queued or None), False, False
 
 async def _clear_(chat_id: int) -> None:
     popped = db.pop(chat_id, None)
@@ -220,6 +385,15 @@ class Call:
         if len(self._last_transition_ts) > 2048:
             self._last_transition_ts.pop(next(iter(self._last_transition_ts)), None)
         self._last_transition_ts[chat_id] = time.monotonic()
+        with contextlib.suppress(Exception):
+            from AnnieXMedia.plugins.admins.callback import voter
+
+            voter.pop(chat_id, None)
+            config.confirmer.pop(chat_id, None)
+        with contextlib.suppress(Exception):
+            from AnnieXMedia.plugins.admins.voteskip import clear_voteskip
+
+            clear_voteskip(chat_id)
 
     def _ensure_clients(self) -> None:
         if self._clients_built:
@@ -524,6 +698,33 @@ class Call:
                 db[chat_id][0]["played_started_at"] = time.time()
 
     @capture_internal_err
+    async def apply_video_quality(self, chat_id: int, mode: str) -> str:
+        """Persist per-chat VideoQuality ('auto'|'480p'|'720p') and refresh active video VC if any."""
+        clean = await set_video_quality(chat_id, mode)
+        if len(chat_video_quality) > 2048:
+            chat_video_quality.clear()
+        chat_video_quality[chat_id] = clean
+        playing = db.get(chat_id) or []
+        if playing and isinstance(playing[0], dict) and str(playing[0].get("streamtype") or "") == "video":
+            async with self._lock_for(chat_id):
+                assistant = await group_assistant(self, chat_id)
+                if assistant is not None:
+                    track = playing[0]
+                    src, direct, _is_live = await resolve_track_source(track, is_video=True, prefer_download=True)
+                    if src:
+                        if direct and "vid_" in str(track.get("file") or ""):
+                            track["file"] = src
+                        is_playing_now = await is_music_playing(chat_id)
+                        elapsed = get_track_elapsed_seconds(track, is_playing=is_playing_now)
+                        dur_sec = max(0, int(track.get("seconds") or 0))
+                        base_p = f"-ss {seconds_to_min(elapsed)}" if (2 < elapsed < max(dur_sec - 4, 0)) else None
+                        stream = dynamic_media_stream(path=src, video=True, ffmpeg_params=base_p, chat_id=chat_id)
+                        self._mark_transition(chat_id)
+                        await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+                        self._mark_transition(chat_id)
+        return clean
+
+    @capture_internal_err
     async def apply_audio_settings(
         self,
         chat_id: int,
@@ -613,6 +814,7 @@ class Call:
                 chat_audio_fx[chat_id] = prev_cfg
                 raise
             self._mark_transition(chat_id)
+            track["speed"] = new_spd
             track["played"] = played
             track["played_started_at"] = time.time()
             if not await is_music_playing(chat_id):
@@ -750,6 +952,7 @@ class Call:
             _ = get_string(lang)
             if assistant is None:
                 raise AssistantErr(_["call_10"])
+            await sync_chat_video_quality(chat_id)
             stream = dynamic_media_stream(
                 path=link, video=bool(video), ffmpeg_params=ffmpeg_params, chat_id=chat_id
             )
@@ -906,301 +1109,56 @@ class Call:
                 check[0]["speed"] = 1.0
 
             video = str(streamtype) == "video"
+            await sync_chat_video_quality(chat_id)
 
-            if "live_" in queued:
-                n, link = await YouTube.video(videoid, True)
-                if n == 0 or not link:
-                    with contextlib.suppress(Exception):
-                        await app.send_message(original_chat_id, text=_["call_6"])
-                    return await self._abort_failed_track(client, chat_id)
-
-                stream = dynamic_media_stream(path=link, video=video, chat_id=chat_id)
-                try:
-                    self._mark_transition(chat_id)
-                    await asyncio.wait_for(client.play(chat_id, stream), timeout=45.0)
-                    self._mark_transition(chat_id)
-                    if chat_id in db and db[chat_id]:
-                        db[chat_id][0]["played_started_at"] = time.time()
-                    self._fail_streaks.pop(chat_id, None)
-                except Exception as exc:
-                    return await self._handle_transition_play_error(
-                        client, chat_id, exc, original_chat_id, _["call_6"]
-                    )
-
-                img = await get_thumb(videoid)
-                button = stream_markup(_, chat_id)
-                run = None
-                try:
-                    run = await app.send_photo(
-                        chat_id=original_chat_id,
-                        photo=img,
-                        caption=_["stream_1"].format(
-                            f"https://t.me/{self._bot_username()}?start=info_{videoid}",
-                            safe_title,
-                            check[0]["dur"],
-                            user,
-                        ),
-                        reply_markup=InlineKeyboardMarkup(button),
-                    )
-                except Exception:
-                    with contextlib.suppress(Exception):
-                        run = await app.send_message(
-                            chat_id=original_chat_id,
-                            text=_["stream_1"].format(
-                                f"https://t.me/{self._bot_username()}?start=info_{videoid}",
-                                safe_title,
-                                check[0]["dur"],
-                                user,
-                            ),
-                            reply_markup=InlineKeyboardMarkup(button),
-                        )
-                if run and chat_id in db and db[chat_id]:
-                    db[chat_id][0]["mystic"] = run
-                    db[chat_id][0]["markup"] = "tg"
-
-            elif "vid_" in queued:
-                mystic = None
+            mystic = None
+            if "vid_" in queued:
                 with contextlib.suppress(Exception):
                     mystic = await app.send_message(original_chat_id, _["call_7"])
-                try:
-                    file_path, direct = await YouTube.download(
-                        videoid,
-                        mystic,
-                        videoid=True,
-                        video=video,
-                        title=title,
-                    )
-                except Exception:
-                    file_path, direct = None, None
-                if not file_path:
-                    if mystic:
-                        with contextlib.suppress(Exception):
-                            await mystic.edit_text(
-                                _["call_6"], link_preview_options=LinkPreviewOptions(is_disabled=True)
-                            )
-                    return await self._abort_failed_track(client, chat_id)
 
-                stream = dynamic_media_stream(path=file_path, video=video, chat_id=chat_id)
-                try:
-                    self._mark_transition(chat_id)
-                    await asyncio.wait_for(client.play(chat_id, stream), timeout=45.0)
-                    self._mark_transition(chat_id)
-                    if chat_id in db and db[chat_id]:
-                        db[chat_id][0]["played_started_at"] = time.time()
-                    self._fail_streaks.pop(chat_id, None)
-                except Exception as exc:
-                    return await self._handle_transition_play_error(
-                        client, chat_id, exc, original_chat_id, _["call_6"], mystic=mystic
-                    )
-
-                if direct and chat_id in db and db[chat_id]:
-                    db[chat_id][0]["file"] = file_path
-                    if not str(file_path).startswith(("http://", "https://")) and file_path not in config.autoclean:
-                        config.autoclean.append(file_path)
-
-                img = await get_thumb(videoid)
-                button = stream_markup(_, chat_id)
+            src, direct, _is_live = await resolve_track_source(
+                check[0], is_video=video, mystic=mystic, prefer_download=True
+            )
+            if not src:
                 if mystic:
                     with contextlib.suppress(Exception):
-                        await mystic.delete()
-                run = None
-                try:
-                    run = await app.send_photo(
-                        chat_id=original_chat_id,
-                        photo=img,
-                        caption=_["stream_1"].format(
-                            f"https://t.me/{self._bot_username()}?start=info_{videoid}",
-                            safe_title,
-                            check[0]["dur"],
-                            user,
-                        ),
-                        reply_markup=InlineKeyboardMarkup(button),
-                    )
-                except Exception:
+                        await mystic.edit_text(
+                            _["call_6"], link_preview_options=LinkPreviewOptions(is_disabled=True)
+                        )
+                elif "live_" in queued:
                     with contextlib.suppress(Exception):
-                        run = await app.send_message(
-                            chat_id=original_chat_id,
-                            text=_["stream_1"].format(
-                                f"https://t.me/{self._bot_username()}?start=info_{videoid}",
-                                safe_title,
-                                check[0]["dur"],
-                                user,
-                            ),
-                            reply_markup=InlineKeyboardMarkup(button),
-                        )
-                if run and chat_id in db and db[chat_id]:
-                    db[chat_id][0]["mystic"] = run
-                    db[chat_id][0]["markup"] = "stream"
+                        await app.send_message(original_chat_id, text=_["call_6"])
+                return await self._abort_failed_track(client, chat_id)
 
-            elif "index_" in queued:
-                stream = dynamic_media_stream(path=videoid, video=video, chat_id=chat_id)
-                try:
-                    self._mark_transition(chat_id)
-                    await asyncio.wait_for(client.play(chat_id, stream), timeout=45.0)
-                    self._mark_transition(chat_id)
-                    if chat_id in db and db[chat_id]:
-                        db[chat_id][0]["played_started_at"] = time.time()
-                    self._fail_streaks.pop(chat_id, None)
-                except Exception as exc:
-                    return await self._handle_transition_play_error(
-                        client, chat_id, exc, original_chat_id, _["call_6"]
-                    )
+            stream = dynamic_media_stream(path=src, video=video, chat_id=chat_id)
+            try:
+                self._mark_transition(chat_id)
+                await asyncio.wait_for(client.play(chat_id, stream), timeout=45.0)
+                self._mark_transition(chat_id)
+                if chat_id in db and db[chat_id]:
+                    db[chat_id][0]["played_started_at"] = time.time()
+                self._fail_streaks.pop(chat_id, None)
+            except Exception as exc:
+                return await self._handle_transition_play_error(
+                    client, chat_id, exc, original_chat_id, _["call_6"], mystic=mystic
+                )
 
-                button = stream_markup(_, chat_id)
-                run = None
-                try:
-                    run = await app.send_photo(
-                        chat_id=original_chat_id,
-                        photo=config.STREAM_IMG_URL,
-                        caption=_["stream_2"].format(user),
-                        reply_markup=InlineKeyboardMarkup(button),
-                    )
-                except Exception:
-                    with contextlib.suppress(Exception):
-                        run = await app.send_message(
-                            chat_id=original_chat_id,
-                            text=_["stream_2"].format(user),
-                            reply_markup=InlineKeyboardMarkup(button),
-                        )
-                if run and chat_id in db and db[chat_id]:
-                    db[chat_id][0]["mystic"] = run
-                    db[chat_id][0]["markup"] = "tg"
+            if direct and "vid_" in str(queued) and chat_id in db and db[chat_id]:
+                db[chat_id][0]["file"] = src
+                if not str(src).startswith(("http://", "https://")) and src not in config.autoclean:
+                    config.autoclean.append(src)
+            if mystic:
+                with contextlib.suppress(Exception):
+                    await mystic.delete()
 
-            else:
-                if (
-                    not queued.startswith(("http://", "https://"))
-                    and not os.path.exists(queued)
-                    and is_valid_vidid(videoid)
-                ):
-                    from AnnieXMedia.core.track_cache import resolve_missing_local_file
-
-                    queued = await resolve_missing_local_file(check[0], queued)
-                stream = dynamic_media_stream(path=queued, video=video, chat_id=chat_id)
-                try:
-                    self._mark_transition(chat_id)
-                    await asyncio.wait_for(client.play(chat_id, stream), timeout=45.0)
-                    self._mark_transition(chat_id)
-                    if chat_id in db and db[chat_id]:
-                        db[chat_id][0]["played_started_at"] = time.time()
-                    self._fail_streaks.pop(chat_id, None)
-                except Exception as exc:
-                    return await self._handle_transition_play_error(
-                        client, chat_id, exc, original_chat_id, _["call_6"]
-                    )
-
-                if videoid == "telegram":
-                    button = stream_markup(_, chat_id)
-                    run = None
-                    try:
-                        run = await app.send_photo(
-                            chat_id=original_chat_id,
-                            photo=(
-                                config.TELEGRAM_AUDIO_URL
-                                if str(streamtype) == "audio"
-                                else config.TELEGRAM_VIDEO_URL
-                            ),
-                            caption=_["stream_1"].format(
-                                config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
-                            ),
-                            reply_markup=InlineKeyboardMarkup(button),
-                        )
-                    except Exception:
-                        with contextlib.suppress(Exception):
-                            run = await app.send_message(
-                                chat_id=original_chat_id,
-                                text=_["stream_1"].format(
-                                    config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
-                                ),
-                                reply_markup=InlineKeyboardMarkup(button),
-                            )
-                    if run and chat_id in db and db[chat_id]:
-                        db[chat_id][0]["mystic"] = run
-                        db[chat_id][0]["markup"] = "tg"
-
-                elif videoid == "soundcloud":
-                    button = stream_markup(_, chat_id)
-                    run = None
-                    try:
-                        run = await app.send_photo(
-                            chat_id=original_chat_id,
-                            photo=config.SOUNCLOUD_IMG_URL,
-                            caption=_["stream_1"].format(
-                                config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
-                            ),
-                            reply_markup=InlineKeyboardMarkup(button),
-                        )
-                    except Exception:
-                        with contextlib.suppress(Exception):
-                            run = await app.send_message(
-                                chat_id=original_chat_id,
-                                text=_["stream_1"].format(
-                                    config.SUPPORT_CHAT, safe_title, check[0]["dur"], user
-                                ),
-                                reply_markup=InlineKeyboardMarkup(button),
-                            )
-                    if run and chat_id in db and db[chat_id]:
-                        db[chat_id][0]["mystic"] = run
-                        db[chat_id][0]["markup"] = "tg"
-
-                else:
-                    img = await get_thumb(videoid)
-                    button = stream_markup(_, chat_id)
-                    run = None
-                    try:
-                        run = await app.send_photo(
-                            chat_id=original_chat_id,
-                            photo=img,
-                            caption=_["stream_1"].format(
-                                f"https://t.me/{self._bot_username()}?start=info_{videoid}",
-                                safe_title,
-                                check[0]["dur"],
-                                user,
-                            ),
-                            reply_markup=InlineKeyboardMarkup(button),
-                        )
-                    except FloodWait as e:
-                        wait_s = min(int(getattr(e, "value", 1) or 1), 5)
-                        LOGGER(__name__).warning(f"FloodWait: Sleeping for {wait_s}s (raw={e.value})")
-                        await asyncio.sleep(wait_s)
-                        try:
-                            run = await app.send_photo(
-                                chat_id=original_chat_id,
-                                photo=img,
-                                caption=_["stream_1"].format(
-                                    f"https://t.me/{self._bot_username()}?start=info_{videoid}",
-                                    safe_title,
-                                    check[0]["dur"],
-                                    user,
-                                ),
-                                reply_markup=InlineKeyboardMarkup(button),
-                            )
-                        except Exception:
-                            with contextlib.suppress(Exception):
-                                run = await app.send_message(
-                                    chat_id=original_chat_id,
-                                    text=_["stream_1"].format(
-                                        f"https://t.me/{self._bot_username()}?start=info_{videoid}",
-                                        safe_title,
-                                        check[0]["dur"],
-                                        user,
-                                    ),
-                                    reply_markup=InlineKeyboardMarkup(button),
-                                )
-                    except Exception:
-                        with contextlib.suppress(Exception):
-                            run = await app.send_message(
-                                chat_id=original_chat_id,
-                                text=_["stream_1"].format(
-                                    f"https://t.me/{self._bot_username()}?start=info_{videoid}",
-                                    safe_title,
-                                    check[0]["dur"],
-                                    user,
-                                ),
-                                reply_markup=InlineKeyboardMarkup(button),
-                            )
-                    if run and chat_id in db and db[chat_id]:
-                        db[chat_id][0]["mystic"] = run
-                        db[chat_id][0]["markup"] = "stream"
+            if chat_id in db and db[chat_id]:
+                db[chat_id][0]["_vc_chat_id"] = chat_id
+                await send_now_playing_card(
+                    original_chat_id,
+                    db[chat_id][0],
+                    _,
+                    bot_username=self._bot_username(),
+                )
 
             if chat_id in db and len(db[chat_id]) >= 2:
                 with contextlib.suppress(Exception):

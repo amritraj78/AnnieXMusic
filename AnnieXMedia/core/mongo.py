@@ -46,6 +46,7 @@ _CHAT_ID_COLLECTIONS = (
     "autoplaydb",
     "mode_247",
     "couple",
+    "chatprefs",
 )
 _USER_ID_COLLECTIONS = ("tgusersdb", "gban", "blockedusers")
 _EXTRA_INDEXES: Dict[str, List[List[Tuple[str, int]]]] = {
