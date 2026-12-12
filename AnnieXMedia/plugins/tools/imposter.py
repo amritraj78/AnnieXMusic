@@ -1,15 +1,16 @@
 # Authored By Certified Coders © 2025
 import html
-from pyrogram import filters
+from pyrogram import enums, filters
 from pyrogram.enums import ParseMode
-from pyrogram.types import Message
+from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from AnnieXMedia import app
+from AnnieXMedia.misc import SUDOERS
 from AnnieXMedia.mongo.pretenderdb import (
     impo_off, impo_on, check_pretender,
     add_userdata, get_userdata,
 )
 from AnnieXMedia.utils.admin_filters import admin_filter
-from AnnieXMedia.utils.errors import capture_err
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from config import BANNED_USERS
 
 _pretender_cache: dict[int, bool] = {}
@@ -22,13 +23,10 @@ def _clean_field(val: str | None, fallback: str = "") -> str:
 
 
 async def _is_pretender_enabled(chat_id: int) -> bool:
-    if chat_id in _pretender_cache:
-        return _pretender_cache[chat_id]
-    enabled = await check_pretender(chat_id)
-    if len(_pretender_cache) > 2048:
-        _pretender_cache.clear()
-    _pretender_cache[chat_id] = enabled
-    return enabled
+    try:
+        return await check_pretender(chat_id)
+    except Exception:
+        return False
 
 
 @app.on_message(filters.group & ~filters.bot & ~filters.via_bot, group=69)
@@ -99,6 +97,21 @@ async def chk_usr(_, message: Message):
             pass
 
 
+def _imposter_markup(cid: int, cur: bool) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✅ ᴇɴᴀʙʟᴇᴅ" if cur else "⚡ ᴇɴᴀʙʟᴇ", callback_data=f"imptog|{cid}|1"),
+                InlineKeyboardButton("⛔ ᴅɪꜱᴀʙʟᴇᴅ" if not cur else "⏸ ᴅɪꜱᴀʙʟᴇ", callback_data=f"imptog|{cid}|0"),
+            ],
+            [
+                InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|back_cmd|0"),
+                InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="close"),
+            ],
+        ]
+    )
+
+
 @app.on_message(
     filters.group
     & filters.command("imposter")
@@ -109,27 +122,65 @@ async def chk_usr(_, message: Message):
 )
 @capture_err
 async def set_mataa(_, message: Message):
+    is_enabled = await check_pretender(message.chat.id)
     if len(message.command) == 1:
+        lbl = "✅ ᴇɴᴀʙʟᴇᴅ" if is_enabled else "⛔ ᴅɪꜱᴀʙʟᴇᴅ"
         return await message.reply(
-            "ᴅᴇᴛᴇᴄᴛ ᴘʀᴇᴛᴇɴᴅᴇʀ ᴜsᴇʀs <b>ᴜsᴀɢᴇ:</b> <code>/imposter enable|disable</code>",
+            f"🕵️ <b>ᴘʀᴇᴛᴇɴᴅᴇʀ / ɪᴍᴘᴏꜱᴛᴇʀ ᴡᴀᴛᴄʜᴇʀ :</b> <code>{lbl}</code>\n"
+            "• <b>ᴜꜱᴀɢᴇ :</b> <code>/imposter on</code> | <code>/imposter off</code>",
             parse_mode=ParseMode.HTML,
+            reply_markup=_imposter_markup(message.chat.id, is_enabled),
         )
     action = message.command[1].lower()
-    is_enabled = await check_pretender(message.chat.id)
     chat_title = _clean_field(message.chat.title, "this chat")
-    if action in ("enable", "on"):
-        if is_enabled:
-            await message.reply("<b>ᴘʀᴇᴛᴇɴᴅᴇʀ ᴍᴏᴅᴇ ɪs ᴀʟʀᴇᴀᴅʏ ᴇɴᴀʙʟᴇᴅ.</b>", parse_mode=ParseMode.HTML)
-        else:
-            await impo_on(message.chat.id)
-            _pretender_cache[message.chat.id] = True
-            await message.reply(f"<b>sᴜᴄᴄᴇssғᴜʟʟʏ ᴇɴᴀʙʟᴇᴅ ᴘʀᴇᴛᴇɴᴅᴇʀ ᴍᴏᴅᴇ ғᴏʀ</b> {chat_title}", parse_mode=ParseMode.HTML)
-    elif action in ("disable", "off"):
-        if not is_enabled:
-            await message.reply("<b>ᴘʀᴇᴛᴇɴᴅᴇʀ ᴍᴏᴅᴇ ɪs ᴀʟʀᴇᴀᴅʏ ᴅɪsᴀʙʟᴇᴅ.</b>", parse_mode=ParseMode.HTML)
-        else:
-            await impo_off(message.chat.id)
-            _pretender_cache[message.chat.id] = False
-            await message.reply(f"<b>sᴜᴄᴄᴇssғᴜʟʟʏ ᴅɪsᴀʙʟᴇᴅ ᴘʀᴇᴛᴇɴᴅᴇʀ ᴍᴏᴅᴇ ғᴏʀ</b> {chat_title}", parse_mode=ParseMode.HTML)
+    if action in ("enable", "on", "1", "yes"):
+        await impo_on(message.chat.id)
+        _pretender_cache[message.chat.id] = True
+        await message.reply(
+            f"✅ <b>ᴇɴᴀʙʟᴇᴅ ᴘʀᴇᴛᴇɴᴅᴇʀ ᴡᴀᴛᴄʜᴇʀ ꜰᴏʀ</b> {chat_title}",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_imposter_markup(message.chat.id, True),
+        )
+    elif action in ("disable", "off", "0", "no"):
+        await impo_off(message.chat.id)
+        _pretender_cache[message.chat.id] = False
+        await message.reply(
+            f"⛔ <b>ᴅɪꜱᴀʙʟᴇᴅ ᴘʀᴇᴛᴇɴᴅᴇʀ ᴡᴀᴛᴄʜᴇʀ ꜰᴏʀ</b> {chat_title}",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_imposter_markup(message.chat.id, False),
+        )
     else:
-        await message.reply("<b>ᴅᴇᴛᴇᴄᴛ ᴘʀᴇᴛᴇɴᴅᴇʀ ᴜsᴇʀs ᴜsᴀɢᴇ : /imposter enable|disable</b>", parse_mode=ParseMode.HTML)
+        await message.reply(
+            "• <b>ᴜꜱᴀɢᴇ :</b> <code>/imposter on</code> | <code>/imposter off</code>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_imposter_markup(message.chat.id, is_enabled),
+        )
+
+
+@app.on_callback_query(filters.regex(r"^imptog\|(-?\d+)\|(0|1)$") & ~BANNED_USERS)
+@capture_callback_err
+async def cb_imposter_toggle(client, cb: CallbackQuery):
+    parts = cb.data.split("|")
+    cid, target = int(parts[1]), parts[2] == "1"
+    uid = cb.from_user.id if cb.from_user else 0
+    is_anon = bool(cb.message and cb.message.sender_chat and cb.message.chat and cb.message.sender_chat.id == cb.message.chat.id)
+    if not is_anon and uid not in SUDOERS:
+        try:
+            u = await client.get_chat_member(cid, uid)
+            if u.status not in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
+                return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
+        except Exception:
+            return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
+    await (impo_on(cid) if target else impo_off(cid))
+    _pretender_cache[cid] = target
+    await cb.answer(f"ɪᴍᴘᴏꜱᴛᴇʀ: {'ᴏɴ' if target else 'ᴏꜰꜰ'}")
+    try:
+        lbl = "✅ ᴇɴᴀʙʟᴇᴅ" if target else "⛔ ᴅɪꜱᴀʙʟᴇᴅ"
+        await cb.edit_message_text(
+            f"🕵️ <b>ᴘʀᴇᴛᴇɴᴅᴇʀ / ɪᴍᴘᴏꜱᴛᴇʀ ᴡᴀᴛᴄʜᴇʀ :</b> <code>{lbl}</code>\n"
+            "• <b>ᴜꜱᴀɢᴇ :</b> <code>/imposter on</code> | <code>/imposter off</code>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_imposter_markup(cid, target),
+        )
+    except Exception:
+        pass

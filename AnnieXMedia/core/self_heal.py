@@ -1702,9 +1702,12 @@ async def backup_and_clean_storage(
 async def _run_pressure_cleanup(now: float) -> None:
     """Monitor container disk & RAM; auto-backup+clean at 90% storage and alert Owner with Clean button."""
     global _last_pressure_prune_ts, _last_storage_alert_ts, _last_auto_90_ts, _last_mongo_prune_ts
+    from AnnieXMedia.utils.database import is_autostorage
+
+    auto_storage_on = await is_autostorage()
 
     # Periodically check MongoDB M0 512MB usage (>=80%) -> auto-prune stale (>30d) track_cache metadata
-    if (now - _last_mongo_prune_ts) >= 3600.0:
+    if auto_storage_on and (now - _last_mongo_prune_ts) >= 3600.0:
         _last_mongo_prune_ts = now
         with contextlib.suppress(Exception):
             from AnnieXMedia.core.mongo import read_mongo_storage_stats
@@ -1730,7 +1733,7 @@ async def _run_pressure_cleanup(now: float) -> None:
     health_state["last_app_storage_mb"] = round(app_mb, 2)
 
     # 1. Critical >= 90% usable disk OR >= 420MB media bloat -> Auto backup to Group/Mongo + clean disk & RAM
-    if (disk_pct >= _DISK_CRITICAL_PCT or app_mb >= _MEDIA_CRITICAL_MB) and (
+    if auto_storage_on and (disk_pct >= _DISK_CRITICAL_PCT or app_mb >= _MEDIA_CRITICAL_MB) and (
         now - _last_auto_90_ts
     ) >= _AUTO_90_COOLDOWN_SEC:
         _last_auto_90_ts = now
@@ -1779,9 +1782,10 @@ async def _run_pressure_cleanup(now: float) -> None:
 
     trimmed = _trim_all_runtime_caches(now, active_ids=active_ids, aggressive=ram_pct >= 90.0)
     protected = snapshot_protected_paths()
-    with contextlib.suppress(Exception):
-        await asyncio.to_thread(prune_storage_cache, 900, 192 * 1024 * 1024, protected)
-        await asyncio.to_thread(_prune_runtime_artifacts, now, False, protected)
+    if auto_storage_on:
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(prune_storage_cache, 900, 192 * 1024 * 1024, protected)
+            await asyncio.to_thread(_prune_runtime_artifacts, now, False, protected)
     await _release_memory_async()
 
     after_m = await asyncio.to_thread(_read_container_metrics)
@@ -1957,10 +1961,13 @@ async def check_and_run_auto_update_now() -> str:
     return await _check_and_run_auto_update(time.time(), force=True)
 
 
+_last_auto_backup_ts = 0.0
+
+
 async def _run_idle_maintenance(now: float) -> None:
-    """Trim caches, prune disk, collect garbage, and check updates automatically while Voice Chats are idle."""
-    global _last_idle_maint_ts, _last_gc_ts
-    from AnnieXMedia.utils.database import get_active_chats
+    """Trim caches, prune disk, backup Mongo periodically, collect garbage, and check updates while idle."""
+    global _last_idle_maint_ts, _last_gc_ts, _last_auto_backup_ts
+    from AnnieXMedia.utils.database import get_active_chats, is_autobackup, is_autostorage
 
     active_ids = await get_active_chats()
     if active_ids:
@@ -1972,8 +1979,9 @@ async def _run_idle_maintenance(now: float) -> None:
     trimmed = _trim_all_runtime_caches(now, active_ids=set())
     protected = snapshot_protected_paths()
 
-    with contextlib.suppress(Exception):
-        await asyncio.to_thread(_prune_runtime_artifacts, now, True, protected)
+    if await is_autostorage():
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(_prune_runtime_artifacts, now, True, protected)
 
     if (now - _last_gc_ts) >= _IDLE_GC_SEC:
         _last_gc_ts = now
@@ -1983,6 +1991,11 @@ async def _run_idle_maintenance(now: float) -> None:
     health_state["last_idle_cleanup_at"] = int(now)
     if trimmed:
         log.debug(f"🧹 Idle self-heal trimmed {trimmed} stale cache entries.")
+
+    if config.LOGGER_ID and (now - _last_auto_backup_ts) >= 43200.0 and await is_autobackup():
+        _last_auto_backup_ts = now
+        with contextlib.suppress(Exception):
+            await backup_and_clean_storage(reason="auto_schedule")
 
     with contextlib.suppress(Exception):
         await _check_and_run_auto_update(now, active_ids=active_ids)
@@ -2043,7 +2056,9 @@ async def run_heal_cycle() -> None:
                 log.debug(f"🛡️ Heal step {step_name} warning: {redact_secrets(str(exc))[:160]}")
 
         now = time.time()
-        if now - _last_prune_ts >= 600:
+        from AnnieXMedia.utils.database import is_autostorage
+
+        if now - _last_prune_ts >= 600 and await is_autostorage():
             _last_prune_ts = now
             protected = snapshot_protected_paths()
             with contextlib.suppress(Exception):
@@ -2084,7 +2099,10 @@ async def _watchdog_loop() -> None:
     await asyncio.sleep(5)
     while _running:
         try:
-            await run_heal_cycle()
+            from AnnieXMedia.utils.database import is_autoheal
+
+            if await is_autoheal():
+                await run_heal_cycle()
         except asyncio.CancelledError:
             raise
         except Exception as exc:

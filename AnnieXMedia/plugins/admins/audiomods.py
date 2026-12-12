@@ -167,7 +167,10 @@ def _mod_markup(key: str, target_cid: int, cur: bool) -> InlineKeyboardMarkup:
                     callback_data=f"amod|{key}|{target_cid}|0",
                 ),
             ],
-            [InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="close")],
+            [
+                InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|back_cmd|0"),
+                InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="close"),
+            ],
         ]
     )
 

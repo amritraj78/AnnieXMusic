@@ -375,6 +375,20 @@ _AUTO_CHAT_KEYS = (
     "autolyrics",
 )
 
+_AUTO_SYS_KEYS = (
+    "autoleave",
+    "autoprefetch",
+    "autocache",
+    "autoheal",
+    "autostorage",
+    "autobackup",
+    "autoadmin",
+    "autowelcome",
+    "autoimposter",
+)
+
+_ALL_GLOBAL_AUTO_KEYS = _AUTO_CHAT_KEYS + _AUTO_SYS_KEYS
+
 _AUTO_CACHE_MAP = {
     "autolevel": autolevel_cache,
     "autotrim": autotrim_cache,
@@ -386,13 +400,20 @@ _AUTO_CACHE_MAP = {
 }
 
 
-async def get_global_auto_prefs() -> dict[str, bool]:
-    """Return global default states for all automatic music & filter features."""
-    global _global_auto_cache
-    defaults = {k: True for k in _AUTO_CHAT_KEYS}
+def _global_auto_defaults() -> dict[str, bool]:
+    defaults = {k: True for k in _ALL_GLOBAL_AUTO_KEYS}
     defaults["autoplay"] = bool(getattr(config, "AUTOPLAY_DEFAULT", True))
+    defaults["autoleave"] = bool(getattr(config, "AUTO_LEAVING_ASSISTANT", True))
+    defaults["autoimposter"] = True
+    return defaults
+
+
+async def get_global_auto_prefs() -> dict[str, bool]:
+    """Return global default states for all automatic music, group & system engines."""
+    global _global_auto_cache
+    defaults = _global_auto_defaults()
     if isinstance(_global_auto_cache, dict):
-        return {k: bool(_global_auto_cache.get(k, defaults[k])) for k in _AUTO_CHAT_KEYS}
+        return {k: bool(_global_auto_cache.get(k, defaults[k])) for k in _ALL_GLOBAL_AUTO_KEYS}
     try:
         doc = await chatprefsdb.find_one({"chat_id": _GLOBAL_AUTO_ID})
     except Exception as exc:
@@ -400,7 +421,7 @@ async def get_global_auto_prefs() -> dict[str, bool]:
         return defaults
     merged = {
         k: bool(doc.get(k, defaults[k])) if isinstance(doc, dict) else defaults[k]
-        for k in _AUTO_CHAT_KEYS
+        for k in _ALL_GLOBAL_AUTO_KEYS
     }
     _global_auto_cache = dict(merged)
     return merged
@@ -433,19 +454,36 @@ async def set_global_auto_pref(field: str, enabled: bool) -> bool:
             )
         except Exception as exc:
             _db_heal(exc, f"sync_global_{field}")
+    elif field == "autowelcome":
+        try:
+            from AnnieXMedia.mongo.welcomedb import set_all_welcome_state
+
+            await set_all_welcome_state(val)
+        except Exception as exc:
+            _db_heal(exc, "sync_global_autowelcome")
+    elif field == "autoimposter":
+        try:
+            from AnnieXMedia.mongo.pretenderdb import set_all_imposter_state
+
+            await set_all_imposter_state(val)
+        except Exception as exc:
+            _db_heal(exc, "sync_global_autoimposter")
     return val
 
 
 async def set_all_global_auto(enabled: bool) -> dict[str, bool]:
-    """Enable or disable all auto features globally (defaults + existing groups)."""
+    """Enable or disable ALL automatic features & background engines globally."""
     global _global_auto_cache
     val = bool(enabled)
-    state = {k: val for k in _AUTO_CHAT_KEYS}
+    state = {k: val for k in _ALL_GLOBAL_AUTO_KEYS}
     _global_auto_cache = dict(state)
     fields = {k: val for k in _AUTO_CACHE_MAP}
     autoplay.clear()
     for cache in _AUTO_CACHE_MAP.values():
         cache.clear()
+    await (autoend_on() if val else autoend_off())
+    await (autoupdate_on() if val else autoupdate_off())
+    await (add_on(2) if val else add_off(2))
     try:
         await chatprefsdb.update_one(
             {"chat_id": _GLOBAL_AUTO_ID}, {"$set": state}, upsert=True
@@ -454,9 +492,91 @@ async def set_all_global_auto(enabled: bool) -> dict[str, bool]:
             {"chat_id": {"$ne": _GLOBAL_AUTO_ID}}, {"$set": fields}
         )
         await autoplaydb.update_many({}, {"$set": {"enabled": val}})
+        from AnnieXMedia.mongo.welcomedb import set_all_welcome_state
+        from AnnieXMedia.mongo.pretenderdb import set_all_imposter_state
+
+        await set_all_welcome_state(val)
+        await set_all_imposter_state(val)
     except Exception as exc:
         _db_heal(exc, "set_all_global_auto")
     return state
+
+
+async def _get_global_sys_flag(field: str, default: bool = True) -> bool:
+    prefs = await get_global_auto_prefs()
+    return bool(prefs.get(field, default))
+
+
+async def is_autoleave() -> bool:
+    return await _get_global_sys_flag("autoleave", True)
+
+
+async def set_autoleave(enabled: bool) -> bool:
+    return await set_global_auto_pref("autoleave", enabled)
+
+
+async def is_autoprefetch() -> bool:
+    return await _get_global_sys_flag("autoprefetch", True)
+
+
+async def set_autoprefetch(enabled: bool) -> bool:
+    return await set_global_auto_pref("autoprefetch", enabled)
+
+
+async def is_autocache() -> bool:
+    return await _get_global_sys_flag("autocache", True)
+
+
+async def set_autocache(enabled: bool) -> bool:
+    return await set_global_auto_pref("autocache", enabled)
+
+
+async def is_autoheal() -> bool:
+    return await _get_global_sys_flag("autoheal", True)
+
+
+async def set_autoheal(enabled: bool) -> bool:
+    return await set_global_auto_pref("autoheal", enabled)
+
+
+async def is_autostorage() -> bool:
+    return await _get_global_sys_flag("autostorage", True)
+
+
+async def set_autostorage(enabled: bool) -> bool:
+    return await set_global_auto_pref("autostorage", enabled)
+
+
+async def is_autobackup() -> bool:
+    return await _get_global_sys_flag("autobackup", True)
+
+
+async def set_autobackup(enabled: bool) -> bool:
+    return await set_global_auto_pref("autobackup", enabled)
+
+
+async def is_autoadmin_sync() -> bool:
+    return await _get_global_sys_flag("autoadmin", True)
+
+
+async def set_autoadmin_sync(enabled: bool) -> bool:
+    return await set_global_auto_pref("autoadmin", enabled)
+
+
+async def is_autowelcome_default() -> bool:
+    return await _get_global_sys_flag("autowelcome", True)
+
+
+async def set_autowelcome_default(enabled: bool) -> bool:
+    return await set_global_auto_pref("autowelcome", enabled)
+
+
+async def is_autoimposter_default() -> bool:
+    return await _get_global_sys_flag("autoimposter", True)
+
+
+async def set_autoimposter_default(enabled: bool) -> bool:
+    return await set_global_auto_pref("autoimposter", enabled)
 
 
 async def is_autoplay(chat_id: int) -> bool:
@@ -741,9 +861,14 @@ async def set_all_chat_auto(chat_id: int, enabled: bool) -> dict[str, bool]:
         await chatprefsdb.update_one(
             {"chat_id": chat_id}, {"$set": fields}, upsert=True
         )
+        from AnnieXMedia.mongo.welcomedb import set_state
+        from AnnieXMedia.mongo.pretenderdb import impo_on, impo_off
+
+        await set_state(chat_id, "on" if val else "off")
+        await (impo_on(chat_id) if val else impo_off(chat_id))
     except Exception as exc:
         _db_heal(exc, "set_all_chat_auto")
-    return {"autoplay": val, **fields}
+    return {"autoplay": val, **fields, "autowelcome": val, "autoimposter": val}
 
 
 async def enable_all_existing_chats_auto() -> int:
@@ -759,7 +884,7 @@ async def enable_all_existing_chats_auto() -> int:
         "autolyrics": True,
         "vquality": "auto",
     }
-    _global_auto_cache = {k: True for k in _AUTO_CHAT_KEYS}
+    _global_auto_cache = {k: True for k in _ALL_GLOBAL_AUTO_KEYS}
     for cache in (
         autoplay,
         autolevel_cache,
@@ -774,11 +899,13 @@ async def enable_all_existing_chats_auto() -> int:
             cache[k] = True
     vquality_cache.clear()
     await autoend_on()
+    await autoupdate_on()
+    await add_on(2)
     modified = 0
     try:
         await chatprefsdb.update_one(
             {"chat_id": _GLOBAL_AUTO_ID},
-            {"$set": {k: True for k in _AUTO_CHAT_KEYS}},
+            {"$set": {k: True for k in _ALL_GLOBAL_AUTO_KEYS}},
             upsert=True,
         )
         res1 = await chatprefsdb.update_many(
@@ -787,6 +914,11 @@ async def enable_all_existing_chats_auto() -> int:
         modified += int(getattr(res1, "modified_count", 0) or 0)
         res2 = await autoplaydb.update_many({}, {"$set": {"enabled": True}})
         modified += int(getattr(res2, "modified_count", 0) or 0)
+        from AnnieXMedia.mongo.welcomedb import set_all_welcome_state
+        from AnnieXMedia.mongo.pretenderdb import set_all_imposter_state
+
+        await set_all_welcome_state(True)
+        await set_all_imposter_state(True)
     except Exception as exc:
         _db_heal(exc, "enable_all_existing_chats_auto")
     return modified

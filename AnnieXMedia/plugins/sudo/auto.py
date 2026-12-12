@@ -1,5 +1,5 @@
 # Authored By Certified Coders © 2025
-"""Owner Auto-Pilot Control Panel & Categorized Inline Command Center (/auto, /allcmds)."""
+"""Owner Zero-Touch Auto-Pilot Panel (20 Engines) & Categorized Inline Command Center."""
 from __future__ import annotations
 
 import contextlib
@@ -14,7 +14,9 @@ from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMa
 from AnnieXMedia import app
 from AnnieXMedia.core.call import StreamController
 from AnnieXMedia.core.self_heal import check_and_run_auto_update_now, get_health_snapshot
-from AnnieXMedia.misc import SUDOERS
+from AnnieXMedia.misc import SUDOERS, db
+from AnnieXMedia.mongo.pretenderdb import check_pretender, impo_off, impo_on
+from AnnieXMedia.mongo.welcomedb import is_on as is_welcome_on, set_state as set_welcome_state
 from AnnieXMedia.plugins.tools.livecaption import (
     start_auto_live_caption_if_enabled,
     stop_live_caption,
@@ -30,32 +32,53 @@ from AnnieXMedia.utils.database import (
     autoupdate_on,
     enable_all_existing_chats_auto,
     get_global_auto_prefs,
+    get_lang,
     is_active_chat,
+    is_autoadmin_sync,
+    is_autobackup,
+    is_autocache,
     is_autodj,
     is_autoend,
+    is_autoheal,
+    is_autoimposter_default,
+    is_autoleave,
     is_autolevel,
     is_autolyrics,
     is_autoplay,
+    is_autoprefetch,
+    is_autostorage,
     is_autotrim,
     is_autoupdate,
+    is_autowelcome_default,
     is_clean_mode,
     is_clean_player,
     is_on_off,
     is_welcome_song,
     set_all_chat_auto,
     set_all_global_auto,
+    set_autoadmin_sync,
+    set_autobackup,
+    set_autocache,
     set_autodj,
+    set_autoheal,
+    set_autoimposter_default,
+    set_autoleave,
     set_autolevel,
     set_autolyrics,
+    set_autoprefetch,
+    set_autostorage,
     set_autotrim,
+    set_autowelcome_default,
     set_clean_mode,
     set_clean_player,
     set_global_auto_pref,
     set_welcome_song,
 )
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
-from AnnieXMedia.misc import db
-from config import BANNED_USERS
+from AnnieXMedia.utils.inline.help import first_page as help_first_page
+from AnnieXMedia.utils.inline.start import private_panel, start_panel
+from config import BANNED_USERS, SUPPORT_CHAT
+from strings import get_string
 from strings.helpers import to_small_caps
 
 
@@ -264,97 +287,160 @@ def _total_command_triggers() -> int:
 async def _collect_status(chat_id: int) -> dict[str, Any]:
     is_group = chat_id < 0
     snap = get_health_snapshot()
-    gprefs = await get_global_auto_prefs() if not is_group else {}
+    gprefs = await get_global_auto_prefs()
     return {
         "is_group": is_group,
+        # Playback & Group (10)
+        "autoplay": await is_autoplay(chat_id) if is_group else bool(gprefs.get("autoplay", True)),
+        "autolevel": await is_autolevel(chat_id) if is_group else bool(gprefs.get("autolevel", True)),
+        "autotrim": await is_autotrim(chat_id) if is_group else bool(gprefs.get("autotrim", True)),
+        "clean_mode": await is_clean_mode(chat_id) if is_group else bool(gprefs.get("clean_mode", True)),
+        "clean_player": await is_clean_player(chat_id) if is_group else bool(gprefs.get("clean_player", True)),
+        "autodj": await is_autodj(chat_id) if is_group else bool(gprefs.get("autodj", True)),
+        "autolyrics": await is_autolyrics(chat_id) if is_group else bool(gprefs.get("autolyrics", True)),
+        "welcome_song": await is_welcome_song(chat_id) if is_group else bool(gprefs.get("welcome_song", True)),
+        "autowelcome": await is_welcome_on(chat_id) if is_group else bool(gprefs.get("autowelcome", True)),
+        "autoimposter": await check_pretender(chat_id) if is_group else bool(gprefs.get("autoimposter", True)),
+        # System & Performance Engines (10)
         "autoend": await is_autoend(),
+        "autoleave": await is_autoleave(),
+        "autoprefetch": await is_autoprefetch(),
+        "autocache": await is_autocache(),
+        "autoheal": await is_autoheal(),
+        "autostorage": await is_autostorage(),
+        "autobackup": await is_autobackup(),
         "autoupdate": await is_autoupdate(),
+        "autoadmin": await is_autoadmin_sync(),
         "logger": await is_on_off(2),
-        "autoplay": await (is_autoplay(chat_id) if is_group else _async_val(gprefs.get("autoplay", True))),
-        "autolevel": await (is_autolevel(chat_id) if is_group else _async_val(gprefs.get("autolevel", True))),
-        "autotrim": await (is_autotrim(chat_id) if is_group else _async_val(gprefs.get("autotrim", True))),
-        "clean_mode": await (is_clean_mode(chat_id) if is_group else _async_val(gprefs.get("clean_mode", True))),
-        "clean_player": await (is_clean_player(chat_id) if is_group else _async_val(gprefs.get("clean_player", True))),
-        "autodj": await (is_autodj(chat_id) if is_group else _async_val(gprefs.get("autodj", True))),
-        "autolyrics": await (is_autolyrics(chat_id) if is_group else _async_val(gprefs.get("autolyrics", True))),
-        "welcome_song": await (is_welcome_song(chat_id) if is_group else _async_val(gprefs.get("welcome_song", True))),
         "heals": int(snap.get("heals", 0)),
     }
 
 
-async def _async_val(val: Any) -> bool:
-    return bool(val)
+def _active_auto_count(status: dict[str, Any]) -> int:
+    keys = (
+        "autoplay", "autolevel", "autotrim", "clean_mode", "clean_player",
+        "autodj", "autolyrics", "welcome_song", "autowelcome", "autoimposter",
+        "autoend", "autoleave", "autoprefetch", "autocache", "autoheal",
+        "autostorage", "autobackup", "autoupdate", "autoadmin", "logger",
+    )
+    return sum(1 for k in keys if status.get(k))
 
 
-def _render_dashboard_html(status: dict[str, Any], chat_title: str) -> str:
+def _render_dashboard_html(status: dict[str, Any], chat_title: str, page: int = 0) -> str:
     scope = (
         f"ɢʀᴏᴜᴘ ({html.escape(to_small_caps(chat_title or 'chat', keep_commands=False))})"
         if status["is_group"]
         else "ɢʟᴏʙᴀʟ / ᴘᴍ ꜱᴄᴏᴘᴇ"
     )
     total_cmds = _total_command_triggers()
-    return (
-        f"🎛️ <b>ᴀɴɴɪᴇ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ &amp; ᴄᴏᴍᴍᴀɴᴅ ᴄᴇɴᴛᴇʀ</b>\n"
-        f"• <b>ꜱᴄᴏᴘᴇ :</b> <code>{scope}</code> · <b>ʜᴇᴀʟꜱ :</b> <code>{status['heals']}</code> · <b>ᴄᴍᴅꜱ :</b> <code>{total_cmds}</code>\n\n"
-        "<b>🌐 ᴀᴜᴛᴏᴍᴀᴛɪᴏɴ ꜱᴛᴀᴛᴜꜱ</b>\n"
-        f"• {_badge(status['autoend'])} <code>ᴀᴜᴛᴏᴇɴᴅ</code> · "
-        f"{_badge(status['autoplay'])} <code>ᴀᴜᴛᴏᴘʟᴀʏ</code> · "
-        f"{_badge(status['autodj'])} <code>ᴀᴜᴛᴏᴅᴊ</code>\n"
-        f"• {_badge(status['autolyrics'])} <code>ᴀᴜᴛᴏʟʀᴄ</code> · "
-        f"{_badge(status['autolevel'])} <code>ᴀᴜᴛᴏʟᴇᴠᴇʟ</code> · "
-        f"{_badge(status['autotrim'])} <code>ᴀᴜᴛᴏᴛʀɪᴍ</code>\n"
-        f"• {_badge(status['clean_mode'])} <code>ᴄʟᴇᴀɴꜰɪʟᴛᴇʀ</code> · "
-        f"{_badge(status['clean_player'])} <code>1-ᴄᴀʀᴅ</code> · "
-        f"{_badge(status['welcome_song'])} <code>ɢʀᴇᴇᴛᴠᴄ</code>\n"
-        f"• {_badge(status['autoupdate'])} <code>ᴀᴜᴛᴏᴜᴘᴅ</code> · "
-        f"{_badge(status['logger'])} <code>ʟᴏɢɢᴇʀ</code>\n\n"
-        "💡 <i>ᴛᴀᴘ ᴀɴʏ ꜱᴡɪᴛᴄʜ ᴛᴏ ᴛᴏɢɢʟᴇ ʟɪᴠᴇ, ᴏʀ ᴏᴘᴇɴ ᴀɴʏ ᴄᴀᴛᴇɢᴏʀʏ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ ꜰᴏʀ ᴏʀɢᴀɴɪᴢᴇᴅ ᴄᴏᴍᴍᴀɴᴅꜱ &amp; ɢᴜɪᴅᴇꜱ.</i>"
+    active_cnt = _active_auto_count(status)
+    header = (
+        f"🎛️ <b>ᴀɴɴɪᴇ ᴢᴇʀᴏ-ᴛᴏᴜᴄʜ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ</b>  [<code>{page + 1}/2</code>]\n"
+        f"• <b>ꜱᴄᴏᴘᴇ :</b> <code>{scope}</code> · <b>ᴀᴄᴛɪᴠᴇ :</b> <code>{active_cnt}/20</code> · <b>ᴄᴍᴅꜱ :</b> <code>{total_cmds}</code>\n\n"
     )
+    if page == 0:
+        body = (
+            "<b>🎵 ᴍᴜꜱɪᴄ &amp; ɢʀᴏᴜᴘ ᴀᴜᴛᴏᴍᴀᴛɪᴏɴ (1/2)</b>\n"
+            f"• {_badge(status['autoplay'])} <code>ᴀᴜᴛᴏᴘʟᴀʏ</code> · "
+            f"{_badge(status['autodj'])} <code>ᴀᴜᴛᴏᴅᴊ</code> · "
+            f"{_badge(status['autolyrics'])} <code>ᴀᴜᴛᴏʟʀᴄ</code>\n"
+            f"• {_badge(status['autolevel'])} <code>ʟᴇᴠᴇʟᴇʀ</code> · "
+            f"{_badge(status['autotrim'])} <code>ꜱɪʟᴇɴᴄᴇ</code> · "
+            f"{_badge(status['clean_mode'])} <code>ꜰɪʟᴛᴇʀ</code>\n"
+            f"• {_badge(status['clean_player'])} <code>1-ᴄᴀʀᴅ</code> · "
+            f"{_badge(status['welcome_song'])} <code>ɢʀᴇᴇᴛᴠᴄ</code> · "
+            f"{_badge(status['autowelcome'])} <code>ᴡᴇʟᴄᴏᴍᴇ</code> · "
+            f"{_badge(status['autoimposter'])} <code>ɪᴍᴘᴏꜱᴛᴇʀ</code>\n\n"
+            "💡 <i>ᴛᴀᴘ ⚡ ᴀʟʟ 20 ᴀᴜᴛᴏ ᴏɴ ᴛᴏ ʀᴜɴ ᴇᴠᴇʀʏᴛʜɪɴɢ ᴡɪᴛʜᴏᴜᴛ ᴍᴀɴᴜᴀʟ ᴄᴏɴᴛʀᴏʟꜱ, ᴏʀ ꜱᴡɪᴛᴄʜ ᴛᴏ 🚀 ꜱʏꜱᴛᴇᴍ ᴇɴɢɪɴᴇꜱ (2/2).</i>"
+        )
+    else:
+        body = (
+            "<b>🚀 ꜱʏꜱᴛᴇᴍ &amp; ᴘᴇʀꜰᴏʀᴍᴀɴᴄᴇ ᴇɴɢɪɴᴇꜱ (2/2)</b>\n"
+            f"• {_badge(status['autoend'])} <code>ᴀᴜᴛᴏᴇɴᴅ</code> · "
+            f"{_badge(status['autoleave'])} <code>ᴀᴜᴛᴏʟᴇᴀᴠᴇ</code> · "
+            f"{_badge(status['autoprefetch'])} <code>ᴘʀᴇꜰᴇᴛᴄʜ</code>\n"
+            f"• {_badge(status['autocache'])} <code>ᴛɢ-ᴄᴀᴄʜᴇ</code> · "
+            f"{_badge(status['autoheal'])} <code>ꜱᴇʟꜰ-ʜᴇᴀʟ</code> ({status['heals']}) · "
+            f"{_badge(status['autostorage'])} <code>ᴅɪꜱᴋ-ᴄʟᴇᴀɴ</code>\n"
+            f"• {_badge(status['autobackup'])} <code>ᴀᴜᴛᴏ-ʙᴀᴄᴋᴜᴘ</code> · "
+            f"{_badge(status['autoupdate'])} <code>ᴀᴜᴛᴏ-ᴜᴘᴅ</code> · "
+            f"{_badge(status['autoadmin'])} <code>ᴀᴅᴍɪɴ-ꜱʏɴᴄ</code> · "
+            f"{_badge(status['logger'])} <code>ʟᴏɢɢᴇʀ</code>\n\n"
+            "⚡ <i>ᴘʀᴇꜰᴇᴛᴄʜ + ᴛɢ-ᴄᴀᴄʜᴇ + ᴀᴅᴍɪɴ-ꜱʏɴᴄ + ꜱᴇʟꜰ-ʜᴇᴀʟ + ᴀᴜᴛᴏ-ʙᴀᴄᴋᴜᴘ ɢɪᴠᴇ ᴍᴀxɪᴍᴜᴍ ꜱᴘᴇᴇᴅ ᴡɪᴛʜ ᴢᴇʀᴏ ᴍᴀɴᴜᴀʟ ᴡᴏʀᴋ.</i>"
+        )
+    return header + body
 
 
-def _dashboard_markup(status: dict[str, Any]) -> InlineKeyboardMarkup:
+def _dashboard_markup(status: dict[str, Any], page: int = 0) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [
         [
-            InlineKeyboardButton("⚡ ᴀʟʟ ᴀᴜᴛᴏ ᴏɴ", callback_data="auto_panel|allon|0"),
-            InlineKeyboardButton("⏸ ᴀʟʟ ᴀᴜᴛᴏ ᴏꜰꜰ", callback_data="auto_panel|alloff|0"),
+            InlineKeyboardButton("⚡ ᴀʟʟ 20 ᴀᴜᴛᴏ ᴏɴ", callback_data=f"auto_panel|allon|{page}"),
+            InlineKeyboardButton("⏸ ᴀʟʟ 20 ᴀᴜᴛᴏ ᴏꜰꜰ", callback_data=f"auto_panel|alloff|{page}"),
         ],
         [
-            InlineKeyboardButton("🌐 ꜱʏɴᴄ ᴀʟʟ ɢʀᴏᴜᴘꜱ", callback_data="auto_panel|allchats|0"),
-            InlineKeyboardButton(f"📚 ᴀʟʟ ᴄᴍᴅꜱ ({_total_command_triggers()})", callback_data="auto_panel|hub|0"),
-        ],
-        [
-            InlineKeyboardButton(f"{_badge(status['autoend'])} ᴀᴜᴛᴏᴇɴᴅ", callback_data="auto_panel|tog|autoend"),
-            InlineKeyboardButton(f"{_badge(status['autoplay'])} ᴀᴜᴛᴏᴘʟᴀʏ", callback_data="auto_panel|tog|autoplay"),
-            InlineKeyboardButton(f"{_badge(status['autodj'])} ᴀᴜᴛᴏᴅᴊ", callback_data="auto_panel|tog|autodj"),
-        ],
-        [
-            InlineKeyboardButton(f"{_badge(status['autolyrics'])} ᴀᴜᴛᴏʟʀᴄ", callback_data="auto_panel|tog|autolyrics"),
-            InlineKeyboardButton(f"{_badge(status['autolevel'])} ʟᴇᴠᴇʟᴇʀ", callback_data="auto_panel|tog|autolevel"),
-            InlineKeyboardButton(f"{_badge(status['autotrim'])} ꜱɪʟᴇɴᴄᴇ", callback_data="auto_panel|tog|autotrim"),
-        ],
-        [
-            InlineKeyboardButton(f"{_badge(status['clean_mode'])} ꜰɪʟᴛᴇʀ", callback_data="auto_panel|tog|cleanmode"),
-            InlineKeyboardButton(f"{_badge(status['clean_player'])} 1-ᴄᴀʀᴅ", callback_data="auto_panel|tog|cleanplayer"),
-            InlineKeyboardButton(f"{_badge(status['welcome_song'])} ɢʀᴇᴇᴛᴠᴄ", callback_data="auto_panel|tog|welcomesong"),
-        ],
-        [
-            InlineKeyboardButton(f"{_badge(status['autoupdate'])} ᴀᴜᴛᴏ-ᴜᴘᴅ", callback_data="auto_panel|tog|autoupdate"),
-            InlineKeyboardButton(f"{_badge(status['logger'])} ʟᴏɢɢᴇʀ", callback_data="auto_panel|tog|logger"),
-            InlineKeyboardButton("🔄 ᴜᴘᴅ ɴᴏᴡ", callback_data="auto_panel|updnow|0"),
+            InlineKeyboardButton("🌐 ꜱʏɴᴄ ᴀʟʟ ɢʀᴏᴜᴘꜱ", callback_data=f"auto_panel|allchats|{page}"),
+            InlineKeyboardButton(f"📚 ᴀʟʟ ᴄᴍᴅꜱ ({_total_command_triggers()})", callback_data="auto_panel|hub|auto"),
         ],
     ]
-    for i in range(0, len(_CAT_ORDER), 2):
-        row = []
-        for key in _CAT_ORDER[i : i + 2]:
-            label = COMMAND_CATEGORIES[key][0]
-            row.append(InlineKeyboardButton(label, callback_data=f"auto_panel|cat|{key}|0"))
-        rows.append(row)
-    rows.append(
-        [
-            InlineKeyboardButton("📄 ᴇxᴘᴏʀᴛ .ᴛxᴛ", callback_data="auto_panel|export|0"),
-            InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="auto_panel|close|0"),
-        ]
-    )
+    if page == 0:
+        rows.extend(
+            [
+                [
+                    InlineKeyboardButton(f"{_badge(status['autoplay'])} ᴀᴜᴛᴏᴘʟᴀʏ", callback_data="auto_panel|tog|autoplay|0"),
+                    InlineKeyboardButton(f"{_badge(status['autodj'])} ᴀᴜᴛᴏᴅᴊ", callback_data="auto_panel|tog|autodj|0"),
+                    InlineKeyboardButton(f"{_badge(status['autolyrics'])} ᴀᴜᴛᴏʟʀᴄ", callback_data="auto_panel|tog|autolyrics|0"),
+                ],
+                [
+                    InlineKeyboardButton(f"{_badge(status['autolevel'])} ʟᴇᴠᴇʟᴇʀ", callback_data="auto_panel|tog|autolevel|0"),
+                    InlineKeyboardButton(f"{_badge(status['autotrim'])} ꜱɪʟᴇɴᴄᴇ", callback_data="auto_panel|tog|autotrim|0"),
+                    InlineKeyboardButton(f"{_badge(status['clean_mode'])} ꜰɪʟᴛᴇʀ", callback_data="auto_panel|tog|cleanmode|0"),
+                ],
+                [
+                    InlineKeyboardButton(f"{_badge(status['clean_player'])} 1-ᴄᴀʀᴅ", callback_data="auto_panel|tog|cleanplayer|0"),
+                    InlineKeyboardButton(f"{_badge(status['welcome_song'])} ɢʀᴇᴇᴛᴠᴄ", callback_data="auto_panel|tog|welcomesong|0"),
+                ],
+                [
+                    InlineKeyboardButton(f"{_badge(status['autowelcome'])} ᴡᴇʟᴄᴏᴍᴇ", callback_data="auto_panel|tog|autowelcome|0"),
+                    InlineKeyboardButton(f"{_badge(status['autoimposter'])} ɪᴍᴘᴏꜱᴛᴇʀ", callback_data="auto_panel|tog|autoimposter|0"),
+                ],
+                [
+                    InlineKeyboardButton("🚀 ꜱʏꜱᴛᴇᴍ ᴇɴɢɪɴᴇꜱ ➡️", callback_data="auto_panel|home|1"),
+                    InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|to_start|0"),
+                    InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="auto_panel|close|0"),
+                ],
+            ]
+        )
+    else:
+        rows.extend(
+            [
+                [
+                    InlineKeyboardButton(f"{_badge(status['autoend'])} ᴀᴜᴛᴏᴇɴᴅ", callback_data="auto_panel|tog|autoend|1"),
+                    InlineKeyboardButton(f"{_badge(status['autoleave'])} ᴀᴜᴛᴏʟᴇᴀᴠᴇ", callback_data="auto_panel|tog|autoleave|1"),
+                    InlineKeyboardButton(f"{_badge(status['autoprefetch'])} ᴘʀᴇꜰᴇᴛᴄʜ", callback_data="auto_panel|tog|autoprefetch|1"),
+                ],
+                [
+                    InlineKeyboardButton(f"{_badge(status['autocache'])} ᴛɢ-ᴄᴀᴄʜᴇ", callback_data="auto_panel|tog|autocache|1"),
+                    InlineKeyboardButton(f"{_badge(status['autoheal'])} ꜱᴇʟꜰ-ʜᴇᴀʟ", callback_data="auto_panel|tog|autoheal|1"),
+                    InlineKeyboardButton(f"{_badge(status['autostorage'])} ᴅɪꜱᴋ-ᴄʟᴇᴀɴ", callback_data="auto_panel|tog|autostorage|1"),
+                ],
+                [
+                    InlineKeyboardButton(f"{_badge(status['autobackup'])} ʙᴀᴄᴋᴜᴘ", callback_data="auto_panel|tog|autobackup|1"),
+                    InlineKeyboardButton(f"{_badge(status['autoupdate'])} ᴀᴜᴛᴏ-ᴜᴘᴅ", callback_data="auto_panel|tog|autoupdate|1"),
+                ],
+                [
+                    InlineKeyboardButton(f"{_badge(status['autoadmin'])} ᴀᴅᴍɪɴ-ꜱʏɴᴄ", callback_data="auto_panel|tog|autoadmin|1"),
+                    InlineKeyboardButton(f"{_badge(status['logger'])} ʟᴏɢɢᴇʀ", callback_data="auto_panel|tog|logger|1"),
+                ],
+                [
+                    InlineKeyboardButton("🔄 ᴜᴘᴅᴀᴛᴇ ɴᴏᴡ", callback_data="auto_panel|updnow|1"),
+                    InlineKeyboardButton("📄 ᴇxᴘᴏʀᴛ .ᴛxᴛ", callback_data="auto_panel|export|0"),
+                ],
+                [
+                    InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|home|0"),
+                    InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="auto_panel|close|0"),
+                ],
+            ]
+        )
     return InlineKeyboardMarkup(rows)
 
 
@@ -362,7 +448,7 @@ def _render_hub_html() -> str:
     total = _total_command_triggers()
     lines = [
         f"📚 <b>ᴀɴɴɪᴇ ɪɴʟɪɴᴇ ᴄᴏᴍᴍᴀɴᴅ ᴄᴇɴᴛᴇʀ</b> (<code>{total} ᴛʀɪɢɢᴇʀꜱ</code>)\n",
-        "<i>ᴛᴀᴘ ᴀɴʏ ᴄᴀᴛᴇɢᴏʀʏ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ ᴛᴏ ᴠɪᴇᴡ ᴏʀɢᴀɴɪᴢᴇᴅ ᴄᴏᴍᴍᴀɴᴅꜱ ᴡɪᴛʜ ᴀʟɪᴀꜱᴇꜱ &amp; ꜰᴜʟʟ ᴇxᴘʟᴀɴᴀᴛɪᴏɴꜱ :</i>\n",
+        "<i>ᴛᴀᴘ ᴀɴʏ ᴄᴀᴛᴇɢᴏʀʏ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ ꜰᴏʀ ᴏʀɢᴀɴɪᴢᴇᴅ ᴄᴏᴍᴍᴀɴᴅꜱ, ᴀʟɪᴀꜱᴇꜱ &amp; ꜰᴜʟʟ ᴇxᴘʟᴀɴᴀᴛɪᴏɴꜱ :</i>\n",
     ]
     for key in _CAT_ORDER:
         title, items = COMMAND_CATEGORIES[key]
@@ -370,7 +456,16 @@ def _render_hub_html() -> str:
     return "\n".join(lines)
 
 
-def _hub_markup() -> InlineKeyboardMarkup:
+def _back_cb_for_origin(origin: str) -> str:
+    if origin == "help":
+        return "help_back_1"
+    if origin == "auto":
+        return "auto_panel|home|0"
+    return "auto_panel|to_start|0"
+
+
+def _hub_markup(origin: str = "auto") -> InlineKeyboardMarkup:
+    org = origin if origin in ("auto", "help", "cmd", "start") else "auto"
     rows: list[list[InlineKeyboardButton]] = []
     for i in range(0, len(_CAT_ORDER), 2):
         row = []
@@ -378,7 +473,7 @@ def _hub_markup() -> InlineKeyboardMarkup:
             row.append(
                 InlineKeyboardButton(
                     COMMAND_CATEGORIES[key][0],
-                    callback_data=f"auto_panel|cat|{key}|0",
+                    callback_data=f"auto_panel|cat|{key}|0|{org}",
                 )
             )
         rows.append(row)
@@ -386,14 +481,20 @@ def _hub_markup() -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton("🎛️ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ", callback_data="auto_panel|home|0"),
             InlineKeyboardButton("📄 ᴇxᴘᴏʀᴛ .ᴛxᴛ", callback_data="auto_panel|export|0"),
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data=_back_cb_for_origin(org)),
             InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="auto_panel|close|0"),
         ]
     )
     return InlineKeyboardMarkup(rows)
 
 
-def _render_category_page(cat_key: str, page: int) -> tuple[str, InlineKeyboardMarkup]:
+def _render_category_page(cat_key: str, page: int, origin: str = "auto") -> tuple[str, InlineKeyboardMarkup]:
     key = cat_key if cat_key in COMMAND_CATEGORIES else _CAT_ORDER[0]
+    org = origin if origin in ("auto", "help", "cmd", "start") else "auto"
     title, items = COMMAND_CATEGORIES[key]
     total_pages = max(1, (len(items) + _PAGE_SIZE - 1) // _PAGE_SIZE)
     page_idx = max(0, min(total_pages - 1, page))
@@ -406,7 +507,7 @@ def _render_category_page(cat_key: str, page: int) -> tuple[str, InlineKeyboardM
         sc_sig = html.escape(to_small_caps(sig))
         sc_desc = html.escape(to_small_caps(desc))
         lines.append(f"• {sc_sig}\n  └ <i>{sc_desc}</i>")
-    lines.append("\n<i>ᴛᴀᴘ ◀️ / ▶️ ᴛᴏ ʙʀᴏᴡꜱᴇ ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅꜱ ɪɴ ᴛʜɪꜱ ꜱᴇᴄᴛɪᴏɴ.</i>")
+    lines.append("\n<i>ᴛᴀᴘ ◀️ / ▶️ ᴛᴏ ʙʀᴏᴡꜱᴇ, ᴏʀ 🔙 ʙᴀᴄᴋ ᴛᴏ ᴄᴀᴛᴇɢᴏʀɪᴇꜱ.</i>")
 
     rows: list[list[InlineKeyboardButton]] = []
     if total_pages > 1:
@@ -414,9 +515,9 @@ def _render_category_page(cat_key: str, page: int) -> tuple[str, InlineKeyboardM
         next_p = (page_idx + 1) % total_pages
         rows.append(
             [
-                InlineKeyboardButton("◀️ ᴘʀᴇᴠ", callback_data=f"auto_panel|cat|{key}|{prev_p}"),
-                InlineKeyboardButton(f"📄 {page_idx + 1}/{total_pages}", callback_data=f"auto_panel|cat|{key}|{page_idx}"),
-                InlineKeyboardButton("ɴᴇxᴛ ▶️", callback_data=f"auto_panel|cat|{key}|{next_p}"),
+                InlineKeyboardButton("◀️ ᴘʀᴇᴠ", callback_data=f"auto_panel|cat|{key}|{prev_p}|{org}"),
+                InlineKeyboardButton(f"📄 {page_idx + 1}/{total_pages}", callback_data=f"auto_panel|cat|{key}|{page_idx}|{org}"),
+                InlineKeyboardButton("ɴᴇxᴛ ▶️", callback_data=f"auto_panel|cat|{key}|{next_p}|{org}"),
             ]
         )
 
@@ -425,13 +526,13 @@ def _render_category_page(cat_key: str, page: int) -> tuple[str, InlineKeyboardM
     next_cat = _CAT_ORDER[(cat_pos + 1) % len(_CAT_ORDER)]
     rows.append(
         [
-            InlineKeyboardButton(f"⬅ {COMMAND_CATEGORIES[prev_cat][0]}", callback_data=f"auto_panel|cat|{prev_cat}|0"),
-            InlineKeyboardButton(f"{COMMAND_CATEGORIES[next_cat][0]} ➡", callback_data=f"auto_panel|cat|{next_cat}|0"),
+            InlineKeyboardButton(f"⬅ {COMMAND_CATEGORIES[prev_cat][0]}", callback_data=f"auto_panel|cat|{prev_cat}|0|{org}"),
+            InlineKeyboardButton(f"{COMMAND_CATEGORIES[next_cat][0]} ➡", callback_data=f"auto_panel|cat|{next_cat}|0|{org}"),
         ]
     )
     rows.append(
         [
-            InlineKeyboardButton("📚 ᴄᴀᴛᴇɢᴏʀɪᴇꜱ", callback_data="auto_panel|hub|0"),
+            InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data=f"auto_panel|hub|{org}"),
             InlineKeyboardButton("🎛️ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ", callback_data="auto_panel|home|0"),
             InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="auto_panel|close|0"),
         ]
@@ -452,24 +553,23 @@ def _build_export_txt() -> str:
 
 async def _apply_global_or_chat_toggle(chat_id: int, key: str) -> tuple[bool, str]:
     is_group = chat_id < 0
-    if key == "autoend":
-        if await is_autoend():
-            await autoend_off()
-            return False, "⛔ ᴀᴜᴛᴏᴇɴᴅ ᴅɪꜱᴀʙʟᴇᴅ"
-        await autoend_on()
-        return True, "✅ ᴀᴜᴛᴏᴇɴᴅ ᴇɴᴀʙʟᴇᴅ"
-    if key == "autoupdate":
-        if await is_autoupdate():
-            await autoupdate_off()
-            return False, "⛔ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ ᴅɪꜱᴀʙʟᴇᴅ"
-        await autoupdate_on()
-        return True, "✅ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ ᴇɴᴀʙʟᴇᴅ"
-    if key == "logger":
-        if await is_on_off(2):
-            await add_off(2)
-            return False, "⛔ ʟᴏɢɢᴇʀ ᴅɪꜱᴀʙʟᴇᴅ"
-        await add_on(2)
-        return True, "✅ ʟᴏɢɢᴇʀ ᴇɴᴀʙʟᴇᴅ"
+    sys_handlers = {
+        "autoend": (is_autoend, lambda v: autoend_on() if v else autoend_off(), "ᴀᴜᴛᴏᴇɴᴅ"),
+        "autoupdate": (is_autoupdate, lambda v: autoupdate_on() if v else autoupdate_off(), "ᴀᴜᴛᴏ-ᴜᴘᴅ"),
+        "logger": (lambda: is_on_off(2), lambda v: add_on(2) if v else add_off(2), "ʟᴏɢɢᴇʀ"),
+        "autoleave": (is_autoleave, set_autoleave, "ᴀᴜᴛᴏʟᴇᴀᴠᴇ"),
+        "autoprefetch": (is_autoprefetch, set_autoprefetch, "ᴘʀᴇꜰᴇᴛᴄʜ"),
+        "autocache": (is_autocache, set_autocache, "ᴛɢ-ᴄᴀᴄʜᴇ"),
+        "autoheal": (is_autoheal, set_autoheal, "ꜱᴇʟꜰ-ʜᴇᴀʟ"),
+        "autostorage": (is_autostorage, set_autostorage, "ᴅɪꜱᴋ-ᴄʟᴇᴀɴ"),
+        "autobackup": (is_autobackup, set_autobackup, "ᴀᴜᴛᴏ-ʙᴀᴄᴋᴜᴘ"),
+        "autoadmin": (is_autoadmin_sync, set_autoadmin_sync, "ᴀᴅᴍɪɴ-ꜱʏɴᴄ"),
+    }
+    if key in sys_handlers:
+        getter, setter, label = sys_handlers[key]
+        nv = not await getter()
+        await setter(nv)
+        return nv, f"{_badge(nv)} {label}: {'ᴏɴ' if nv else 'ᴏꜰꜰ'}"
 
     db_field_map = {
         "autoplay": "autoplay",
@@ -480,6 +580,8 @@ async def _apply_global_or_chat_toggle(chat_id: int, key: str) -> tuple[bool, st
         "autodj": "autodj",
         "welcomesong": "welcome_song",
         "autolyrics": "autolyrics",
+        "autowelcome": "autowelcome",
+        "autoimposter": "autoimposter",
     }
     if key not in db_field_map:
         return False, "❓ ᴜɴᴋɴᴏᴡɴ ᴋᴇʏ"
@@ -516,6 +618,12 @@ async def _apply_global_or_chat_toggle(chat_id: int, key: str) -> tuple[bool, st
     elif key == "welcomesong":
         nv = not await is_welcome_song(chat_id)
         await set_welcome_song(chat_id, nv)
+    elif key == "autowelcome":
+        nv = not await is_welcome_on(chat_id)
+        await set_welcome_state(chat_id, "on" if nv else "off")
+    elif key == "autoimposter":
+        nv = not await check_pretender(chat_id)
+        await (impo_on(chat_id) if nv else impo_off(chat_id))
     else:  # autolyrics
         nv = not await is_autolyrics(chat_id)
         await set_autolyrics(chat_id, nv)
@@ -551,7 +659,7 @@ async def _edit_or_send_panel(cb: CallbackQuery, text: str, markup: InlineKeyboa
 @app.on_message(filters.command(["auto", "autopilot"]) & SUDOERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_owner_auto(_, message: Message):
-    """Open Owner Auto-Pilot Control Panel & Categorized Inline Command Center."""
+    """Open Owner Zero-Touch Auto-Pilot Control Panel & Categorized Command Center."""
     uid = message.from_user.id if message.from_user else 0
     if uid not in SUDOERS:
         return await message.reply_text(
@@ -563,22 +671,20 @@ async def cmd_owner_auto(_, message: Message):
     chat_id = message.chat.id if message.chat else 0
     is_group = chat_id < 0
 
-    if arg in ("all", "cmds", "commands", "list"):
+    if arg in ("cmds", "commands", "list", "hub"):
         return await message.reply_text(
             _render_hub_html(),
             parse_mode=ParseMode.HTML,
-            reply_markup=_hub_markup(),
+            reply_markup=_hub_markup("auto"),
         )
 
-    if arg in ("on", "enable", "1"):
-        await autoend_on()
+    if arg in ("all", "on", "enable", "1"):
+        await set_all_global_auto(True)
         if is_group:
             await set_all_chat_auto(chat_id, True)
             with contextlib.suppress(Exception):
                 if await is_active_chat(chat_id):
                     await StreamController.apply_audio_settings(chat_id, autolevel=True, trim=True)
-        else:
-            await set_all_global_auto(True)
     elif arg in ("off", "disable", "0"):
         if is_group:
             await set_all_chat_auto(chat_id, False)
@@ -588,22 +694,23 @@ async def cmd_owner_auto(_, message: Message):
         else:
             await set_all_global_auto(False)
 
+    page = 1 if arg in ("sys", "system", "engines") else 0
     status = await _collect_status(chat_id)
     await message.reply_text(
-        _render_dashboard_html(status, message.chat.title if message.chat else ""),
+        _render_dashboard_html(status, message.chat.title if message.chat else "", page=page),
         parse_mode=ParseMode.HTML,
-        reply_markup=_dashboard_markup(status),
+        reply_markup=_dashboard_markup(status, page=page),
     )
 
 
 @app.on_message(filters.command(["allcmds", "commands"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
 @capture_err
 async def cmd_all_commands(_, message: Message):
-    """Open the organized 10-category inline Command Directory."""
+    """Open the organized 10-category inline Command Directory with Back buttons."""
     await message.reply_text(
         _render_hub_html(),
         parse_mode=ParseMode.HTML,
-        reply_markup=_hub_markup(),
+        reply_markup=_hub_markup("cmd"),
     )
 
 
@@ -624,9 +731,37 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
             await msg.delete()
         return
 
-    if action == "hub":
+    if action == "to_start":
         await cb.answer()
-        await _edit_or_send_panel(cb, _render_hub_html(), _hub_markup())
+        lang_code = await get_lang(chat_id or uid)
+        _ = get_string(lang_code)
+        is_priv = bool(msg and msg.chat and msg.chat.type == ChatType.PRIVATE)
+        out = private_panel(_) if is_priv else start_panel(_)
+        u_mention = cb.from_user.mention if cb.from_user else "ᴜꜱᴇʀ"
+        await _edit_or_send_panel(
+            cb,
+            _["start_2"].format(u_mention, app.mention),
+            InlineKeyboardMarkup(out),
+        )
+        return
+
+    if action == "back_cmd":
+        await cb.answer()
+        if uid in SUDOERS:
+            status = await _collect_status(chat_id)
+            await _edit_or_send_panel(
+                cb,
+                _render_dashboard_html(status, chat_title, page=0),
+                _dashboard_markup(status, page=0),
+            )
+        else:
+            await _edit_or_send_panel(cb, _render_hub_html(), _hub_markup("cmd"))
+        return
+
+    if action == "hub":
+        origin = parts[2] if len(parts) > 2 else "auto"
+        await cb.answer()
+        await _edit_or_send_panel(cb, _render_hub_html(), _hub_markup(origin))
         return
 
     if action == "cat":
@@ -635,7 +770,8 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
             page = int(parts[3]) if len(parts) > 3 else 0
         except ValueError:
             page = 0
-        text, markup = _render_category_page(cat_key, page)
+        origin = parts[4] if len(parts) > 4 else "auto"
+        text, markup = _render_category_page(cat_key, page, origin)
         await cb.answer()
         await _edit_or_send_panel(cb, text, markup)
         return
@@ -655,22 +791,34 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
         )
         return
 
+    dash_page = 0
     toast = "✅ ᴜᴘᴅᴀᴛᴇᴅ!"
     if action == "home":
         toast = ""
+        try:
+            dash_page = 1 if (len(parts) > 2 and int(parts[2]) == 1) else 0
+        except ValueError:
+            dash_page = 0
         await cb.answer()
     elif action == "allon":
-        await autoend_on()
+        try:
+            dash_page = 1 if (len(parts) > 2 and int(parts[2]) == 1) else 0
+        except ValueError:
+            dash_page = 0
+        await set_all_global_auto(True)
         if is_group:
             await set_all_chat_auto(chat_id, True)
             with contextlib.suppress(Exception):
                 if await is_active_chat(chat_id):
                     await StreamController.apply_audio_settings(chat_id, autolevel=True, trim=True)
-            toast = "⚡ ɢʀᴏᴜᴘ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ ᴏɴ!"
+            toast = "⚡ ᴀʟʟ 20 ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ ᴇɴɢɪɴᴇꜱ ᴏɴ!"
         else:
-            await set_all_global_auto(True)
-            toast = "⚡ ɢʟᴏʙᴀʟ & ɢʀᴏᴜᴘ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ ᴏɴ!"
+            toast = "⚡ ᴀʟʟ 20 ɢʟᴏʙᴀʟ & ɢʀᴏᴜᴘ ᴇɴɢɪɴᴇꜱ ᴏɴ!"
     elif action == "alloff":
+        try:
+            dash_page = 1 if (len(parts) > 2 and int(parts[2]) == 1) else 0
+        except ValueError:
+            dash_page = 0
         if is_group:
             await set_all_chat_auto(chat_id, False)
             with contextlib.suppress(Exception):
@@ -679,13 +827,17 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
             toast = "⏸ ɢʀᴏᴜᴘ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ ᴏꜰꜰ."
         else:
             await set_all_global_auto(False)
-            toast = "⏸ ɢʟᴏʙᴀʟ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ ᴏꜰꜰ."
+            toast = "⏸ ᴀʟʟ 20 ɢʟᴏʙᴀʟ ᴇɴɢɪɴᴇꜱ ᴏꜰꜰ."
     elif action == "allchats":
-        await autoend_on()
+        try:
+            dash_page = 1 if (len(parts) > 2 and int(parts[2]) == 1) else 0
+        except ValueError:
+            dash_page = 0
         await set_all_global_auto(True)
         cnt = await enable_all_existing_chats_auto()
-        toast = f"🌐 ꜱʏɴᴄᴇᴅ {cnt} ɢʀᴏᴜᴘ ᴅᴏᴄꜱ + ɢʟᴏʙᴀʟ ᴅᴇꜰᴀᴜʟᴛꜱ ᴏɴ!"
+        toast = f"🌐 ꜱʏɴᴄᴇᴅ {cnt} ɢʀᴏᴜᴘ ᴅᴏᴄꜱ + 20 ᴇɴɢɪɴᴇꜱ ᴏɴ!"
     elif action == "updnow":
+        dash_page = 1
         await cb.answer("🔍 ᴄʜᴇᴄᴋɪɴɢ ᴜᴘꜱᴛʀᴇᴀᴍ...", show_alert=False)
         res = await check_and_run_auto_update_now()
         with contextlib.suppress(Exception):
@@ -693,6 +845,10 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
         toast = ""
     elif action == "tog":
         key = parts[2] if len(parts) > 2 else ""
+        try:
+            dash_page = 1 if (len(parts) > 3 and int(parts[3]) == 1) else 0
+        except ValueError:
+            dash_page = 0
         _, toast = await _apply_global_or_chat_toggle(chat_id, key)
 
     if toast:
@@ -701,6 +857,6 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
     status = await _collect_status(chat_id)
     await _edit_or_send_panel(
         cb,
-        _render_dashboard_html(status, chat_title),
-        _dashboard_markup(status),
+        _render_dashboard_html(status, chat_title, page=dash_page),
+        _dashboard_markup(status, page=dash_page),
     )

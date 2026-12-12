@@ -56,7 +56,10 @@ def _autoplay_markup(cid: int, cur: bool) -> InlineKeyboardMarkup:
                 InlineKeyboardButton("✅ ᴇɴᴀʙʟᴇᴅ" if cur else "⚡ ᴇɴᴀʙʟᴇ", callback_data=f"aplay|{cid}|1"),
                 InlineKeyboardButton("⛔ ᴅɪꜱᴀʙʟᴇᴅ" if not cur else "⏸ ᴅɪꜱᴀʙʟᴇ", callback_data=f"aplay|{cid}|0"),
             ],
-            [InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="close")],
+            [
+                InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|back_cmd|0"),
+                InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="close"),
+            ],
         ]
     )
 
@@ -395,7 +398,8 @@ def _autoupdate_markup(cur: bool) -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton("🔍 ᴄʜᴇᴄᴋ ɴᴏᴡ", callback_data="aupd|now"),
-                InlineKeyboardButton("🎛️ /auto", callback_data="auto_panel|home|0"),
+                InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|back_cmd|0"),
+                InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="close"),
             ],
         ]
     )

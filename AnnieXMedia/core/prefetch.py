@@ -142,6 +142,10 @@ async def _prefetch_worker(chat_id: int, vidid: str, item: Dict[str, Any]) -> No
     ok = False
     try:
         from AnnieXMedia import YouTube
+        from AnnieXMedia.utils.database import is_autoprefetch
+
+        if not await is_autoprefetch():
+            return
 
         is_video = stream_mode == "video"
         title = str(item.get("title") or vidid)

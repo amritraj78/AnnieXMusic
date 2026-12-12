@@ -128,8 +128,19 @@ def _remember(key: str, doc: Dict[str, Any]) -> None:
     _mem_cache[key] = doc
 
 
+async def _is_cache_enabled() -> bool:
+    try:
+        from AnnieXMedia.utils.database import is_autocache
+
+        return await is_autocache()
+    except Exception:
+        return True
+
+
 async def get_cached_track(vidid: str, is_video: bool = False) -> Optional[Dict[str, Any]]:
     """Look up Telegram file_id + duration metadata in memory, then MongoDB."""
+    if not await _is_cache_enabled():
+        return None
     vid = str(vidid or "").strip()
     if not is_valid_vidid(vid):
         return None
@@ -289,6 +300,8 @@ async def _upload_worker(
     key = _cache_key(vid, is_video)
     mode = "video" if is_video else "audio"
     try:
+        if not await _is_cache_enabled():
+            return False
         from AnnieXMedia import app
 
         if not getattr(app, "id", 0) or not getattr(app, "is_connected", False):

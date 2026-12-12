@@ -120,6 +120,17 @@ async def maybe_submit_dj_request(
     return req_id
 
 
+def _dj_nav_markup(_) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|back_cmd|0"),
+                InlineKeyboardButton(text=_["CLOSE_BUTTON"], callback_data="close"),
+            ]
+        ]
+    )
+
+
 @app.on_message(filters.command(["fairqueue", "cfairqueue"]) & filters.group & ~BANNED_USERS)
 @capture_err
 @AdminActual
@@ -138,7 +149,7 @@ async def cmd_fairqueue(cli, message: Message, _):
             "• <b>ᴜsᴀɢᴇ :</b> <code>/fairqueue on</code>, <code>/fairqueue off</code>, ᴏʀ <code>/fairqueue 2..10</code>\n"
             "<i>ɢʀᴏᴜᴘ ᴀᴅᴍɪɴs ᴀʀᴇ ᴀʟᴡᴀʏs ᴇxᴇᴍᴘᴛ.</i>",
             parse_mode=ParseMode.HTML,
-            reply_markup=close_markup(_),
+            reply_markup=_dj_nav_markup(_),
         )
 
     if arg in ("off", "disable", "0", "no"):
@@ -146,7 +157,7 @@ async def cmd_fairqueue(cli, message: Message, _):
         return await message.reply_text(
             "🎚️ <b>ғᴀɪʀ ᴅᴊ ǫᴜᴇᴜᴇ ᴍᴏᴅᴇ ᴅɪsᴀʙʟᴇᴅ.</b>",
             parse_mode=ParseMode.HTML,
-            reply_markup=close_markup(_),
+            reply_markup=_dj_nav_markup(_),
         )
 
     if arg in ("on", "enable", "yes"):
@@ -163,7 +174,7 @@ async def cmd_fairqueue(cli, message: Message, _):
     return await message.reply_text(
         f"✅ <b>ғᴀɪʀ ᴅᴊ ǫᴜᴇᴜᴇ ᴇɴᴀʙʟᴇᴅ :</b> ᴍᴀx <code>{saved}</code> ᴜᴘᴄᴏᴍɪɴɢ sᴏɴɢs ᴘᴇʀ ᴍᴇᴍʙᴇʀ.",
         parse_mode=ParseMode.HTML,
-        reply_markup=close_markup(_),
+        reply_markup=_dj_nav_markup(_),
     )
 
 
@@ -185,7 +196,7 @@ async def cmd_requestmode(cli, message: Message, _):
             "• <b>ᴜsᴀɢᴇ :</b> <code>/requestmode on</code> | <code>/requestmode off</code>\n"
             "<i>ᴡʜᴇɴ ᴏɴ, ᴍᴇᴍʙᴇʀ sᴏɴɢ ʀᴇǫᴜᴇsᴛs ɴᴇᴇᴅ ᴀᴅᴍɪɴ ✅ ᴀᴘᴘʀᴏᴠᴀʟ ʙᴇғᴏʀᴇ ᴇɴᴛᴇʀɪɴɢ ᴠᴄ.</i>",
             parse_mode=ParseMode.HTML,
-            reply_markup=close_markup(_),
+            reply_markup=_dj_nav_markup(_),
         )
 
     if arg in ("on", "enable", "yes", "1"):
@@ -193,14 +204,14 @@ async def cmd_requestmode(cli, message: Message, _):
         return await message.reply_text(
             "✅ <b>ᴅᴊ ʀᴇǫᴜᴇsᴛ ᴍᴏᴅᴇ ᴇɴᴀʙʟᴇᴅ!</b>\n<i>ᴍᴇᴍʙᴇʀ /play ʀᴇǫᴜᴇsᴛs ɴᴏᴡ ʀᴇǫᴜɪʀᴇ ᴀᴅᴍɪɴ ᴀᴘᴘʀᴏᴠᴀʟ.</i>",
             parse_mode=ParseMode.HTML,
-            reply_markup=close_markup(_),
+            reply_markup=_dj_nav_markup(_),
         )
     if arg in ("off", "disable", "no", "0"):
         await set_request_mode(orig_cid, False)
         return await message.reply_text(
             "☑️ <b>ᴅᴊ ʀᴇǫᴜᴇsᴛ ᴍᴏᴅᴇ ᴅɪsᴀʙʟᴇᴅ!</b>\n<i>ᴍᴇᴍʙᴇʀs ᴄᴀɴ ǫᴜᴇᴜᴇ ᴛʀᴀᴄᴋs ᴅɪʀᴇᴄᴛʟʏ ᴀɢᴀɪɴ.</i>",
             parse_mode=ParseMode.HTML,
-            reply_markup=close_markup(_),
+            reply_markup=_dj_nav_markup(_),
         )
     return await message.reply_text("❌ ᴜsᴇ <code>/requestmode on</code> ᴏʀ <code>/requestmode off</code>.", parse_mode=ParseMode.HTML)
 

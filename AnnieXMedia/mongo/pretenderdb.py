@@ -32,14 +32,41 @@ async def add_userdata(user_id: int, username, first_name, last_name):
 async def check_pretender(chat_id: int) -> bool:
     if not _valid_int(chat_id):
         return False
-    return bool(await impdb.find_one({"chat_id_toggle": chat_id}))
+    doc = await impdb.find_one({"chat_id_toggle": chat_id})
+    if isinstance(doc, dict):
+        if "enabled" in doc:
+            return bool(doc.get("enabled"))
+        return True
+    try:
+        from AnnieXMedia.utils.database import is_autoimposter_default
+
+        return await is_autoimposter_default()
+    except Exception:
+        return False
+
 
 async def impo_on(chat_id: int):
     if not _valid_int(chat_id):
         return
-    await impdb.update_one({"chat_id_toggle": chat_id}, {"$set": {"chat_id_toggle": chat_id}}, upsert=True)
+    await impdb.update_one(
+        {"chat_id_toggle": chat_id},
+        {"$set": {"chat_id_toggle": chat_id, "enabled": True}},
+        upsert=True,
+    )
+
 
 async def impo_off(chat_id: int):
     if not _valid_int(chat_id):
         return
-    await impdb.delete_one({"chat_id_toggle": chat_id})
+    await impdb.update_one(
+        {"chat_id_toggle": chat_id},
+        {"$set": {"chat_id_toggle": chat_id, "enabled": False}},
+        upsert=True,
+    )
+
+
+async def set_all_imposter_state(enabled: bool) -> None:
+    await impdb.update_many(
+        {"chat_id_toggle": {"$exists": True}},
+        {"$set": {"enabled": bool(enabled)}},
+    )

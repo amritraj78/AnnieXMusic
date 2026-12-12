@@ -48,12 +48,12 @@ def first_page(_):
     buttons.extend(generate_help_buttons(_, 1, 15, current_page=1))
     buttons.append(
         [
-            InlineKeyboardButton(text="📚 ᴄᴏᴍᴍᴀɴᴅ ʜᴜʙ", callback_data="auto_panel|hub|0"),
+            InlineKeyboardButton(text="📚 ᴄᴏᴍᴍᴀɴᴅ ʜᴜʙ", callback_data="auto_panel|hub|help"),
         ]
     )
     buttons.append(
         [
-            InlineKeyboardButton(text="๏ ᴍᴇɴᴜ ๏", callback_data="back_to_main"),
+            InlineKeyboardButton(text="🔙 ʙᴀᴄᴋ", callback_data="back_to_main"),
             InlineKeyboardButton(text="๏ ɴᴇxᴛ ๏", callback_data="help_next_2")
         ]
     )
@@ -65,13 +65,13 @@ def second_page(_):
     buttons.extend(generate_help_buttons(_, 16, TOTAL_SECTIONS, current_page=2))
     buttons.append(
         [
-            InlineKeyboardButton(text="📚 ᴄᴏᴍᴍᴀɴᴅ ʜᴜʙ", callback_data="auto_panel|hub|0"),
+            InlineKeyboardButton(text="📚 ᴄᴏᴍᴍᴀɴᴅ ʜᴜʙ", callback_data="auto_panel|hub|help"),
         ]
     )
     buttons.append(
         [
-            InlineKeyboardButton(text="๏ ʙᴀᴄᴋ ๏", callback_data="help_prev_1"),
-            InlineKeyboardButton(text="๏ ᴍᴇɴᴜ ๏", callback_data="back_to_main")
+            InlineKeyboardButton(text="🔙 ʙᴀᴄᴋ", callback_data="help_prev_1"),
+            InlineKeyboardButton(text="🏠 ᴍᴇɴᴜ", callback_data="back_to_main")
         ]
     )
     return InlineKeyboardMarkup(buttons)
@@ -93,8 +93,9 @@ def role_page(_, role_key: str):
         )
     buttons.append(
         [
-            InlineKeyboardButton(text=f"📋 ᴀʟʟ ({TOTAL_SECTIONS})", callback_data="help_back_1"),
-            InlineKeyboardButton(text="๏ ᴍᴇɴᴜ ๏", callback_data="back_to_main"),
+            InlineKeyboardButton(text="🔙 ʙᴀᴄᴋ", callback_data="help_back_1"),
+            InlineKeyboardButton(text="📚 ᴄᴏᴍᴍᴀɴᴅ ʜᴜʙ", callback_data="auto_panel|hub|help"),
+            InlineKeyboardButton(text="🏠 ᴍᴇɴᴜ", callback_data="back_to_main"),
         ]
     )
     return InlineKeyboardMarkup(buttons)

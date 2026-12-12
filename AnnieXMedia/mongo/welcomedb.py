@@ -9,7 +9,19 @@ _col = mongodb["welcome"]
 
 async def is_on(chat_id: int) -> bool:
     doc = await _col.find_one({"_id": chat_id}, {"state": 1})
-    return (doc or {}).get("state", "on") == "on"
+    if doc and "state" in doc:
+        return doc.get("state") == "on"
+    try:
+        from AnnieXMedia.utils.database import is_autowelcome_default
+
+        return await is_autowelcome_default()
+    except Exception:
+        return True
+
+
+async def set_all_welcome_state(enabled: bool) -> None:
+    flag = "on" if enabled else "off"
+    await _col.update_many({}, {"$set": {"state": flag}})
 
 
 async def set_state(chat_id: int, flag: str) -> None:

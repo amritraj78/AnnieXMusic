@@ -17,6 +17,7 @@ from AnnieXMedia.utils.database import (
     is_247,
     is_active_chat,
     is_autoend,
+    is_autoleave,
 )
 
 _leave_task: Optional[asyncio.Task] = None
@@ -24,12 +25,12 @@ _end_task: Optional[asyncio.Task] = None
 
 
 async def auto_leave():
-    if not config.AUTO_LEAVING_ASSISTANT:
-        return
     interval = max(60, int(getattr(config, "AUTO_LEAVE_ASSISTANT_TIME", 600) or 600))
     while True:
         await asyncio.sleep(interval)
         try:
+            if not await is_autoleave():
+                continue
             from AnnieXMedia.core.userbot import assistants
 
             for num in list(assistants):
@@ -124,7 +125,7 @@ def ensure_autoleave_tasks() -> bool:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return False
-    if config.AUTO_LEAVING_ASSISTANT and (_leave_task is None or _leave_task.done()):
+    if _leave_task is None or _leave_task.done():
         _leave_task = loop.create_task(auto_leave(), name="auto-leave")
         started = True
     if _end_task is None or _end_task.done():

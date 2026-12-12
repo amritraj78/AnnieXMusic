@@ -6,10 +6,12 @@ import uuid
 from collections import OrderedDict
 from pyrogram import filters, enums
 from pyrogram.enums import ParseMode
-from pyrogram.types import Message, ChatMemberUpdated, InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from AnnieXMedia import app
+from AnnieXMedia.misc import SUDOERS
 from AnnieXMedia.mongo.welcomedb import is_on, set_state, bump, cool, auto_on
-from AnnieXMedia.utils.errors import capture_err
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
+from config import BANNED_USERS
 
 BG_PATH = "AnnieXMedia/assets/annie/welcome.png"
 FALLBACK_PIC = "AnnieXMedia/assets/upic.png"
@@ -89,6 +91,21 @@ async def safe_send(func, *args, **kwargs):
     except Exception:
         return None
 
+def _welcome_markup(cid: int, cur: bool) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✅ ᴇɴᴀʙʟᴇᴅ" if cur else "⚡ ᴇɴᴀʙʟᴇ", callback_data=f"wctog|{cid}|1"),
+                InlineKeyboardButton("⛔ ᴅɪꜱᴀʙʟᴇᴅ" if not cur else "⏸ ᴅɪꜱᴀʙʟᴇ", callback_data=f"wctog|{cid}|0"),
+            ],
+            [
+                InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|back_cmd|0"),
+                InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="close"),
+            ],
+        ]
+    )
+
+
 @app.on_message(filters.command("welcome") & filters.group & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def toggle(client, m: Message):
@@ -99,6 +116,7 @@ async def toggle(client, m: Message):
             f"👋 <b>ᴡᴇʟᴄᴏᴍᴇ ɢʀᴇᴇᴛɪɴɢꜱ :</b> <code>{lbl}</code>\n"
             "• <b>ᴜꜱᴀɢᴇ :</b> <code>/welcome on</code> | <code>/welcome off</code>",
             parse_mode=ParseMode.HTML,
+            reply_markup=_welcome_markup(m.chat.id, cur),
         )
     is_anon = bool(m.sender_chat and m.chat and m.sender_chat.id == m.chat.id)
     if not is_anon:
@@ -109,7 +127,7 @@ async def toggle(client, m: Message):
             u = await client.get_chat_member(m.chat.id, user_id)
         except Exception:
             return
-        if u.status not in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
+        if user_id not in SUDOERS and u.status not in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
             return await m.reply_text(
                 "<b>⛔ ꜱᴏʀʀʏ, ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴄʜᴀɴɢᴇ ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪꜰɪᴄᴀᴛɪᴏɴꜱ.</b>",
                 parse_mode=ParseMode.HTML,
@@ -123,22 +141,43 @@ async def toggle(client, m: Message):
         return await m.reply_text(
             "• <b>ᴜꜱᴀɢᴇ :</b> <code>/welcome on</code> | <code>/welcome off</code>",
             parse_mode=ParseMode.HTML,
-        )
-    if flag == "off" and not cur:
-        return await m.reply_text(
-            "ℹ️ <b>ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪꜰɪᴄᴀᴛɪᴏɴꜱ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ᴅɪꜱᴀʙʟᴇᴅ.</b>",
-            parse_mode=ParseMode.HTML,
-        )
-    if flag == "on" and cur:
-        return await m.reply_text(
-            "ℹ️ <b>ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪꜰɪᴄᴀᴛɪᴏɴꜱ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ᴇɴᴀʙʟᴇᴅ.</b>",
-            parse_mode=ParseMode.HTML,
+            reply_markup=_welcome_markup(m.chat.id, cur),
         )
     await set_state(m.chat.id, flag)
+    new_cur = flag == "on"
     await m.reply_text(
-        f"👋 <b>{'ᴇɴᴀʙʟᴇᴅ' if flag == 'on' else 'ᴅɪꜱᴀʙʟᴇᴅ'} ᴡᴇʟᴄᴏᴍᴇ ɪɴ {html.escape(m.chat.title or 'Chat')}</b>",
+        f"👋 <b>{'ᴇɴᴀʙʟᴇᴅ' if new_cur else 'ᴅɪꜱᴀʙʟᴇᴅ'} ᴡᴇʟᴄᴏᴍᴇ ɪɴ {html.escape(m.chat.title or 'Chat')}</b>",
         parse_mode=ParseMode.HTML,
+        reply_markup=_welcome_markup(m.chat.id, new_cur),
     )
+
+
+@app.on_callback_query(filters.regex(r"^wctog\|(-?\d+)\|(0|1)$") & ~BANNED_USERS)
+@capture_callback_err
+async def cb_welcome_toggle(client, cb: CallbackQuery):
+    parts = cb.data.split("|")
+    cid, target = int(parts[1]), parts[2] == "1"
+    uid = cb.from_user.id if cb.from_user else 0
+    is_anon = bool(cb.message and cb.message.sender_chat and cb.message.chat and cb.message.sender_chat.id == cb.message.chat.id)
+    if not is_anon and uid not in SUDOERS:
+        try:
+            u = await client.get_chat_member(cid, uid)
+            if u.status not in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
+                return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
+        except Exception:
+            return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
+    await set_state(cid, "on" if target else "off")
+    await cb.answer(f"ᴡᴇʟᴄᴏᴍᴇ: {'ᴏɴ' if target else 'ᴏꜰꜰ'}")
+    try:
+        lbl = "✅ ᴇɴᴀʙʟᴇᴅ" if target else "⛔ ᴅɪꜱᴀʙʟᴇᴅ"
+        await cb.edit_message_text(
+            f"👋 <b>ᴡᴇʟᴄᴏᴍᴇ ɢʀᴇᴇᴛɪɴɢꜱ :</b> <code>{lbl}</code>\n"
+            "• <b>ᴜꜱᴀɢᴇ :</b> <code>/welcome on</code> | <code>/welcome off</code>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_welcome_markup(cid, target),
+        )
+    except Exception:
+        pass
 
 @app.on_chat_member_updated(filters.group, group=-3)
 @capture_err

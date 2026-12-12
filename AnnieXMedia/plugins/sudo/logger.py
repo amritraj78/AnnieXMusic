@@ -18,7 +18,10 @@ def _logger_markup(cur: bool) -> InlineKeyboardMarkup:
                 InlineKeyboardButton("✅ ᴇɴᴀʙʟᴇᴅ" if cur else "⚡ ᴇɴᴀʙʟᴇ", callback_data="logtog|1"),
                 InlineKeyboardButton("⛔ ᴅɪꜱᴀʙʟᴇᴅ" if not cur else "⏸ ᴅɪꜱᴀʙʟᴇ", callback_data="logtog|0"),
             ],
-            [InlineKeyboardButton("🎛️ ᴏᴘᴇɴ /auto ᴘᴀɴᴇʟ", callback_data="auto_panel|home|0")],
+            [
+                InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|back_cmd|0"),
+                InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="close"),
+            ],
         ]
     )
 

@@ -32,7 +32,15 @@ def _vquality_markup(chat_id: int, current: str, _) -> InlineKeyboardMarkup:
                 callback_data=f"vq_set|{chat_id}|{key}",
             )
         )
-    return InlineKeyboardMarkup([rows, [InlineKeyboardButton(text=_["CLOSE_BUTTON"], callback_data="close")]])
+    return InlineKeyboardMarkup(
+        [
+            rows,
+            [
+                InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|back_cmd|0"),
+                InlineKeyboardButton(text=_["CLOSE_BUTTON"], callback_data="close"),
+            ],
+        ]
+    )
 
 
 @app.on_message(filters.command(["vquality", "cvquality"]) & filters.group & ~BANNED_USERS)

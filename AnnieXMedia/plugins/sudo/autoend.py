@@ -23,7 +23,10 @@ def _autoend_markup(cur: bool) -> InlineKeyboardMarkup:
                     callback_data="aend|0",
                 ),
             ],
-            [InlineKeyboardButton("🎛️ ᴏᴘᴇɴ /auto ᴘᴀɴᴇʟ", callback_data="auto_panel|home|0")],
+            [
+                InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|back_cmd|0"),
+                InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="close"),
+            ],
         ]
     )
 

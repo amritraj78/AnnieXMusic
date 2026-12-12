@@ -11,6 +11,7 @@ from AnnieXMedia.utils.database import (
     get_lang,
     get_upvote_count,
     is_active_chat,
+    is_autoadmin_sync,
     is_maintenance,
     is_nonadmin_chat,
     is_skipmode,
@@ -66,6 +67,34 @@ async def _ensure_adminlist(chat_id: int) -> list[int]:
     return ids
 
 
+async def _try_live_admin_refresh(chat_id: int, uid: int) -> bool:
+    """Live-verify newly promoted group admins when Auto-Admin-Sync is ON so /reload isn't needed."""
+    if not uid or not chat_id or chat_id >= 0:
+        return False
+    try:
+        if not await is_autoadmin_sync():
+            return False
+        mem = await app.get_chat_member(chat_id, uid)
+        if mem and mem.status in (ChatMemberStatus.OWNER, ChatMemberStatus.ADMINISTRATOR):
+            cur = adminlist.setdefault(chat_id, [])
+            if uid not in cur:
+                cur.append(uid)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+async def _is_anon_group_owner(message) -> bool:
+    """Allow anonymous group owners/admins posting as chat itself when Auto-Admin-Sync is ON."""
+    if not (message.sender_chat and message.chat and message.sender_chat.id == message.chat.id):
+        return False
+    try:
+        return await is_autoadmin_sync()
+    except Exception:
+        return False
+
+
 def AdminRightsCheck(mystic):
     async def wrapper(client, message):
         if await is_maintenance() is False:
@@ -86,7 +115,7 @@ def AdminRightsCheck(mystic):
             _ = get_string(language)
         except Exception:
             _ = get_string("en")
-        if message.sender_chat:
+        if message.sender_chat and not await _is_anon_group_owner(message):
             upl = InlineKeyboardMarkup(
                 [
                     [
@@ -111,56 +140,54 @@ def AdminRightsCheck(mystic):
         if not await is_active_chat(chat_id):
             return await message.reply_text(_["general_5"])
         is_non_admin = await is_nonadmin_chat(message.chat.id)
-        if not is_non_admin:
+        if not is_non_admin and not await _is_anon_group_owner(message):
             uid = message.from_user.id if message.from_user else 0
             if uid not in SUDOERS:
                 admins = await _ensure_adminlist(message.chat.id)
-                if not admins:
-                    return await message.reply_text(_["admin_13"])
-                else:
-                    if not uid or uid not in admins:
-                        if await is_skipmode(message.chat.id):
-                            upvote = await get_upvote_count(message.chat.id)
-                            text = f"""<b>ᴀᴅᴍɪɴ ʀɪɢʜᴛs ɴᴇᴇᴅᴇᴅ</b>
+                if (not admins or uid not in admins) and not await _try_live_admin_refresh(message.chat.id, uid):
+                    if not admins:
+                        return await message.reply_text(_["admin_13"])
+                    if await is_skipmode(message.chat.id):
+                        upvote = await get_upvote_count(message.chat.id)
+                        text = f"""<b>ᴀᴅᴍɪɴ ʀɪɢʜᴛs ɴᴇᴇᴅᴇᴅ</b>
 
 ʀᴇғʀᴇsʜ ᴀᴅᴍɪɴ ᴄᴀᴄʜᴇ ᴠɪᴀ : /reload
 
 » {upvote} ᴠᴏᴛᴇs ɴᴇᴇᴅᴇᴅ ғᴏʀ ᴘᴇʀғᴏʀᴍɪɴɢ ᴛʜɪs ᴀᴄᴛɪᴏɴ."""
 
-                            command = (message.command[0] if message.command else "skip").lower()
-                            if command.startswith("c"):
-                                command = command[1:]
-                            MODE = _UPVOTE_CMD_MAP.get(command)
-                            if not MODE:
-                                return await message.reply_text(_["admin_14"])
-                            upl = InlineKeyboardMarkup(
-                                [
-                                    [
-                                        InlineKeyboardButton(
-                                            text="ᴠᴏᴛᴇ",
-                                            callback_data=f"UpVote|{chat_id}_{MODE}",
-                                        ),
-                                    ]
-                                ]
-                            )
-                            if chat_id not in confirmer:
-                                confirmer[chat_id] = {}
-                            elif len(confirmer[chat_id]) > 50:
-                                confirmer[chat_id].clear()
-                            try:
-                                vidid = db[chat_id][0]["vidid"]
-                                file = db[chat_id][0]["file"]
-                            except Exception:
-                                return await message.reply_text(_["admin_14"])
-                            senn = await message.reply_text(text, reply_markup=upl)
-                            if senn:
-                                confirmer[chat_id][senn.id] = {
-                                    "vidid": vidid,
-                                    "file": file,
-                                }
-                            return
-                        else:
+                        command = (message.command[0] if message.command else "skip").lower()
+                        if command.startswith("c"):
+                            command = command[1:]
+                        MODE = _UPVOTE_CMD_MAP.get(command)
+                        if not MODE:
                             return await message.reply_text(_["admin_14"])
+                        upl = InlineKeyboardMarkup(
+                            [
+                                [
+                                    InlineKeyboardButton(
+                                        text="ᴠᴏᴛᴇ",
+                                        callback_data=f"UpVote|{chat_id}_{MODE}",
+                                    ),
+                                ]
+                            ]
+                        )
+                        if chat_id not in confirmer:
+                            confirmer[chat_id] = {}
+                        elif len(confirmer[chat_id]) > 50:
+                            confirmer[chat_id].clear()
+                        try:
+                            vidid = db[chat_id][0]["vidid"]
+                            file = db[chat_id][0]["file"]
+                        except Exception:
+                            return await message.reply_text(_["admin_14"])
+                        senn = await message.reply_text(text, reply_markup=upl)
+                        if senn:
+                            confirmer[chat_id][senn.id] = {
+                                "vidid": vidid,
+                                "file": file,
+                            }
+                        return
+                    return await message.reply_text(_["admin_14"])
 
         return await mystic(client, message, _, chat_id)
 
@@ -188,18 +215,19 @@ def AdminActual(mystic):
         except Exception:
             _ = get_string("en")
         if message.sender_chat:
-            upl = InlineKeyboardMarkup(
-                [
+            if not await _is_anon_group_owner(message):
+                upl = InlineKeyboardMarkup(
                     [
-                        InlineKeyboardButton(
-                            text="ʜᴏᴡ ᴛᴏ ғɪx ?",
-                            callback_data="AnonymousAdmin",
-                        ),
+                        [
+                            InlineKeyboardButton(
+                                text="ʜᴏᴡ ᴛᴏ ғɪx ?",
+                                callback_data="AnonymousAdmin",
+                            ),
+                        ]
                     ]
-                ]
-            )
-            return await message.reply_text(_["general_3"], reply_markup=upl)
-        if not message.from_user or message.from_user.id not in SUDOERS:
+                )
+                return await message.reply_text(_["general_3"], reply_markup=upl)
+        elif not message.from_user or message.from_user.id not in SUDOERS:
             if not message.from_user:
                 return await message.reply_text(_["general_4"])
             try:
