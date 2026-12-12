@@ -7,7 +7,13 @@ from pyrogram.types import Message
 
 from AnnieXMedia import app
 from AnnieXMedia.misc import SUDOERS
-from AnnieXMedia.utils.database import add_banned_user, get_banned_users, is_banned_user, remove_banned_user
+from AnnieXMedia.utils.database import (
+    add_banned_user,
+    get_banned_users,
+    is_banned_user,
+    is_gbanned_user,
+    remove_banned_user,
+)
 from AnnieXMedia.utils.decorators.language import language
 from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.extraction import extract_user
@@ -28,7 +34,8 @@ async def useradd(client, message: Message, _):
         return await message.reply_text("🚫 Cannot block a sudoer or the bot itself.")
     if await is_banned_user(user.id) or user.id in BANNED_USERS:
         return await message.reply_text(_["block_1"].format(user.mention), parse_mode=ParseMode.HTML)
-    await add_banned_user(user.id)
+    if not await add_banned_user(user.id):
+        return await message.reply_text("⚠️ Database write failed while blocking user.")
     BANNED_USERS.add(user.id)
     await message.reply_text(_["block_2"].format(user.mention), parse_mode=ParseMode.HTML)
 
@@ -45,8 +52,10 @@ async def userdel(client, message: Message, _):
         return await message.reply_text(_["general_1"])
     if not await is_banned_user(user.id) and user.id not in BANNED_USERS:
         return await message.reply_text(_["block_3"].format(user.mention), parse_mode=ParseMode.HTML)
-    await remove_banned_user(user.id)
-    BANNED_USERS.discard(user.id)
+    if not await remove_banned_user(user.id):
+        return await message.reply_text("⚠️ Database write failed while unblocking user.")
+    if not await is_gbanned_user(user.id):
+        BANNED_USERS.discard(user.id)
     await message.reply_text(_["block_4"].format(user.mention), parse_mode=ParseMode.HTML)
 
 

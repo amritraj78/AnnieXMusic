@@ -14,6 +14,7 @@ import config
 from AnnieXMedia.core.dir import CACHE_DIR
 from AnnieXMedia.core.mongo import mongodb
 from AnnieXMedia.core.tasks import spawn_task
+from pyrogram.enums import ParseMode
 from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.utils.database import (
     get_blocked_words,
@@ -372,6 +373,7 @@ async def _execute_scheduled_party(chat_id: int, query: str, creator_name: str) 
         msg = await app.send_message(
             chat_id,
             f"🎉 <b>sᴄʜᴇᴅᴜʟᴇᴅ ʟɪsᴛᴇɴɪɴɢ ᴘᴀʀᴛʏ sᴛᴀʀᴛɪɴɢ!</b>\n• <b>ʜᴏsᴛ :</b> {html.escape(creator_name)}\n• <b>ᴛʀᴀᴄᴋ :</b> <code>{html.escape(str(details.get('title') or query)[:50])}</code>",
+            parse_mode=ParseMode.HTML,
         )
         await stream(
             _,
@@ -411,6 +413,7 @@ async def trigger_welcome_shoutout(chat_id: int, member_name: str) -> None:
         await app.send_message(
             chat_id,
             f"🎶 <b>ᴡᴇʟᴄᴏᴍᴇ ᴛᴏ ᴛʜᴇ ᴍᴜsɪᴄ ʟᴏᴜɴɢᴇ, {html.escape(safe_n)}!</b> ᴊᴏɪɴ ᴛʜᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ!",
+            parse_mode=ParseMode.HTML,
         )
 
 
@@ -433,7 +436,12 @@ async def maybe_queue_autodj_bump(chat_id: int, next_title: str, requester: str)
         from AnnieXMedia import app
 
         with contextlib.suppress(Exception):
-            await app.send_voice(chat_id, voice=clip, caption=f"🎙️ <b>ᴀɪ ᴅᴊ :</b> <i>ɴᴏᴡ sᴘɪɴɴɪɴɢ {html.escape(clean_t)}</i>")
+            await app.send_voice(
+                chat_id,
+                voice=clip,
+                caption=f"🎙️ <b>ᴀɪ ᴅᴊ :</b> ɴᴏᴡ ꜱᴘɪɴɴɪɴɢ {html.escape(clean_t)}",
+                parse_mode=ParseMode.HTML,
+            )
 
 
 async def register_and_clean_previous_card(chat_id: int, new_msg) -> None:

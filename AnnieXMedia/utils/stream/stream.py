@@ -5,6 +5,7 @@ import os
 from random import randint
 from typing import Optional, Union
 
+from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardMarkup
 
 import config
@@ -20,6 +21,7 @@ from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.misc import SUDOERS, db
 from AnnieXMedia.utils.database import add_active_video_chat, is_active_chat
 from AnnieXMedia.utils.exceptions import AssistantErr
+from AnnieXMedia.utils.formatters import time_to_seconds
 from AnnieXMedia.utils.inline import aq_markup, close_markup, stream_markup
 from AnnieXMedia.utils.pastebin import ANNIEBIN
 from AnnieXMedia.utils.security import is_safe_http_url, sanitize_telegram_user_html
@@ -41,6 +43,7 @@ async def _send_now_playing(
             original_chat_id,
             photo=photo,
             caption=caption,
+            parse_mode=ParseMode.HTML,
             reply_markup=markup,
         )
         spawn_task(register_and_clean_previous_card(original_chat_id, msg), name=f"clean_np_{original_chat_id}")
@@ -50,6 +53,7 @@ async def _send_now_playing(
             msg = await app.send_message(
                 original_chat_id,
                 text=caption,
+                parse_mode=ParseMode.HTML,
                 reply_markup=markup,
             )
             spawn_task(register_and_clean_previous_card(original_chat_id, msg), name=f"clean_np_{original_chat_id}")
@@ -67,8 +71,24 @@ async def _safe_send_queued(
         await app.send_message(
             chat_id=original_chat_id,
             text=text,
+            parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(buttons),
         )
+
+
+def _safe_dur_sec(duration_min: Union[str, int, None]) -> int:
+    try:
+        return max(0, int(time_to_seconds(str(duration_min or "0:00"))))
+    except Exception:
+        return 0
+
+
+async def _enforce_clean_filter(original_chat_id: int, title: str, duration_min, is_privileged: bool) -> None:
+    if is_privileged:
+        return
+    blocked_kw = await is_track_blocked_for_chat(original_chat_id, title, _safe_dur_sec(duration_min))
+    if blocked_kw:
+        raise AssistantErr(f"🚫 ᴛʀᴀᴄᴋ ʙʟᴏᴄᴋᴇᴅ ʙʏ ɢʀᴏᴜᴘ ᴄʟᴇᴀɴ ғɪʟᴛᴇʀ (<code>{html.escape(blocked_kw)}</code>).")
 
 
 def _with_dedication(caption: str, extra: Optional[dict]) -> str:
@@ -134,6 +154,10 @@ async def stream(
             if str(duration_min) == "None":
                 continue
             if duration_sec and duration_sec > config.DURATION_LIMIT:
+                continue
+            if not is_privileged and await is_track_blocked_for_chat(
+                original_chat_id, title, duration_sec
+            ):
                 continue
 
             if await is_active_chat(chat_id):
@@ -247,9 +271,7 @@ async def stream(
         duration_min = result["duration_min"]
         thumbnail = result["thumb"]
 
-        blocked_kw = await is_track_blocked_for_chat(original_chat_id, title)
-        if blocked_kw and not is_privileged:
-            raise AssistantErr(f"🚫 ᴛʀᴀᴄᴋ ʙʟᴏᴄᴋᴇᴅ ʙʏ ɢʀᴏᴜᴘ ᴄʟᴇᴀɴ ғɪʟᴛᴇʀ (<code>{html.escape(blocked_kw)}</code>).")
+        await _enforce_clean_filter(original_chat_id, title, duration_min, is_privileged)
 
         merged_extra = dict(extra) if isinstance(extra, dict) else {}
         if thumbnail:
@@ -340,6 +362,7 @@ async def stream(
         duration_min = result["duration_min"]
         if not file_path:
             raise AssistantErr(_["play_14"])
+        await _enforce_clean_filter(original_chat_id, title, duration_min, is_privileged)
 
         if await is_active_chat(chat_id):
             await put_queue(
@@ -394,6 +417,7 @@ async def stream(
         duration_min = result["dur"]
         if not file_path:
             raise AssistantErr(_["play_14"])
+        await _enforce_clean_filter(original_chat_id, title, duration_min, is_privileged)
 
         if await is_active_chat(chat_id):
             await put_queue(
@@ -450,6 +474,8 @@ async def stream(
         title = (result["title"]).title()
         thumbnail = result["thumb"]
         duration_min = "Live Track"
+
+        await _enforce_clean_filter(original_chat_id, title, duration_min, is_privileged)
 
         if await is_active_chat(chat_id):
             await put_queue(
@@ -534,6 +560,7 @@ async def stream(
             with contextlib.suppress(Exception):
                 await mystic.edit_text(
                     text=_["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
+                    parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(button),
                 )
         else:

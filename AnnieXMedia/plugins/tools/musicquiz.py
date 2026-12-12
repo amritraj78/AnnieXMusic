@@ -135,18 +135,19 @@ def _quiz_menu_markup() -> InlineKeyboardMarkup:
             )
             for k in keys[i : i + 2]
         ])
+    rows.append([InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="close")])
     return InlineKeyboardMarkup(rows)
 
 
 def _format_tournament_summary(scores: Dict[int, tuple[str, int]]) -> str:
     if not scores:
-        return "<i>ɴᴏ ᴡɪɴɴᴇʀs ᴛʜɪs ᴛᴏᴜʀɴᴀᴍᴇɴᴛ.</i>"
+        return "ɴᴏ ᴡɪɴɴᴇʀꜱ ᴛʜɪꜱ ᴛᴏᴜʀɴᴀᴍᴇɴᴛ."
     ranked = sorted(scores.items(), key=lambda kv: kv[1][1], reverse=True)
     medals = ["🥇", "🥈", "🥉"]
     lines = []
     for idx, (_uid, (name, pts)) in enumerate(ranked[:5]):
         badge = medals[idx] if idx < len(medals) else f"<code>{idx + 1}.</code>"
-        lines.append(f"{badge} {html.escape(name[:26])} — <b>{pts}</b> ᴡɪɴ{'s' if pts != 1 else ''}")
+        lines.append(f"{badge} {html.escape(name[:26])} — <b>{pts}</b> ᴡɪɴ{'ꜱ' if pts != 1 else ''}")
     return "\n".join(lines)
 
 
@@ -160,82 +161,129 @@ async def _launch_quiz_round(
     used_ids: set[str],
     status_msg: Message | None = None,
 ) -> None:
-    choices = await _pick_quiz_candidates(category, used_ids)
-    if len(choices) < 4:
-        err = "❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ʟᴏᴀᴅ ᴇɴᴏᴜɢʜ sᴏɴɢs ғᴏʀ ǫᴜɪᴢ.</b>"
-        if status_msg:
-            with contextlib.suppress(Exception):
-                await status_msg.edit_text(err, parse_mode=ParseMode.HTML)
-        else:
-            with contextlib.suppress(Exception):
-                await app.send_message(chat_id, err, parse_mode=ParseMode.HTML)
-        return
-
-    target = choices[0]
-    used_ids.add(target["vidid"])
-    options = [_short_title(c["title"]) for c in choices]
-    correct_title = options[0]
-    indexed = list(enumerate(options))
-    random.shuffle(indexed)
-    correct_idx = next(pos for pos, (orig_i, _) in enumerate(indexed) if orig_i == 0)
-    shown_options = [lbl for _, lbl in indexed]
-
-    quiz_id = f"{int(time.time())}_{random.randint(100, 999)}"
+    prep_id = f"prep_{int(time.time())}_{random.randint(100, 999)}"
     _ACTIVE_QUIZZES[chat_id] = {
-        "id": quiz_id,
-        "answer": correct_title,
-        "correct_idx": correct_idx,
-        "options": shown_options,
+        "id": prep_id,
+        "status": "preparing",
+        "answer": "",
         "starter_id": starter_id,
         "category": category,
         "round_num": round_num,
         "total_rounds": total_rounds,
         "scores": scores,
         "used_ids": used_ids,
-        "guessed_users": set(),
         "created_at": time.time(),
     }
-
-    buttons = InlineKeyboardMarkup(
-        [
-            [InlineKeyboardButton(f"{i + 1}️⃣ {lbl[:28]}", callback_data=f"mquiz|{quiz_id}|{i}")]
-            for i, lbl in enumerate(shown_options)
-        ]
-    )
-    clue_txt = _mask_clue(correct_title)
-    cat_label = (_QUIZ_CATEGORIES.get(category) or _QUIZ_CATEGORIES["mix"])[0]
-    round_hdr = f" · ʀᴏᴜɴᴅ <code>{round_num}/{total_rounds}</code>" if total_rounds > 1 else ""
-    cap = (
-        f"🎵 <b>ɢᴜᴇss ᴛʜᴇ sᴏɴɢ!</b> (<code>45s</code>{round_hdr})\n"
-        f"• <b>ᴘᴀᴄᴋ :</b> {cat_label}\n"
-        f"• <b>ᴄʟᴜᴇ :</b> <code>{html.escape(clue_txt)}</code>\n"
-        f"• <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{html.escape(target['duration'])}</code>\n\n"
-        "<i>ғɪʀsᴛ ᴄᴏʀʀᴇᴄᴛ ᴀɴsᴡᴇʀ ᴡɪɴs +xᴘ &amp; ǫᴜɪᴢ sᴛʀᴇᴀᴋ 🏆</i>"
-    )
-
-    sent_voice = False
-    cached_audio = await download_from_tg_cache(target["vidid"], is_video=False, title=correct_title)
-    if cached_audio and os.path.isfile(cached_audio):
-        with tempfile.TemporaryDirectory(prefix="mqz_") as tmp:
-            clip_path = os.path.join(tmp, "snippet.ogg")
-            if await _slice_audio_clip(cached_audio, clip_path):
+    try:
+        choices = await _pick_quiz_candidates(category, used_ids)
+        if len(choices) < 4:
+            cur = _ACTIVE_QUIZZES.get(chat_id)
+            if cur and cur.get("id") == prep_id:
+                _ACTIVE_QUIZZES.pop(chat_id, None)
+            err = "❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ʟᴏᴀᴅ ᴇɴᴏᴜɢʜ ꜱᴏɴɢꜱ ꜰᴏʀ ǫᴜɪᴢ.</b>"
+            if status_msg:
                 with contextlib.suppress(Exception):
-                    await app.send_voice(
+                    await status_msg.edit_text(err, parse_mode=ParseMode.HTML)
+            else:
+                with contextlib.suppress(Exception):
+                    await app.send_message(chat_id, err, parse_mode=ParseMode.HTML)
+            if total_rounds > 1 and round_num > 1:
+                summary = _format_tournament_summary(scores)
+                with contextlib.suppress(Exception):
+                    await app.send_message(
                         chat_id,
-                        voice=clip_path,
-                        caption=cap,
+                        f"🏆 <b>ᴍᴜꜱɪᴄ ǫᴜɪᴢ ᴛᴏᴜʀɴᴀᴍᴇɴᴛ ꜰɪɴɪꜱʜᴇᴅ!</b>\n\n{summary}",
                         parse_mode=ParseMode.HTML,
-                        reply_markup=buttons,
                     )
-                    sent_voice = True
+            return
 
-    if status_msg:
-        with contextlib.suppress(Exception):
-            await status_msg.delete()
-    if not sent_voice:
-        with contextlib.suppress(Exception):
-            await app.send_message(chat_id, cap, parse_mode=ParseMode.HTML, reply_markup=buttons)
-    spawn_task(_expire_quiz(chat_id, quiz_id), name=f"quiz_exp_{chat_id}")
+        cur = _ACTIVE_QUIZZES.get(chat_id)
+        if not cur or cur.get("id") != prep_id:
+            return
+
+        target = choices[0]
+        used_ids.add(target["vidid"])
+        options = [_short_title(c["title"]) for c in choices]
+        correct_title = options[0]
+        indexed = list(enumerate(options))
+        random.shuffle(indexed)
+        correct_idx = next(pos for pos, (orig_i, _) in enumerate(indexed) if orig_i == 0)
+        shown_options = [lbl for _, lbl in indexed]
+
+        quiz_id = f"{int(time.time())}_{random.randint(100, 999)}"
+        buttons = InlineKeyboardMarkup(
+            [
+                [InlineKeyboardButton(f"{i + 1}️⃣ {lbl[:28]}", callback_data=f"mquiz|{quiz_id}|{i}")]
+                for i, lbl in enumerate(shown_options)
+            ]
+        )
+        clue_txt = _mask_clue(correct_title)
+        cat_label = (_QUIZ_CATEGORIES.get(category) or _QUIZ_CATEGORIES["mix"])[0]
+        round_hdr = f" · ʀᴏᴜɴᴅ <code>{round_num}/{total_rounds}</code>" if total_rounds > 1 else ""
+        cap = (
+            f"🎵 <b>ɢᴜᴇꜱꜱ ᴛʜᴇ ꜱᴏɴɢ!</b> (<code>45s</code>{round_hdr})\n"
+            f"• <b>ᴘᴀᴄᴋ :</b> {cat_label}\n"
+            f"• <b>ᴄʟᴜᴇ :</b> <code>{html.escape(clue_txt)}</code>\n"
+            f"• <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{html.escape(target['duration'])}</code>\n\n"
+            "ꜰɪʀꜱᴛ ᴄᴏʀʀᴇᴄᴛ ᴀɴꜱᴡᴇʀ ᴡɪɴꜱ +xᴘ &amp; ǫᴜɪᴢ ꜱᴛʀᴇᴀᴋ 🏆"
+        )
+
+        sent_voice = False
+        posted = False
+        cached_audio = await download_from_tg_cache(target["vidid"], is_video=False, title=correct_title)
+        cur = _ACTIVE_QUIZZES.get(chat_id)
+        if not cur or cur.get("id") != prep_id:
+            return
+        if cached_audio and os.path.isfile(cached_audio):
+            with tempfile.TemporaryDirectory(prefix="mqz_") as tmp:
+                clip_path = os.path.join(tmp, "snippet.ogg")
+                if await _slice_audio_clip(cached_audio, clip_path):
+                    with contextlib.suppress(Exception):
+                        await app.send_voice(
+                            chat_id,
+                            voice=clip_path,
+                            caption=cap,
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=buttons,
+                        )
+                        sent_voice = True
+                        posted = True
+
+        if status_msg:
+            with contextlib.suppress(Exception):
+                await status_msg.delete()
+        if not sent_voice:
+            with contextlib.suppress(Exception):
+                await app.send_message(chat_id, cap, parse_mode=ParseMode.HTML, reply_markup=buttons)
+                posted = True
+        cur = _ACTIVE_QUIZZES.get(chat_id)
+        if not posted or not cur or cur.get("id") != prep_id:
+            if cur and cur.get("id") == prep_id:
+                _ACTIVE_QUIZZES.pop(chat_id, None)
+            return
+
+        exp_task = spawn_task(_expire_quiz(chat_id, quiz_id), name=f"quiz_exp_{chat_id}")
+        _ACTIVE_QUIZZES[chat_id] = {
+            "id": quiz_id,
+            "status": "active",
+            "answer": correct_title,
+            "correct_idx": correct_idx,
+            "options": shown_options,
+            "starter_id": starter_id,
+            "category": category,
+            "round_num": round_num,
+            "total_rounds": total_rounds,
+            "scores": scores,
+            "used_ids": used_ids,
+            "guessed_users": set(),
+            "created_at": time.time(),
+            "task": exp_task,
+        }
+    except Exception:
+        cur = _ACTIVE_QUIZZES.get(chat_id)
+        if cur and cur.get("id") == prep_id:
+            _ACTIVE_QUIZZES.pop(chat_id, None)
+        raise
 
 
 async def _advance_or_finish_quiz(chat_id: int, q: Dict[str, Any]) -> None:
@@ -243,39 +291,56 @@ async def _advance_or_finish_quiz(chat_id: int, q: Dict[str, Any]) -> None:
     total_rounds = int(q.get("total_rounds") or 1)
     scores = q.get("scores") or {}
     if round_num < total_rounds:
-        await asyncio.sleep(2.5)
-        if chat_id in _ACTIVE_QUIZZES:
-            return
-        await _launch_quiz_round(
-            chat_id=chat_id,
-            starter_id=int(q.get("starter_id") or 0),
-            category=str(q.get("category") or "mix"),
-            round_num=round_num + 1,
-            total_rounds=total_rounds,
-            scores=scores,
-            used_ids=q.get("used_ids") or set(),
-        )
+        async def _next_round_sleep() -> None:
+            try:
+                await asyncio.sleep(2.5)
+            except asyncio.CancelledError:
+                return
+            cur_st = _ACTIVE_QUIZZES.get(chat_id)
+            if not cur_st or cur_st.get("status") != "sleeping" or cur_st.get("id") != q.get("id"):
+                return
+            await _launch_quiz_round(
+                chat_id=chat_id,
+                starter_id=int(q.get("starter_id") or 0),
+                category=str(q.get("category") or "mix"),
+                round_num=round_num + 1,
+                total_rounds=total_rounds,
+                scores=scores,
+                used_ids=q.get("used_ids") or set(),
+            )
+
+        sleep_task = spawn_task(_next_round_sleep(), name=f"quiz_next_{chat_id}")
+        _ACTIVE_QUIZZES[chat_id] = {
+            "id": q.get("id"),
+            "status": "sleeping",
+            "answer": q.get("answer") or "",
+            "starter_id": q.get("starter_id") or 0,
+            "task": sleep_task,
+        }
     elif total_rounds > 1:
         summary = _format_tournament_summary(scores)
         with contextlib.suppress(Exception):
             await app.send_message(
                 chat_id,
-                f"🏆 <b>ᴍᴜsɪᴄ ǫᴜɪᴢ ᴛᴏᴜʀɴᴀᴍᴇɴᴛ ғɪɴɪsʜᴇᴅ!</b>\n\n{summary}",
+                f"🏆 <b>ᴍᴜꜱɪᴄ ǫᴜɪᴢ ᴛᴏᴜʀɴᴀᴍᴇɴᴛ ꜰɪɴɪꜱʜᴇᴅ!</b>\n\n{summary}",
                 parse_mode=ParseMode.HTML,
             )
 
 
 async def _expire_quiz(chat_id: int, quiz_id: str) -> None:
-    await asyncio.sleep(_QUIZ_TIMEOUT_SEC)
+    try:
+        await asyncio.sleep(_QUIZ_TIMEOUT_SEC)
+    except asyncio.CancelledError:
+        return
     q = _ACTIVE_QUIZZES.get(chat_id)
-    if not q or q.get("id") != quiz_id:
+    if not q or q.get("id") != quiz_id or q.get("status") != "active":
         return
     _ACTIVE_QUIZZES.pop(chat_id, None)
     ans = html.escape(q["answer"])
     with contextlib.suppress(Exception):
         await app.send_message(
             chat_id,
-            f"⏰ <b>ᴍᴜsɪᴄ ǫᴜɪᴢ ᴛɪᴍᴇᴅ ᴏᴜᴛ!</b>\n\n• <b>ᴄᴏʀʀᴇᴄᴛ sᴏɴɢ :</b> <code>{ans}</code>",
+            f"⏰ <b>ᴍᴜꜱɪᴄ ǫᴜɪᴢ ᴛɪᴍᴇᴅ ᴏᴜᴛ!</b>\n\n• <b>ᴄᴏʀʀᴇᴄᴛ ꜱᴏɴɢ :</b> <code>{ans}</code>",
             parse_mode=ParseMode.HTML,
         )
     await _advance_or_finish_quiz(chat_id, q)
@@ -300,21 +365,24 @@ async def cmd_quiz(_, message: Message):
         if not allowed:
             return await message.reply_text("🚫 <b>ᴏɴʟʏ ᴀᴅᴍɪɴs ᴏʀ ǫᴜɪᴢ sᴛᴀʀᴛᴇʀ ᴄᴀɴ sᴛᴏᴘ ᴛʜɪs ǫᴜɪᴢ.</b>", parse_mode=ParseMode.HTML)
         _ACTIVE_QUIZZES.pop(chat_id, None)
+        if q.get("task") and not q["task"].done():
+            q["task"].cancel()
+        ans_line = f"\n• <b>ᴀɴꜱᴡᴇʀ :</b> <code>{html.escape(q['answer'])}</code>" if q.get("answer") else ""
         return await message.reply_text(
-            f"🛑 <b>ǫᴜɪᴢ sᴛᴏᴘᴘᴇᴅ!</b>\n• <b>ᴀɴsᴡᴇʀ :</b> <code>{html.escape(q['answer'])}</code>",
+            f"🛑 <b>ǫᴜɪᴢ ꜱᴛᴏᴘᴘᴇᴅ!</b>{ans_line}",
             parse_mode=ParseMode.HTML,
         )
 
     if arg in ("menu", "packs", "pack"):
         return await message.reply_text(
-            "🎵 <b>ᴄʜᴏᴏsᴇ ᴀ ᴍᴜsɪᴄ ǫᴜɪᴢ ᴘᴀᴄᴋ (3 ʀᴏᴜɴᴅs) :</b>",
+            "🎵 <b>ᴄʜᴏᴏꜱᴇ ᴀ ᴍᴜꜱɪᴄ ǫᴜɪᴢ ᴘᴀᴄᴋ (3 ʀᴏᴜɴᴅꜱ) :</b>",
             parse_mode=ParseMode.HTML,
             reply_markup=_quiz_menu_markup(),
         )
 
     if chat_id in _ACTIVE_QUIZZES:
         return await message.reply_text(
-            "🎵 <b>ᴀ ᴍᴜsɪᴄ ǫᴜɪᴢ ɪs ᴀʟʀᴇᴀᴅʏ ʀᴜɴɴɪɴɢ ʜᴇʀᴇ!</b>\n<i>ᴀɴsᴡᴇʀ ɪᴛ ᴏʀ ᴜsᴇ /quiz stop.</i>",
+            "🎵 <b>ᴀ ᴍᴜꜱɪᴄ ǫᴜɪᴢ ɪꜱ ᴀʟʀᴇᴀᴅʏ ʀᴜɴɴɪɴɢ ʜᴇʀᴇ!</b>\nᴀɴꜱᴡᴇʀ ɪᴛ ᴏʀ ᴜꜱᴇ /quiz stop.",
             parse_mode=ParseMode.HTML,
         )
 
@@ -353,10 +421,10 @@ async def cb_music_quiz_pack(_, callback: CallbackQuery):
     cat, raw_rounds = parts[1], parts[2]
     chat_id = callback.message.chat.id
     if chat_id in _ACTIVE_QUIZZES:
-        return await callback.answer("A quiz is already running!", show_alert=True)
+        return await callback.answer("🎵 ᴀ ǫᴜɪᴢ ɪꜱ ᴀʟʀᴇᴀᴅʏ ʀᴜɴɴɪɴɢ!", show_alert=True)
     rounds = max(1, min(5, int(raw_rounds))) if raw_rounds.isdigit() else 3
     category = cat if cat in _QUIZ_CATEGORIES else "mix"
-    await callback.answer(f"Starting {category.title()} ({rounds} rounds)!")
+    await callback.answer(f"▶ ꜱᴛᴀʀᴛɪɴɢ ({rounds} ʀᴏᴜɴᴅꜱ)!")
     with contextlib.suppress(Exception):
         await callback.edit_message_text("🎧 <b>ᴘʀᴇᴘᴀʀɪɴɢ ǫᴜɪᴢ ᴘᴀᴄᴋ...</b>", parse_mode=ParseMode.HTML)
     await _launch_quiz_round(
@@ -399,6 +467,8 @@ async def cb_music_quiz(_, callback: CallbackQuery):
         return await callback.answer("❌ ɴᴏᴘᴇ! sᴏᴍᴇᴏɴᴇ ᴇʟsᴇ ᴄᴀɴ sᴛɪʟʟ ᴡɪɴ ᴛʜɪs ʀᴏᴜɴᴅ!", show_alert=False)
 
     _ACTIVE_QUIZZES.pop(chat_id, None)
+    if q.get("task") and not q["task"].done():
+        q["task"].cancel()
     scores = q.get("scores") if isinstance(q.get("scores"), dict) else {}
     uname = callback.from_user.first_name or "Winner"
     prev_pts = scores.get(uid, (uname, 0))[1]

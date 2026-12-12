@@ -141,12 +141,24 @@ async def get_assistant(chat_id: int) -> str:
         if not isinstance(dbassistant, dict):
             return await set_assistant(chat_id)
         got_assis = dbassistant.get("assistant")
-        if isinstance(got_assis, int) and not isinstance(got_assis, bool) and got_assis in valid_pool:
-            assistantdict[chat_id] = got_assis
-            return await get_client(got_assis)
+        if isinstance(got_assis, int) and not isinstance(got_assis, bool) and got_assis in list(assistants):
+            from AnnieXMedia.core.self_heal import _revoked_assistants
+
+            if got_assis not in _revoked_assistants:
+                if len(assistantdict) > 2048:
+                    assistantdict.clear()
+                assistantdict[chat_id] = got_assis
+                client_slot = got_assis if got_assis in valid_pool else (valid_pool[0] if valid_pool else got_assis)
+                return await get_client(client_slot)
         return await set_assistant(chat_id)
     if assistant in valid_pool:
         return await get_client(assistant)
+    if assistant in list(assistants):
+        from AnnieXMedia.core.self_heal import _revoked_assistants
+
+        if assistant not in _revoked_assistants:
+            client_slot = valid_pool[0] if valid_pool else assistant
+            return await get_client(client_slot)
     return await set_assistant(chat_id)
 
 
@@ -204,14 +216,28 @@ async def group_assistant(self, chat_id: int) -> int:
         except Exception as exc:
             _db_heal(exc, "group_assistant")
         got = dbassistant.get("assistant") if isinstance(dbassistant, dict) else None
-        if isinstance(got, int) and not isinstance(got, bool) and got in valid_pool:
-            assistantdict[chat_id] = got
-            assis = got
+        if isinstance(got, int) and not isinstance(got, bool) and got in list(assistants):
+            from AnnieXMedia.core.self_heal import _revoked_assistants
+
+            if got not in _revoked_assistants:
+                if len(assistantdict) > 2048:
+                    assistantdict.clear()
+                assistantdict[chat_id] = got
+                assis = got if got in valid_pool else (valid_pool[0] if valid_pool else got)
+            else:
+                assis = await set_calls_assistant(chat_id)
         else:
             assis = await set_calls_assistant(chat_id)
     else:
         if assistant in valid_pool:
             assis = assistant
+        elif assistant in list(assistants):
+            from AnnieXMedia.core.self_heal import _revoked_assistants
+
+            if assistant not in _revoked_assistants:
+                assis = valid_pool[0] if valid_pool else assistant
+            else:
+                assis = await set_calls_assistant(chat_id)
         else:
             assis = await set_calls_assistant(chat_id)
     slot_map = {
@@ -268,10 +294,12 @@ async def get_upvote_count(chat_id: int) -> int:
     if chat_id not in count:
         try:
             doc = await countdb.find_one({"chat_id": chat_id})
+            val = int(doc["mode"]) if isinstance(doc, dict) and doc.get("mode") is not None else 5
         except Exception as exc:
             _db_heal(exc, "get_upvote_count")
             return 5
-        val = int(doc["mode"]) if isinstance(doc, dict) and doc.get("mode") is not None else 5
+        if len(count) > 2048:
+            count.clear()
         count[chat_id] = val
         return val
     return count[chat_id]
@@ -427,6 +455,43 @@ async def get_global_auto_prefs() -> dict[str, bool]:
     return merged
 
 
+def _sync_call_playback_cache(chat_id: Optional[int] = None, *, field: Optional[str] = None, value=None) -> None:
+    """Keep StreamController playback caches synchronized when audio/video prefs change."""
+    try:
+        from AnnieXMedia.core import call as call_mod
+    except Exception:
+        return
+    if chat_id is None:
+        if field in ("autolevel", "autotrim"):
+            call_mod.chat_audio_flags.clear()
+        elif field == "vquality":
+            call_mod.chat_video_quality.clear()
+        elif field is None:
+            call_mod.chat_audio_flags.clear()
+            call_mod.chat_video_quality.clear()
+        return
+    if field == "autolevel":
+        cur = call_mod.chat_audio_flags.get(chat_id)
+        if isinstance(cur, dict) and value is not None:
+            cur["autolevel"] = bool(value)
+        else:
+            call_mod.chat_audio_flags.pop(chat_id, None)
+    elif field == "autotrim":
+        cur = call_mod.chat_audio_flags.get(chat_id)
+        if isinstance(cur, dict) and value is not None:
+            cur["trim"] = bool(value)
+        else:
+            call_mod.chat_audio_flags.pop(chat_id, None)
+    elif field == "vquality":
+        if value is not None:
+            call_mod.chat_video_quality[chat_id] = str(value)
+        else:
+            call_mod.chat_video_quality.pop(chat_id, None)
+    else:
+        call_mod.chat_audio_flags.pop(chat_id, None)
+        call_mod.chat_video_quality.pop(chat_id, None)
+
+
 async def set_global_auto_pref(field: str, enabled: bool) -> bool:
     """Update a global auto-feature default and sync existing group caches & docs."""
     global _global_auto_cache
@@ -448,6 +513,8 @@ async def set_global_auto_pref(field: str, enabled: bool) -> bool:
             _db_heal(exc, "sync_global_autoplay")
     elif field in _AUTO_CACHE_MAP:
         _AUTO_CACHE_MAP[field].clear()
+        if field in ("autolevel", "autotrim"):
+            _sync_call_playback_cache(None, field=field)
         try:
             await chatprefsdb.update_many(
                 {"chat_id": {"$ne": _GLOBAL_AUTO_ID}}, {"$set": {field: val}}
@@ -481,6 +548,7 @@ async def set_all_global_auto(enabled: bool) -> dict[str, bool]:
     autoplay.clear()
     for cache in _AUTO_CACHE_MAP.values():
         cache.clear()
+    _sync_call_playback_cache(None)
     await (autoend_on() if val else autoend_off())
     await (autoupdate_on() if val else autoupdate_off())
     await (add_on(2) if val else add_off(2))
@@ -694,6 +762,8 @@ async def _set_chat_pref(chat_id: int, cache: dict, field: str, value) -> None:
         )
     except Exception as exc:
         _db_heal(exc, f"set_{field}")
+    if field in ("autolevel", "autotrim", "vquality"):
+        _sync_call_playback_cache(chat_id, field=field, value=value)
 
 
 async def get_video_quality(chat_id: int) -> str:
@@ -868,6 +938,15 @@ async def set_all_chat_auto(chat_id: int, enabled: bool) -> dict[str, bool]:
         await (impo_on(chat_id) if val else impo_off(chat_id))
     except Exception as exc:
         _db_heal(exc, "set_all_chat_auto")
+    _sync_call_playback_cache(chat_id, field="autolevel", value=val)
+    _sync_call_playback_cache(chat_id, field="autotrim", value=val)
+    if not val:
+        try:
+            from AnnieXMedia.plugins.tools.livecaption import stop_live_caption
+
+            stop_live_caption(chat_id)
+        except Exception:
+            pass
     return {"autoplay": val, **fields, "autowelcome": val, "autoimposter": val}
 
 
@@ -898,6 +977,7 @@ async def enable_all_existing_chats_auto() -> int:
         for k in list(cache.keys()):
             cache[k] = True
     vquality_cache.clear()
+    _sync_call_playback_cache(None)
     await autoend_on()
     await autoupdate_on()
     await add_on(2)
@@ -911,9 +991,9 @@ async def enable_all_existing_chats_auto() -> int:
         res1 = await chatprefsdb.update_many(
             {"chat_id": {"$ne": _GLOBAL_AUTO_ID}}, {"$set": fields}
         )
-        modified += int(getattr(res1, "modified_count", 0) or 0)
+        modified += int(getattr(res1, "matched_count", 0) or getattr(res1, "modified_count", 0) or 0)
         res2 = await autoplaydb.update_many({}, {"$set": {"enabled": True}})
-        modified += int(getattr(res2, "modified_count", 0) or 0)
+        modified += int(getattr(res2, "matched_count", 0) or getattr(res2, "modified_count", 0) or 0)
         from AnnieXMedia.mongo.welcomedb import set_all_welcome_state
         from AnnieXMedia.mongo.pretenderdb import set_all_imposter_state
 
@@ -1336,7 +1416,8 @@ async def get_authuser_names(chat_id: int) -> List[str]:
 
 async def get_authuser(chat_id: int, name: str) -> Union[bool, dict]:
     _notes = await _get_authusers(chat_id)
-    return _notes.get(name, False)
+    safe_name = str(name).replace(".", "")
+    return _notes.get(safe_name, False)
 
 
 async def save_authuser(chat_id: int, name: str, note: dict):
@@ -1382,20 +1463,24 @@ async def is_gbanned_user(user_id: int) -> bool:
         return False
 
 
-async def add_gban_user(user_id: int):
+async def add_gban_user(user_id: int) -> bool:
     try:
-        return await gbansdb.update_one(
+        await gbansdb.update_one(
             {"user_id": user_id}, {"$set": {"user_id": user_id}}, upsert=True
         )
+        return True
     except Exception as exc:
         _db_heal(exc, "add_gban_user")
+        return False
 
 
-async def remove_gban_user(user_id: int):
+async def remove_gban_user(user_id: int) -> bool:
     try:
-        return await gbansdb.delete_many({"user_id": user_id})
+        await gbansdb.delete_many({"user_id": user_id})
+        return True
     except Exception as exc:
         _db_heal(exc, "remove_gban_user")
+        return False
 
 
 async def get_sudoers() -> list:
@@ -1460,17 +1545,80 @@ async def is_banned_user(user_id: int) -> bool:
         return False
 
 
-async def add_banned_user(user_id: int):
+async def add_banned_user(user_id: int) -> bool:
     try:
-        return await blockeddb.update_one(
+        await blockeddb.update_one(
             {"user_id": user_id}, {"$set": {"user_id": user_id}}, upsert=True
         )
+        return True
     except Exception as exc:
         _db_heal(exc, "add_banned_user")
+        return False
 
 
-async def remove_banned_user(user_id: int):
+async def remove_banned_user(user_id: int) -> bool:
     try:
-        return await blockeddb.delete_many({"user_id": user_id})
+        await blockeddb.delete_many({"user_id": user_id})
+        return True
     except Exception as exc:
         _db_heal(exc, "remove_banned_user")
+        return False
+
+
+async def reset_runtime_caches_after_restore() -> None:
+    """Clear all in-memory DB/playback caches and reload SUDOERS + BANNED_USERS after DB restore."""
+    global _global_auto_cache, _autoend_cache, _autoupdate_cache
+    _global_auto_cache = None
+    _autoend_cache = None
+    _autoupdate_cache = None
+    _onoff_cache.clear()
+    maintenance.clear()
+    for cache in (
+        assistantdict,
+        autoplay,
+        mode_247,
+        count,
+        channelconnect,
+        langm,
+        loop,
+        nonadmin,
+        pause,
+        playmode,
+        playtype,
+        skipmode,
+        vquality_cache,
+        fairqueue_cache,
+        requestmode_cache,
+        autolevel_cache,
+        autotrim_cache,
+        cleanmode_cache,
+        blockedwords_cache,
+        autodj_cache,
+        welcomesong_cache,
+        cleanplay_cache,
+        autolyrics_cache,
+    ):
+        cache.clear()
+    _sync_call_playback_cache(None)
+    try:
+        from AnnieXMedia.mongo.pretenderdb import clear_pretender_cache
+
+        clear_pretender_cache(None)
+    except Exception:
+        pass
+    try:
+        from AnnieXMedia.misc import SUDOERS
+        from config import BANNED_USERS, OWNER_ID
+
+        sudoers = await get_sudoers()
+        SUDOERS.clear()
+        SUDOERS.add(OWNER_ID)
+        for uid in sudoers:
+            SUDOERS.add(int(uid))
+        g_ids = await get_gbanned()
+        b_ids = await get_banned_users()
+        BANNED_USERS.clear()
+        for uid in list(g_ids) + list(b_ids):
+            BANNED_USERS.add(int(uid))
+    except Exception as exc:
+        _db_heal(exc, "reset_runtime_caches_after_restore")

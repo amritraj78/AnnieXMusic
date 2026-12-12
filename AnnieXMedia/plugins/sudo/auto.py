@@ -1,5 +1,5 @@
 # Authored By Certified Coders © 2025
-"""Owner Zero-Touch Auto-Pilot Panel (20 Engines) & Categorized Inline Command Center."""
+"""Owner Zero-Touch Auto-Pilot Panel (20 Engines) & Clean 3-Column Inline Command Center."""
 from __future__ import annotations
 
 import contextlib
@@ -75,198 +75,238 @@ from AnnieXMedia.utils.database import (
     set_welcome_song,
 )
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
-from AnnieXMedia.utils.inline.help import first_page as help_first_page
 from AnnieXMedia.utils.inline.start import private_panel, start_panel
 from config import BANNED_USERS, SUPPORT_CHAT
 from strings import get_string
 from strings.helpers import to_small_caps
 
 
-# Complete categorized command directory — every registered bot trigger organized & explained.
+# Clean 15-category 3-column grid (matching /help aesthetic; <= 8 chars per button, zero clipping).
 COMMAND_CATEGORIES: dict[str, tuple[str, list[tuple[str, str]]]] = {
     "play": (
-        "🎵 ᴘʟᴀʏ & ᴍᴜꜱɪᴄ",
+        "ᴘʟᴀʏ",
         [
-            ("/play · /vplay <ꜱᴏɴɢ|ᴜʀʟ>", "Stream audio or video in Voice Chat"),
-            ("/playforce · /vplayforce", "Skip queue and force-play track immediately"),
-            ("/cplay · /cvplay · /cplayforce · /cvplayforce", "Stream audio or video inside linked Channel VC"),
-            ("/dedicate · /vdedicate · /cdedicate", "Dedicate a song card with custom note"),
-            ("/confess · /secretplay · /crushsong", "Send an anonymous secret confession song"),
-            ("/roulette · /croulette · /mysteryplay", "Mystery blind-guess song roulette (+XP)"),
-            ("/findsong · /identify · /voiceplay", "Identify a song by voice, audio, or lyrics"),
-            ("/playmode · /mode", "Configure search, admin & direct play mode"),
-            ("/lyrics · /lyric", "Fetch song lyrics by query or playing track"),
-            ("/song · /dl", "Download MP3 audio or MP4 video file"),
-            ("/artist · /singer", "Search top tracks & info by artist name"),
+            ("/play | /vplay <ꜱᴏɴɢ|ᴜʀʟ>", "Stream audio or video in VC"),
+            ("/playforce | /vplayforce", "Skip queue and play track right now"),
+            ("/dedicate | /vdedicate", "Dedicate a love or special song card"),
+            ("/confess | /secretplay | /crushsong", "Send anonymous secret confession song"),
+            ("/findsong | /identify | /voiceplay", "Identify song by voice, audio or lyrics"),
+            ("/playmode | /mode", "Configure search, admin and direct play"),
+            ("/roulette | /mysteryplay", "Spin blind mystery roulette track in VC"),
+            ("/lyrics | /lyric", "Fetch song lyrics by name or playing track"),
+            ("/song | /dl", "Download MP3 audio or MP4 video file"),
+            ("/artist | /singer", "Search top tracks & info by artist"),
         ],
     ),
     "radio": (
-        "📻 ʀᴀᴅɪᴏ, ʟɪʙʀᴀʀʏ & ᴅɴᴀ",
+        "ʀᴀᴅɪᴏ",
         [
-            ("/radio · /vibes [ᴍᴏᴏᴅ]", "Start 24/7 genre radio station in VC"),
-            ("/autoplay · /smartradio [ᴏɴ|ᴏꜰꜰ]", "Toggle AI endless radio when queue ends"),
-            ("/save · /bookmark · /csave", "Save currently playing track to favorites"),
-            ("/favs · /saved", "View and queue your personal saved tracks"),
-            ("/importplaylist · /saveplaylist <ᴜʀʟ>", "Import Spotify, YouTube or Apple playlist"),
-            ("/playplaylist · /mylist", "Browse and stream saved personal playlists"),
-            ("/gadd · /groupadd", "Add playing/searched track to Group Playlist"),
-            ("/gplaylist · /groupplaylist · /gplay", "View or play Group collaborative playlist"),
-            ("/gremove · /groupremove", "Remove a track from Group collaborative playlist"),
-            ("/similar · /morelikethis · /csimilar [1-5]", "Auto-queue 1-5 tracks similar to current song"),
-            ("/toptracks · /charts · /topsongs", "View group & global most-played chart"),
-            ("/vibe · /like", "Like current song to boost group charts & vibe"),
-            ("/wrapped · /mywrapped", "Generate your personal Listening Wrapped card"),
-            ("/musicdna · /aura · /myaura", "Reveal your glowing Music DNA & taste aura"),
-            ("/npcard · /storycard", "Render shareable Now-Playing visual story card"),
+            ("/radio | /vibes [ᴍᴏᴏᴅ]", "Start 24/7 AI genre radio in VC"),
+            ("/autoplay | /smartradio [ᴏɴ|ᴏꜰꜰ]", "Auto-queue similar hits after queue ends"),
+            ("/save | /bookmark", "Save playing track to personal favorites"),
+            ("/favs | /saved", "View and stream your bookmarked tracks"),
+            ("/importplaylist | /saveplaylist <ᴜʀʟ>", "Import Spotify, YouTube or Apple playlist"),
+            ("/playplaylist | /mylist", "Stream up to 10 tracks from saved playlists"),
+            ("/gadd | /groupadd", "Add song to collaborative group playlist"),
+            ("/gplaylist | /groupplaylist | /gplay", "View or play group playlist"),
+            ("/gremove | /groupremove", "Remove track from group playlist"),
+        ],
+    ),
+    "dna": (
+        "ᴅɴᴀ",
+        [
+            ("/similar | /morelikethis [1-5]", "Auto-queue 1-5 tracks like current song"),
+            ("/toptracks | /charts | /topsongs", "View top-played group & global charts"),
+            ("/vibe | /like", "Like current song to boost vibe & charts"),
+            ("/wrapped | /mywrapped", "Generate personal Listening Wrapped card"),
+            ("/musicdna | /aura | /myaura", "Reveal your Music DNA taste aura card"),
+            ("/npcard | /storycard", "Render shareable Now-Playing story card"),
         ],
     ),
     "vcfx": (
-        "🎛️ ᴠᴄ & ꜱᴛᴜᴅɪᴏ ꜰx",
+        "ᴠᴄ-ꜰx",
         [
-            ("/pause · /cpause · /resume · /cresume", "Pause or resume VC playback in group or channel"),
-            ("/skip · /next · /cskip · /cnext", "Skip current song immediately"),
-            ("/voteskip · /cvoteskip", "Start democratic listener skip poll"),
-            ("/stop · /end · /cstop · /cend", "Stop Voice Chat playback and clear queue"),
-            ("/seek · /seekback · /cseek · /cseekback <ꜱ>", "Jump forward or rewind playback in seconds"),
-            ("/volume · /vol · /cvolume · /cvol <10-200>", "Adjust stream audio volume (10 to 200)"),
-            ("/speed · /cspeed · /slow · /cslow · /playback · /cplayback", "Speed up, slow down, or pick 0.5x-2.0x presets"),
-            ("/bass · /cbass · /8d · /c8d · /lofi · /clofi", "Apply Bass Boost, 8D Spatial, or Lo-Fi FX"),
-            ("/vocal · /vocaloff · /cvocal · /karaoke · /ckaraoke", "Boost vocals or strip lead voice for Karaoke"),
-            ("/concert · /cconcert · /chipmunk · /cchipmunk · /vaporwave · /cvaporwave", "Apply Concert Arena, Chipmunk or Vaporwave FX"),
-            ("/slowed · /cslowed · /nightcore · /cnightcore · /normal · /resetfx · /cnormal", "Apply Slowed+Reverb, Nightcore, or reset FX"),
-            ("/vquality · /cvquality [ᴀᴜᴛᴏ|480ᴘ|720ᴘ]", "Switch video stream resolution quality"),
-            ("/247 · /c247 [ᴏɴ|ᴏꜰꜰ]", "Keep assistant connected 24/7 with ambient stream"),
-            ("/sleeptimer · /stimer · /autostop · /csleeptimer · /cstimer · /cautostop", "Schedule automatic VC stop timer"),
-            ("/livecaption · /clivecaption · /lrc", "Start/stop synced scrolling lyric captions in chat"),
-            ("/clip · /ringtone · /cclip [ᴍᴍ:ꜱꜱ] [ꜱ]", "Cut and send an MP3 ringtone from playing track"),
+            ("/pause | /resume | /skip | /next", "Pause, resume or skip active VC song"),
+            ("/voteskip | /stop | /end", "Start listener skip poll or stop VC stream"),
+            ("/seek | /seekback <ꜱᴇᴄ>", "Jump forward or rewind inside track"),
+            ("/volume | /vol <10-200>", "Adjust Voice Chat stream volume"),
+            ("/speed | /slow | /playback", "Adjust playback speed (0.5x to 2.0x)"),
+            ("/bass | /8d | /lofi | /vocal | /vocaloff", "Bass Boost, 8D Spatial, Lo-Fi & Vocals"),
+            ("/karaoke | /concert | /chipmunk | /vaporwave", "Karaoke, Concert, Chipmunk & Vaporwave"),
+            ("/slowed | /nightcore | /normal | /resetfx", "Slowed+Reverb, Nightcore or reset FX"),
+            ("/vquality [ᴀᴜᴛᴏ|480ᴘ|720ᴘ] | /247", "Switch video quality or 24/7 ambient mode"),
+            ("/sleeptimer | /stimer | /autostop [ᴍɪɴ]", "Schedule auto-stop sleep timer"),
+            ("/livecaption | /lrc", "Synced scrolling lyrics ticker in chat"),
+            ("/clip | /ringtone [ᴍᴍ:ꜱꜱ] [ꜱ]", "Cut and send MP3 ringtone clip"),
         ],
     ),
-    "queue": (
-        "⏭️ ǫᴜᴇᴜᴇ & ᴀᴜᴛᴏ-ᴅᴊ",
+    "cplay": (
+        "ᴄ-ᴘʟᴀʏ",
         [
-            ("/queue · /cqueue · /playing · /cplaying", "View upcoming playlist & elapsed track progress"),
-            ("/player · /cplayer", "Open interactive Now-Playing inline control card"),
-            ("/playnext · /vplaynext · /cplaynext · /cvplaynext", "Insert requested song at #1 up-next slot"),
-            ("/remove · /cremove · /qdel <#>", "Remove a queued song by index or 'last'"),
-            ("/move · /cmove <ꜰʀᴏᴍ> <ᴛᴏ>", "Move a queued song to a new position"),
-            ("/jump · /cjump <#>", "Jump directly to queued track #N"),
-            ("/shuffle · /cshuffle", "Randomize the upcoming VC queue order"),
-            ("/loop · /cloop [1-10|ᴏɴ|ᴏꜰꜰ]", "Repeat the current track 1-10 times"),
-            ("/channelplay [ᴄʜᴀɴɴᴇʟ|ᴅɪꜱᴀʙʟᴇ]", "Link or unlink a broadcast channel for VC play"),
-            ("/fairqueue · /cfairqueue [1-10|0]", "Limit queued songs per user to keep queue fair"),
-            ("/requestmode · /crequestmode · /djmode", "Require admin approval for non-admin song requests"),
-            ("/autolevel · /normalize · /cautolevel", "Balance quiet & loud audio dynamically in VC"),
-            ("/autotrim · /silencetrim · /cautotrim", "Trim dead silence at song start automatically"),
-            ("/autodj · /djvoice [ᴏɴ|ᴏꜰꜰ]", "Enable AI DJ voice shoutouts every few tracks"),
-            ("/autolyrics · /cautolyrics [ᴏɴ|ᴏꜰꜰ]", "Auto-show synced live lyrics when VC songs start"),
-            ("/cleanmode · /cleanfilter [ᴏɴ|ᴏꜰꜰ]", "Block earrape, 2+ hour loops & spam tracks"),
-            ("/cleanplayer · /singlecard [ᴏɴ|ᴏꜰꜰ]", "Auto-delete old player cards to keep chat tidy"),
-            ("/welcomesong · /welcomevc [ᴏɴ|ᴏꜰꜰ]", "Greet new joiners when Voice Chat is live"),
-            ("/blockword · /blockartist · /unblockword", "Block specific keywords or artists per group"),
+            ("/channelplay [ᴄʜᴀɴɴᴇʟ|ᴅɪꜱᴀʙʟᴇ]", "Link/unlink a broadcast channel for VC"),
+            ("/cplay | /cvplay | /cplayforce | /cvplayforce", "Stream audio/video to linked channel"),
+            ("/cplaynext | /cvplaynext", "Insert track #1 up-next in channel VC"),
+            ("/cdedicate | /croulette | /csave | /csimilar", "Channel dedicate, roulette, save, similar"),
+            ("/cpause | /cresume | /cskip | /cnext | /cstop | /cend", "Channel playback transport controls"),
+            ("/cvoteskip | /cqueue | /cplayer | /cplaying", "Channel skip vote, queue & player"),
+            ("/cremove | /cmove | /cjump | /cshuffle | /cloop", "Edit, reorder, shuffle or loop channel queue"),
+            ("/cseek | /cseekback | /cvolume | /cvol", "Seek & adjust volume in channel VC"),
+            ("/cspeed | /cslow | /cplayback | /c247", "Speed presets & 24/7 channel mode"),
+            ("/cbass | /c8d | /clofi | /cvocal | /ckaraoke", "Channel Bass, 8D, Lo-Fi, Vocal & Karaoke"),
+            ("/cconcert | /cchipmunk | /cvaporwave | /cslowed | /cnightcore | /cnormal", "Channel Concert, Nightcore & reset FX"),
+            ("/cvquality | /csleeptimer | /cstimer | /cautostop | /cclip | /clivecaption", "Channel quality, sleep timer, clip & lyrics"),
+            ("/cautolevel | /cautotrim | /cautolyrics | /cfairqueue | /crequestmode", "Channel loudness, trim, lyrics & DJ rules"),
+        ],
+    ),
+    "shuffle": (
+        "ꜱʜᴜꜰꜰʟᴇ",
+        [
+            ("/queue | /player | /playing", "View upcoming queue & interactive player"),
+            ("/playnext | /vplaynext <ꜱᴏɴɢ>", "Insert requested song at #1 up next"),
+            ("/remove | /qdel <#|last>", "Remove a queued track by index"),
+            ("/move <ꜰʀᴏᴍ> <ᴛᴏ> | /jump <#>", "Reorder queue or jump straight to track"),
+            ("/shuffle | /loop [1-10|ᴏɴ|ᴏꜰꜰ]", "Randomize queue or loop current song"),
+            ("/fairqueue [1-10|0]", "Limit queued songs per user"),
+            ("/requestmode | /djmode [ᴏɴ|ᴏꜰꜰ]", "Require admin approval for requests"),
+            ("/autolevel | /normalize", "Auto-balance quiet & loud songs in VC"),
+            ("/autotrim | /silencetrim", "Auto-trim dead intro silence in VC"),
+            ("/autodj | /djvoice", "AI DJ voice transitions every 3 tracks"),
+            ("/autolyrics | /cleanmode | /cleanfilter", "Auto synced lyrics & spam/2h+ filter"),
+            ("/cleanplayer | /singlecard | /welcomesong | /welcomevc", "Single card cleanup & VC greet"),
+            ("/blockword | /blockartist | /unblockword", "Block specific song words or artists"),
         ],
     ),
     "social": (
-        "🧬 ꜱᴏᴄɪᴀʟ, ꜰᴏᴄᴜꜱ & ᴛʀɪᴠɪᴀ",
+        "ꜱᴏᴄɪᴀʟ",
         [
-            ("/quiz · /musicquiz [ᴘᴀᴄᴋ|ʀᴏᴜɴᴅꜱ|ꜱᴛᴏᴘ]", "Play multi-round interactive music quiz (+XP)"),
-            ("/lyricquiz · /finishlyric", "Play finish-the-lyric trivia round in group"),
-            ("/songbattle · /battle <ᴀ> vs <ʙ>", "Start live vote battle for the next queued song"),
-            ("/twin · /compatibility · /musictwin", "Check taste compatibility % with replied user"),
-            ("/djboard · /halloffame", "View group's top DJs, quiz champs & XP leaderboard"),
-            ("/quests · /dailyquests", "View daily music & arcade missions for XP & titles"),
-            ("/ambient · /focusmusic [ᴍᴏᴏᴅ]", "Stream rain, lo-fi, or white-noise focus loop"),
-            ("/pomodoro · /study [ᴍɪɴ]", "Start Pomodoro study timer synced with focus music"),
-            ("/partytime · /parties · /cancelparty", "Sync simultaneous playback across linked groups"),
-            ("/partylink · /unpartylink", "Link or unlink your group to a Watch Party room"),
+            ("/quiz | /musicquiz [ᴘᴀᴄᴋ|ʀᴏᴜɴᴅꜱ|ꜱᴛᴏᴘ]", "Play multi-round music guess quiz (+XP)"),
+            ("/lyricquiz | /finishlyric", "Finish-the-lyric trivia round in group"),
+            ("/songbattle | /battle <ᴀ> vs <ʙ>", "25s vote battle for next VC track (+XP)"),
+            ("/twin | /compatibility | /musictwin", "Check taste match % with replied user"),
+            ("/djboard | /halloffame", "Group top DJs & quiz XP leaderboard"),
+            ("/quests | /dailyquests", "Daily music & arcade missions for XP"),
+            ("/ambient | /focusmusic [ᴍᴏᴏᴅ]", "Stream rain or lo-fi focus soundscape"),
+            ("/pomodoro | /study [ᴍɪɴ]", "Pomodoro study timer synced to audio"),
+            ("/partytime | /parties | /cancelparty", "Sync playback across multi-group rooms"),
+            ("/partylink | /unpartylink", "Link or unlink Watch Party room"),
         ],
     ),
-    "arcade": (
-        "🎮 ᴀʀᴄᴀᴅᴇ & ɢᴀᴍᴇꜱ",
+    "games": (
+        "ɢᴀᴍᴇꜱ",
         [
-            ("/app · /webapp · /miniapp", "Open Velvet Aurora Telegram Mini App player"),
-            ("/game · /arcade", "Launch 13-in-1 Neon Arcade game launcher"),
-            ("/challenge · /arcadebattle [ɢᴀᴍᴇ]", "Start multiplayer arcade battle card in group"),
-            ("/chess · /ludo · /ttt · /tictactoe", "Play Chess, Ludo, or Tic-Tac-Toe"),
-            ("/shooter · /tetris · /stack · /wordle", "Play Neon Shooter, Tetris, Stack Tower or Wordle"),
-            ("/rps [ʀᴇᴘʟʏ]", "Challenge a friend to Rock-Paper-Scissors"),
-            ("/wordchain · /antakshari · /stopwordchain", "Start or stop group Antakshari / Word Chain game"),
-            ("/dice · /dart · /basket · /ball · /football · /jackpot", "Roll Telegram animated dice, dart, sports & slots"),
-            ("/truth · /dare · /bored", "Get party Truth/Dare prompts or boredom ideas"),
-            ("/couple · /love · /wish · /cute", "Pick daily couple match, love check & wish meter"),
+            ("/app | /webapp | /miniapp", "Open Velvet Aurora Music Mini App"),
+            ("/game | /arcade", "Open 13-in-1 Neon Arcade Mini App"),
+            ("/challenge | /arcadebattle [ɢᴀᴍᴇ]", "Post group arcade battle challenge card"),
+            ("/chess | /ludo | /ttt | /tictactoe", "Launch Chess, Ludo or Tic-Tac-Toe"),
+            ("/shooter | /tetris | /stack | /wordle", "Launch Shooter, Tetris, Stack or Wordle"),
+            ("/rps [ʀᴇᴘʟʏ]", "Play Rock-Paper-Scissors vs Bot or friend"),
+            ("/wordchain | /antakshari | /stopwordchain", "Live timer group Antakshari / Word Chain"),
+            ("/dice | /dart | /basket | /ball | /football | /jackpot", "Roll animated Telegram dice & sports"),
+            ("/truth | /dare | /bored", "Truth/Dare party cards & activity ideas"),
+            ("/couple | /love | /wish | /cute", "Daily couple match, love & wish checks"),
         ],
     ),
     "masti": (
-        "😂 ᴍᴀꜱᴛɪ & ᴀɴɪᴍᴇ ɢɪꜰꜱ",
+        "ᴍᴀꜱᴛɪ",
         [
-            ("/cutie · /hot · /sexy · /horny", "Send fun percentage card with animated GIF"),
-            ("/gay · /lesbian · /boob · /cock", "Send playful percentage meter card to user"),
-            ("/waifu · /meme", "Fetch random anime waifu image or Reddit meme"),
-            ("/hug · /kiss · /slap · /pat · /punch", "Send anime interaction GIF (reply to target)"),
-            ("/bite · /cuddle · /wink · /poke · /tickle", "Send playful affection or poke anime GIF"),
-            ("/dance · /blush · /smug · /yeet · /happy", "Express anime mood reaction GIF in chat"),
-            ("/baka · /stare · /wave · /shrug · /sleep · /lurk", "React with classic anime gesture GIFs"),
-            ("/highfive · /shoot · /nod · /nope · /feed", "Send interactive team or reaction anime GIF"),
-            ("/nom · /yawn · /facepalm · /think · /peck · /smile", "Send Neko expression & gesture reaction GIF"),
+            ("/cutie | /hot | /sexy | /horny", "Fun percentage meter card with GIF"),
+            ("/gay | /lesbian | /boob | /cock", "Playful percentage meter cards"),
+            ("/waifu | /meme", "Random anime waifu pic or viral meme"),
+            ("/hug | /kiss | /slap | /pat | /punch", "Send anime reaction GIF (reply target)"),
+            ("/bite | /cuddle | /wink | /poke | /tickle", "Playful anime affection & poke GIFs"),
+            ("/dance | /blush | /smug | /yeet | /happy", "Anime emotion reaction GIFs"),
+            ("/baka | /stare | /wave | /shrug | /sleep | /lurk", "Classic anime expression GIFs"),
+            ("/highfive | /shoot | /nod | /nope | /feed", "Interactive action anime GIFs"),
+            ("/nom | /yawn | /facepalm | /think | /peck | /smile", "Neko gesture & expression GIFs"),
         ],
     ),
     "admin": (
-        "🛡️ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴ & ᴍᴏᴅ",
+        "ᴀᴅᴍɪɴ",
         [
-            ("/auth · /unauth · /authlist · /authusers", "Authorize non-admins to control VC playback"),
-            ("/settings · /setting · /admincache · /reload · /refresh · /reboot", "Open chat settings or refresh group admin cache"),
-            ("/promote · /fullpromote · /demote · /tempadmin", "Promote, full-promote, demote, or temp-admin user"),
-            ("/ban · /unban · /tban · /dban · /sban", "Ban, unban, temp-ban, delete+ban, or silent-ban"),
-            ("/kick · /kickme · /mute · /unmute · /tmute", "Kick, self-kick, mute, unmute, or timed-mute"),
-            ("/purge · /spurge · /del · /deleteall", "Delete replied range, single message, or all chat msgs"),
-            ("/kickall · /banall · /unbanall · /muteall · /unmuteall · /unpinall", "Owner mass-moderation actions with confirmation"),
-            ("/pin · /unpin · /settitle · /setdescription · /setdiscription", "Pin/unpin messages & edit group title/bio"),
-            ("/setphoto · /removephoto · /welcome · /zombies · /imposter", "Group PFP, welcome banners, zombies & name watcher"),
-            ("/utag · /all · /mention · /cancel · /ustop", "Batch-tag members or cancel running mention loop"),
-            ("/tagall · /gmtag · /gntag · /hitag · /lifetag · /shayari", "Fun themed morning/night/shayari mention loops"),
-            ("/tagstop · /tagoff · /gmstop · /gnstop · /histop · /lifestop · /shayarioff", "Immediately stop any active fun tagger loop"),
-            ("/admins · /staff · /bots · /givelink", "Show admin/bot roster or generate group invite link"),
-            ("/lang · /setlang · /language", "Switch bot response language for chat"),
-            ("/userbotjoin · /assistantjoin · /userbotleave", "Invite or remove music assistant from group"),
-            ("/vcinfo · /vcmembers · /user · /groupdata", "Inspect VC listeners, export members & group stats"),
-            ("/id · /info · /userinfo · /whois · /sg", "View Telegram IDs, user profile & SangMata names"),
+            ("/auth | /unauth | /authlist | /authusers", "Allow non-admins to control VC playback"),
+            ("/settings | /setting", "Open interactive group bot settings"),
+            ("/admincache | /reload | /refresh | /reboot", "Refresh group admin permissions cache"),
+            ("/promote | /fullpromote | /demote | /tempadmin", "Grant/revoke limited, full or temp admin"),
+            ("/ban | /unban | /tban | /dban | /sban", "Ban, unban, timed, delete+ban or silent"),
+            ("/kick | /kickme | /mute | /unmute | /tmute", "Kick, self-kick, mute or timed-mute"),
+            ("/pin | /unpin | /settitle | /setdescription | /setdiscription", "Manage pinned posts, title & bio"),
+            ("/setphoto | /removephoto | /welcome | /zombies | /imposter", "Group PFP, banners, zombies & watcher"),
+            ("/admins | /staff | /bots | /givelink", "View staff/bots roster & invite link"),
+            ("/lang | /setlang | /language", "Change bot reply language in group"),
+            ("/userbotjoin | /assistantjoin | /userbotleave", "Add or remove music assistant in chat"),
+            ("/vcinfo | /vcmembers | /user | /groupdata", "Inspect VC listeners & export members"),
+        ],
+    ),
+    "massact": (
+        "ᴍᴀꜱꜱ-ᴀᴄᴛ",
+        [
+            ("/purge | /spurge | /del", "Delete single, range or silent range"),
+            ("/deleteall", "Clear full group chat history (confirm)"),
+            ("/kickall", "Kick all non-admin members (owner)"),
+            ("/banall | /unbanall", "Ban or unban all members (owner)"),
+            ("/muteall | /unmuteall | /unpinall", "Mute, unmute or unpin all (owner)"),
+        ],
+    ),
+    "tagall": (
+        "ᴛᴀɢ-ᴀʟʟ",
+        [
+            ("/utag | /all | /mention <ᴛᴇxᴛ>", "Mention all group members in batches"),
+            ("/cancel | /ustop", "Stop running /utag mention loop"),
+            ("/tagall | /gmtag | /gntag | /hitag", "Themed morning, night & hi tagger"),
+            ("/lifetag | /shayari", "Quotes & shayari batch tagger loops"),
+            ("/tagstop | /tagoff | /gmstop | /gnstop | /histop | /lifestop | /shayarioff", "Stop any running fun tag loop"),
         ],
     ),
     "tools": (
-        "🧰 ᴛᴏᴏʟꜱ, ᴀɪ & ʟᴏᴏᴋᴜᴘ",
+        "ᴛᴏᴏʟꜱ",
         [
-            ("/start · /help · /commands · /allcmds · /ping · /stats · /gstats · /dbstats · /repo · /bug", "Start screen, help menu, command hub, ping & stats"),
-            ("/tts · /voices · /voiceall · /extract", "Text-to-speech AI voices & extract MP3 from video"),
-            ("/getdraw · /upscale · /rmbg", "Generate AI art, upscale image or remove background"),
-            ("/write · /day · /qr · /q", "Handwriting sheet, calendar day, QR code & Quotly"),
-            ("/kang · /packkang · /mmf · /tiny · /stickerid · /stid · /stdl", "Steal/clone sticker packs, add meme text & download"),
-            ("/font · /fonts · /encode · /decode · /genpw · /genpassword", "Stylish fonts, hex encode/decode & strong passwords"),
-            ("/tr · /short · /unshort · /tgm · /tgt · /telegraph · /webdl · /phone", "Translate, URL tools, Telegraph upload & HTML fetch"),
-            ("/github · /git · /allrepo · /pypi", "Inspect GitHub profiles, repos & PyPI package stats"),
-            ("/anime · /movie · /weather · /ip · /domain · /mongochk", "Anime/Movie search, weather, Geo-IP, WHOIS & Mongo check"),
+            ("/start | /help | /commands | /ping", "Start panel, help menu & ping latency"),
+            ("/stats | /gstats | /dbstats | /repo | /bug", "Global stats, MongoDB stats & bug report"),
+            ("/tts | /voices | /voiceall | /extract", "AI text-to-speech & extract MP3"),
+            ("/getdraw | /upscale | /rmbg", "AI image art, upscale & remove background"),
+            ("/write | /day | /qr | /q", "Handwriting sheet, weekday, QR & Quotly"),
+            ("/kang | /packkang | /mmf | /tiny | /stickerid | /stid | /stdl", "Create/clone packs, meme text & stickers"),
+            ("/font | /fonts | /encode | /decode | /genpw | /genpassword", "Stylish fonts, hex code & strong pass"),
+            ("/tr | /short | /unshort | /tgm | /tgt | /telegraph | /webdl | /phone", "Translate, URLs, Telegraph & web tools"),
+        ],
+    ),
+    "lookup": (
+        "ʟᴏᴏᴋᴜᴘ",
+        [
+            ("/id | /info | /userinfo | /whois | /sg", "Telegram IDs, user profile & name history"),
+            ("/github | /git | /allrepo | /pypi", "GitHub profile, repos & PyPI package info"),
+            ("/anime | /movie | /weather", "Anime/Movie details & live forecast"),
+            ("/ip | /domain | /mongochk", "Geo-IP, WHOIS/DNS & MongoDB URI checker"),
         ],
     ),
     "owner": (
-        "👑 ᴏᴡɴᴇʀ & ᴀᴜᴛᴏ-ꜱʏꜱᴛᴇᴍ",
+        "ᴏᴡɴᴇʀ",
         [
-            ("/auto · /autopilot · /allcmds", "Open Owner Auto-Pilot panel & command center"),
-            ("/autoend · /autoupdate", "Toggle auto-leave empty VC & idle git auto-updater"),
-            ("/selfheal · /heal · /cachestats · /storage · /cleanstorage", "Self-healing watchdog, RAM/disk telemetry & cleanup"),
-            ("/logger · /maintenance · /setmenubutton", "Toggle play logger, maintenance mode & Mini App menu"),
-            ("/activevc · /activevoice · /vc · /activev · /activevideo · /avc · /ac · /av", "List and count all active audio & video calls"),
-            ("/link · /invitelink <ᴄʜᴀᴛ_ɪᴅ>", "Fetch invite link for any served group"),
-            ("/addsudo · /delsudo · /rmsudo · /sudolist · /listsudo · /sudoers · /delallsudo", "Add, remove, list or clear Sudo administrators"),
-            ("/gban · /globalban · /ungban · /gbannedusers · /gbanlist", "Globally ban/unban abusive users across all chats"),
-            ("/block · /unblock · /blocked · /blockedusers · /blusers", "Block or unblock users from all bot commands"),
-            ("/blchat · /blacklistchat · /whitelistchat · /unblacklistchat · /unblchat · /blchats · /blacklistedchats", "Blacklist/whitelist groups from bot access"),
-            ("/broadcast · /post · /botschk · /leavegroup · .leaveall", "Global broadcast, copy post, check bots & leave idle chats"),
-            ("/backup · /restore · /setcookies · /cookiestatus · /clearcookies", "Backup/restore MongoDB ZIP & update YouTube cookies"),
-            ("/getlog · /logs · /getlogs · /update · /gitpull · /restart", "Fetch bot runtime logs, pull updates & restart bot"),
-            ("/speedtest · /spt · /eval · /sh", "Run network speedtest, Python eval & shell commands"),
+            ("/auto | /autopilot | /allcmds", "20-engine Auto-Pilot & Command Center"),
+            ("/autoend | /autoupdate", "Auto-leave empty VC & git auto-updater"),
+            ("/selfheal | /heal | /cachestats | /storage | /cleanstorage", "Self-heal watchdog & storage cleanup"),
+            ("/logger | /maintenance | /setmenubutton", "Play logger, maintenance & Mini App button"),
+            ("/activevc | /activevoice | /vc | /activev | /activevideo | /avc | /ac | /av", "List & count active audio/video VCs"),
+            ("/link | /invitelink <ᴄʜᴀᴛ_ɪᴅ>", "Fetch invite link for any served group"),
+            ("/addsudo | /delsudo | /rmsudo | /sudolist | /listsudo | /sudoers | /delallsudo", "Add, remove, list or clear Sudoers"),
+            ("/gban | /globalban | /ungban | /gbannedusers | /gbanlist", "Globally ban/unban users across chats"),
+            ("/block | /unblock | /blocked | /blockedusers | /blusers", "Globally ignore or unblock users"),
+            ("/blchat | /blacklistchat | /whitelistchat | /unblacklistchat | /unblchat | /blchats | /blacklistedchats", "Blacklist/whitelist served groups"),
+            ("/broadcast | /post | /botschk | /leavegroup | .leaveall", "Broadcast, post, bot check & leave idle"),
+            ("/backup | /restore | /setcookies | /cookiestatus | /clearcookies", "MongoDB ZIP backup/restore & cookies"),
+            ("/getlog | /logs | /getlogs | /update | /gitpull | /restart", "Runtime logs, git pull & restart bot"),
+            ("/speedtest | /spt | /eval | /sh", "Server speedtest, Python eval & shell"),
         ],
     ),
 }
 
-_CAT_ORDER = ("play", "radio", "vcfx", "queue", "social", "arcade", "masti", "admin", "tools", "owner")
+_CAT_ORDER = (
+    "play", "radio", "dna",
+    "vcfx", "cplay", "shuffle",
+    "social", "games", "masti",
+    "admin", "massact", "tagall",
+    "tools", "lookup", "owner",
+)
 _PAGE_SIZE = 7
 
 
@@ -290,7 +330,6 @@ async def _collect_status(chat_id: int) -> dict[str, Any]:
     gprefs = await get_global_auto_prefs()
     return {
         "is_group": is_group,
-        # Playback & Group (10)
         "autoplay": await is_autoplay(chat_id) if is_group else bool(gprefs.get("autoplay", True)),
         "autolevel": await is_autolevel(chat_id) if is_group else bool(gprefs.get("autolevel", True)),
         "autotrim": await is_autotrim(chat_id) if is_group else bool(gprefs.get("autotrim", True)),
@@ -301,7 +340,6 @@ async def _collect_status(chat_id: int) -> dict[str, Any]:
         "welcome_song": await is_welcome_song(chat_id) if is_group else bool(gprefs.get("welcome_song", True)),
         "autowelcome": await is_welcome_on(chat_id) if is_group else bool(gprefs.get("autowelcome", True)),
         "autoimposter": await check_pretender(chat_id) if is_group else bool(gprefs.get("autoimposter", True)),
-        # System & Performance Engines (10)
         "autoend": await is_autoend(),
         "autoleave": await is_autoleave(),
         "autoprefetch": await is_autoprefetch(),
@@ -335,38 +373,37 @@ def _render_dashboard_html(status: dict[str, Any], chat_title: str, page: int = 
     total_cmds = _total_command_triggers()
     active_cnt = _active_auto_count(status)
     header = (
-        f"🎛️ <b>ᴀɴɴɪᴇ ᴢᴇʀᴏ-ᴛᴏᴜᴄʜ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ</b>  [<code>{page + 1}/2</code>]\n"
+        f"🎛️ <b>ᴀɴɴɪᴇ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ</b>  [<code>{page + 1}/2</code>]\n"
         f"• <b>ꜱᴄᴏᴘᴇ :</b> <code>{scope}</code> · <b>ᴀᴄᴛɪᴠᴇ :</b> <code>{active_cnt}/20</code> · <b>ᴄᴍᴅꜱ :</b> <code>{total_cmds}</code>\n\n"
     )
     if page == 0:
         body = (
-            "<b>🎵 ᴍᴜꜱɪᴄ &amp; ɢʀᴏᴜᴘ ᴀᴜᴛᴏᴍᴀᴛɪᴏɴ (1/2)</b>\n"
+            "<b>🎵 ᴍᴜꜱɪᴄ &amp; ɢʀᴏᴜᴘ ᴀᴜᴛᴏ (1/2)</b>\n"
             f"• {_badge(status['autoplay'])} <code>ᴀᴜᴛᴏᴘʟᴀʏ</code> · "
             f"{_badge(status['autodj'])} <code>ᴀᴜᴛᴏᴅᴊ</code> · "
             f"{_badge(status['autolyrics'])} <code>ᴀᴜᴛᴏʟʀᴄ</code>\n"
             f"• {_badge(status['autolevel'])} <code>ʟᴇᴠᴇʟᴇʀ</code> · "
-            f"{_badge(status['autotrim'])} <code>ꜱɪʟᴇɴᴄᴇ</code> · "
+            f"{_badge(status['autotrim'])} <code>ᴛʀɪᴍ</code> · "
             f"{_badge(status['clean_mode'])} <code>ꜰɪʟᴛᴇʀ</code>\n"
             f"• {_badge(status['clean_player'])} <code>1-ᴄᴀʀᴅ</code> · "
             f"{_badge(status['welcome_song'])} <code>ɢʀᴇᴇᴛᴠᴄ</code> · "
             f"{_badge(status['autowelcome'])} <code>ᴡᴇʟᴄᴏᴍᴇ</code> · "
             f"{_badge(status['autoimposter'])} <code>ɪᴍᴘᴏꜱᴛᴇʀ</code>\n\n"
-            "💡 <i>ᴛᴀᴘ ⚡ ᴀʟʟ 20 ᴀᴜᴛᴏ ᴏɴ ᴛᴏ ʀᴜɴ ᴇᴠᴇʀʏᴛʜɪɴɢ ᴡɪᴛʜᴏᴜᴛ ᴍᴀɴᴜᴀʟ ᴄᴏɴᴛʀᴏʟꜱ, ᴏʀ ꜱᴡɪᴛᴄʜ ᴛᴏ 🚀 ꜱʏꜱᴛᴇᴍ ᴇɴɢɪɴᴇꜱ (2/2).</i>"
+            "ᴛᴀᴘ ⚡ ᴀʟʟ ᴀᴜᴛᴏ ᴏɴ ꜰᴏʀ ᴢᴇʀᴏ-ᴛᴏᴜᴄʜ ᴍᴏᴅᴇ, ᴏʀ ᴏᴘᴇɴ 📚 ᴀʟʟ ᴄᴍᴅꜱ."
         )
     else:
         body = (
-            "<b>🚀 ꜱʏꜱᴛᴇᴍ &amp; ᴘᴇʀꜰᴏʀᴍᴀɴᴄᴇ ᴇɴɢɪɴᴇꜱ (2/2)</b>\n"
+            "<b>🚀 ꜱʏꜱᴛᴇᴍ ᴇɴɢɪɴᴇꜱ (2/2)</b>\n"
             f"• {_badge(status['autoend'])} <code>ᴀᴜᴛᴏᴇɴᴅ</code> · "
             f"{_badge(status['autoleave'])} <code>ᴀᴜᴛᴏʟᴇᴀᴠᴇ</code> · "
             f"{_badge(status['autoprefetch'])} <code>ᴘʀᴇꜰᴇᴛᴄʜ</code>\n"
             f"• {_badge(status['autocache'])} <code>ᴛɢ-ᴄᴀᴄʜᴇ</code> · "
             f"{_badge(status['autoheal'])} <code>ꜱᴇʟꜰ-ʜᴇᴀʟ</code> ({status['heals']}) · "
-            f"{_badge(status['autostorage'])} <code>ᴅɪꜱᴋ-ᴄʟᴇᴀɴ</code>\n"
-            f"• {_badge(status['autobackup'])} <code>ᴀᴜᴛᴏ-ʙᴀᴄᴋᴜᴘ</code> · "
+            f"{_badge(status['autostorage'])} <code>ᴄʟᴇᴀɴ</code>\n"
+            f"• {_badge(status['autobackup'])} <code>ʙᴀᴄᴋᴜᴘ</code> · "
             f"{_badge(status['autoupdate'])} <code>ᴀᴜᴛᴏ-ᴜᴘᴅ</code> · "
-            f"{_badge(status['autoadmin'])} <code>ᴀᴅᴍɪɴ-ꜱʏɴᴄ</code> · "
-            f"{_badge(status['logger'])} <code>ʟᴏɢɢᴇʀ</code>\n\n"
-            "⚡ <i>ᴘʀᴇꜰᴇᴛᴄʜ + ᴛɢ-ᴄᴀᴄʜᴇ + ᴀᴅᴍɪɴ-ꜱʏɴᴄ + ꜱᴇʟꜰ-ʜᴇᴀʟ + ᴀᴜᴛᴏ-ʙᴀᴄᴋᴜᴘ ɢɪᴠᴇ ᴍᴀxɪᴍᴜᴍ ꜱᴘᴇᴇᴅ ᴡɪᴛʜ ᴢᴇʀᴏ ᴍᴀɴᴜᴀʟ ᴡᴏʀᴋ.</i>"
+            f"{_badge(status['autoadmin'])} <code>ᴀᴅᴍɪɴ</code> · "
+            f"{_badge(status['logger'])} <code>ʟᴏɢɢᴇʀ</code>"
         )
     return header + body
 
@@ -374,12 +411,12 @@ def _render_dashboard_html(status: dict[str, Any], chat_title: str, page: int = 
 def _dashboard_markup(status: dict[str, Any], page: int = 0) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [
         [
-            InlineKeyboardButton("⚡ ᴀʟʟ 20 ᴀᴜᴛᴏ ᴏɴ", callback_data=f"auto_panel|allon|{page}"),
-            InlineKeyboardButton("⏸ ᴀʟʟ 20 ᴀᴜᴛᴏ ᴏꜰꜰ", callback_data=f"auto_panel|alloff|{page}"),
+            InlineKeyboardButton("⚡ ᴀʟʟ ᴀᴜᴛᴏ ᴏɴ", callback_data=f"auto_panel|allon|{page}"),
+            InlineKeyboardButton("⏸ ᴀʟʟ ᴀᴜᴛᴏ ᴏꜰꜰ", callback_data=f"auto_panel|alloff|{page}"),
         ],
         [
-            InlineKeyboardButton("🌐 ꜱʏɴᴄ ᴀʟʟ ɢʀᴏᴜᴘꜱ", callback_data=f"auto_panel|allchats|{page}"),
-            InlineKeyboardButton(f"📚 ᴀʟʟ ᴄᴍᴅꜱ ({_total_command_triggers()})", callback_data="auto_panel|hub|auto"),
+            InlineKeyboardButton("🌐 ꜱʏɴᴄ ɢʀᴏᴜᴘꜱ", callback_data=f"auto_panel|allchats|{page}"),
+            InlineKeyboardButton("📚 ᴀʟʟ ᴄᴍᴅꜱ", callback_data="auto_panel|hub|auto"),
         ],
     ]
     if page == 0:
@@ -388,11 +425,13 @@ def _dashboard_markup(status: dict[str, Any], page: int = 0) -> InlineKeyboardMa
                 [
                     InlineKeyboardButton(f"{_badge(status['autoplay'])} ᴀᴜᴛᴏᴘʟᴀʏ", callback_data="auto_panel|tog|autoplay|0"),
                     InlineKeyboardButton(f"{_badge(status['autodj'])} ᴀᴜᴛᴏᴅᴊ", callback_data="auto_panel|tog|autodj|0"),
-                    InlineKeyboardButton(f"{_badge(status['autolyrics'])} ᴀᴜᴛᴏʟʀᴄ", callback_data="auto_panel|tog|autolyrics|0"),
                 ],
                 [
+                    InlineKeyboardButton(f"{_badge(status['autolyrics'])} ᴀᴜᴛᴏʟʀᴄ", callback_data="auto_panel|tog|autolyrics|0"),
                     InlineKeyboardButton(f"{_badge(status['autolevel'])} ʟᴇᴠᴇʟᴇʀ", callback_data="auto_panel|tog|autolevel|0"),
-                    InlineKeyboardButton(f"{_badge(status['autotrim'])} ꜱɪʟᴇɴᴄᴇ", callback_data="auto_panel|tog|autotrim|0"),
+                ],
+                [
+                    InlineKeyboardButton(f"{_badge(status['autotrim'])} ᴛʀɪᴍ", callback_data="auto_panel|tog|autotrim|0"),
                     InlineKeyboardButton(f"{_badge(status['clean_mode'])} ꜰɪʟᴛᴇʀ", callback_data="auto_panel|tog|cleanmode|0"),
                 ],
                 [
@@ -404,7 +443,7 @@ def _dashboard_markup(status: dict[str, Any], page: int = 0) -> InlineKeyboardMa
                     InlineKeyboardButton(f"{_badge(status['autoimposter'])} ɪᴍᴘᴏꜱᴛᴇʀ", callback_data="auto_panel|tog|autoimposter|0"),
                 ],
                 [
-                    InlineKeyboardButton("🚀 ꜱʏꜱᴛᴇᴍ ᴇɴɢɪɴᴇꜱ ➡️", callback_data="auto_panel|home|1"),
+                    InlineKeyboardButton("🚀 ᴇɴɢɪɴᴇꜱ 2/2", callback_data="auto_panel|home|1"),
                     InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|to_start|0"),
                     InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="auto_panel|close|0"),
                 ],
@@ -416,12 +455,14 @@ def _dashboard_markup(status: dict[str, Any], page: int = 0) -> InlineKeyboardMa
                 [
                     InlineKeyboardButton(f"{_badge(status['autoend'])} ᴀᴜᴛᴏᴇɴᴅ", callback_data="auto_panel|tog|autoend|1"),
                     InlineKeyboardButton(f"{_badge(status['autoleave'])} ᴀᴜᴛᴏʟᴇᴀᴠᴇ", callback_data="auto_panel|tog|autoleave|1"),
-                    InlineKeyboardButton(f"{_badge(status['autoprefetch'])} ᴘʀᴇꜰᴇᴛᴄʜ", callback_data="auto_panel|tog|autoprefetch|1"),
                 ],
                 [
+                    InlineKeyboardButton(f"{_badge(status['autoprefetch'])} ᴘʀᴇꜰᴇᴛᴄʜ", callback_data="auto_panel|tog|autoprefetch|1"),
                     InlineKeyboardButton(f"{_badge(status['autocache'])} ᴛɢ-ᴄᴀᴄʜᴇ", callback_data="auto_panel|tog|autocache|1"),
+                ],
+                [
                     InlineKeyboardButton(f"{_badge(status['autoheal'])} ꜱᴇʟꜰ-ʜᴇᴀʟ", callback_data="auto_panel|tog|autoheal|1"),
-                    InlineKeyboardButton(f"{_badge(status['autostorage'])} ᴅɪꜱᴋ-ᴄʟᴇᴀɴ", callback_data="auto_panel|tog|autostorage|1"),
+                    InlineKeyboardButton(f"{_badge(status['autostorage'])} ᴄʟᴇᴀɴ", callback_data="auto_panel|tog|autostorage|1"),
                 ],
                 [
                     InlineKeyboardButton(f"{_badge(status['autobackup'])} ʙᴀᴄᴋᴜᴘ", callback_data="auto_panel|tog|autobackup|1"),
@@ -432,8 +473,8 @@ def _dashboard_markup(status: dict[str, Any], page: int = 0) -> InlineKeyboardMa
                     InlineKeyboardButton(f"{_badge(status['logger'])} ʟᴏɢɢᴇʀ", callback_data="auto_panel|tog|logger|1"),
                 ],
                 [
-                    InlineKeyboardButton("🔄 ᴜᴘᴅᴀᴛᴇ ɴᴏᴡ", callback_data="auto_panel|updnow|1"),
-                    InlineKeyboardButton("📄 ᴇxᴘᴏʀᴛ .ᴛxᴛ", callback_data="auto_panel|export|0"),
+                    InlineKeyboardButton("🔄 ᴜᴘᴅᴀᴛᴇ", callback_data="auto_panel|updnow|1"),
+                    InlineKeyboardButton("📄 .ᴛxᴛ", callback_data="auto_panel|export|0"),
                 ],
                 [
                     InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data="auto_panel|home|0"),
@@ -446,14 +487,11 @@ def _dashboard_markup(status: dict[str, Any], page: int = 0) -> InlineKeyboardMa
 
 def _render_hub_html() -> str:
     total = _total_command_triggers()
-    lines = [
-        f"📚 <b>ᴀɴɴɪᴇ ɪɴʟɪɴᴇ ᴄᴏᴍᴍᴀɴᴅ ᴄᴇɴᴛᴇʀ</b> (<code>{total} ᴛʀɪɢɢᴇʀꜱ</code>)\n",
-        "<i>ᴛᴀᴘ ᴀɴʏ ᴄᴀᴛᴇɢᴏʀʏ ʙᴜᴛᴛᴏɴ ʙᴇʟᴏᴡ ꜰᴏʀ ᴏʀɢᴀɴɪᴢᴇᴅ ᴄᴏᴍᴍᴀɴᴅꜱ, ᴀʟɪᴀꜱᴇꜱ &amp; ꜰᴜʟʟ ᴇxᴘʟᴀɴᴀᴛɪᴏɴꜱ :</i>\n",
-    ]
-    for key in _CAT_ORDER:
-        title, items = COMMAND_CATEGORIES[key]
-        lines.append(f"• <b>{title}</b> — <code>{len(items)}</code> ɢʀᴏᴜᴘꜱ")
-    return "\n".join(lines)
+    return (
+        "ᴄʜᴏᴏꜱᴇ ᴛʜᴇ ᴄᴀᴛᴇɢᴏʀʏ ᴛᴏ ᴠɪᴇᴡ ᴄᴏᴍᴍᴀɴᴅꜱ &amp; ᴜꜱᴀɢᴇ.\n"
+        f"ᴛᴏᴛᴀʟ ᴄᴏᴍᴍᴀɴᴅꜱ : <code>{total}</code>\n\n"
+        "ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅꜱ ᴄᴀɴ ʙᴇ ᴜꜱᴇᴅ ᴡɪᴛʜ : /"
+    )
 
 
 def _back_cb_for_origin(origin: str) -> str:
@@ -464,25 +502,26 @@ def _back_cb_for_origin(origin: str) -> str:
     return "auto_panel|to_start|0"
 
 
-def _hub_markup(origin: str = "auto") -> InlineKeyboardMarkup:
+def _hub_markup(origin: str = "auto", *, is_sudo: bool = True) -> InlineKeyboardMarkup:
     org = origin if origin in ("auto", "help", "cmd", "start") else "auto"
     rows: list[list[InlineKeyboardButton]] = []
-    for i in range(0, len(_CAT_ORDER), 2):
-        row = []
-        for key in _CAT_ORDER[i : i + 2]:
-            row.append(
+    for i in range(0, len(_CAT_ORDER), 3):
+        rows.append(
+            [
                 InlineKeyboardButton(
                     COMMAND_CATEGORIES[key][0],
                     callback_data=f"auto_panel|cat|{key}|0|{org}",
                 )
-            )
-        rows.append(row)
-    rows.append(
-        [
-            InlineKeyboardButton("🎛️ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ", callback_data="auto_panel|home|0"),
-            InlineKeyboardButton("📄 ᴇxᴘᴏʀᴛ .ᴛxᴛ", callback_data="auto_panel|export|0"),
-        ]
-    )
+                for key in _CAT_ORDER[i : i + 3]
+            ]
+        )
+    if is_sudo:
+        rows.append(
+            [
+                InlineKeyboardButton("🎛️ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ", callback_data="auto_panel|home|0"),
+                InlineKeyboardButton("📄 .ᴛxᴛ", callback_data="auto_panel|export|0"),
+            ]
+        )
     rows.append(
         [
             InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data=_back_cb_for_origin(org)),
@@ -492,7 +531,13 @@ def _hub_markup(origin: str = "auto") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def _render_category_page(cat_key: str, page: int, origin: str = "auto") -> tuple[str, InlineKeyboardMarkup]:
+def _render_category_page(
+    cat_key: str,
+    page: int,
+    origin: str = "auto",
+    *,
+    is_sudo: bool = True,
+) -> tuple[str, InlineKeyboardMarkup]:
     key = cat_key if cat_key in COMMAND_CATEGORIES else _CAT_ORDER[0]
     org = origin if origin in ("auto", "help", "cmd", "start") else "auto"
     title, items = COMMAND_CATEGORIES[key]
@@ -501,13 +546,12 @@ def _render_category_page(cat_key: str, page: int, origin: str = "auto") -> tupl
     chunk = items[page_idx * _PAGE_SIZE : (page_idx + 1) * _PAGE_SIZE]
 
     lines = [
-        f"<b><u>{title}</u></b>  [<code>{page_idx + 1}/{total_pages}</code>]\n"
+        f"<b><u>{title} ᴄᴏᴍᴍᴀɴᴅꜱ :</u></b> [<code>{page_idx + 1}/{total_pages}</code>]\n"
     ]
     for sig, desc in chunk:
         sc_sig = html.escape(to_small_caps(sig))
         sc_desc = html.escape(to_small_caps(desc))
-        lines.append(f"• {sc_sig}\n  └ <i>{sc_desc}</i>")
-    lines.append("\n<i>ᴛᴀᴘ ◀️ / ▶️ ᴛᴏ ʙʀᴏᴡꜱᴇ, ᴏʀ 🔙 ʙᴀᴄᴋ ᴛᴏ ᴄᴀᴛᴇɢᴏʀɪᴇꜱ.</i>")
+        lines.append(f"• {sc_sig} : {sc_desc}.")
 
     rows: list[list[InlineKeyboardButton]] = []
     if total_pages > 1:
@@ -516,7 +560,7 @@ def _render_category_page(cat_key: str, page: int, origin: str = "auto") -> tupl
         rows.append(
             [
                 InlineKeyboardButton("◀️ ᴘʀᴇᴠ", callback_data=f"auto_panel|cat|{key}|{prev_p}|{org}"),
-                InlineKeyboardButton(f"📄 {page_idx + 1}/{total_pages}", callback_data=f"auto_panel|cat|{key}|{page_idx}|{org}"),
+                InlineKeyboardButton(f"{page_idx + 1}/{total_pages}", callback_data=f"auto_panel|cat|{key}|{page_idx}|{org}"),
                 InlineKeyboardButton("ɴᴇxᴛ ▶️", callback_data=f"auto_panel|cat|{key}|{next_p}|{org}"),
             ]
         )
@@ -530,13 +574,11 @@ def _render_category_page(cat_key: str, page: int, origin: str = "auto") -> tupl
             InlineKeyboardButton(f"{COMMAND_CATEGORIES[next_cat][0]} ➡", callback_data=f"auto_panel|cat|{next_cat}|0|{org}"),
         ]
     )
-    rows.append(
-        [
-            InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data=f"auto_panel|hub|{org}"),
-            InlineKeyboardButton("🎛️ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ", callback_data="auto_panel|home|0"),
-            InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="auto_panel|close|0"),
-        ]
-    )
+    bottom = [InlineKeyboardButton("🔙 ʙᴀᴄᴋ", callback_data=f"auto_panel|hub|{org}")]
+    if is_sudo:
+        bottom.append(InlineKeyboardButton("🎛️ ᴀᴜᴛᴏ", callback_data="auto_panel|home|0"))
+    bottom.append(InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="auto_panel|close|0"))
+    rows.append(bottom)
     return "\n".join(lines), InlineKeyboardMarkup(rows)
 
 
@@ -546,7 +588,7 @@ def _build_export_txt() -> str:
         title, items = COMMAND_CATEGORIES[key]
         out.append(f"[{title}]")
         for sig, desc in items:
-            out.append(f"  {sig}\n      -> {desc}")
+            out.append(f"  {sig} : {desc}")
         out.append("")
     return "\n".join(out)
 
@@ -561,8 +603,8 @@ async def _apply_global_or_chat_toggle(chat_id: int, key: str) -> tuple[bool, st
         "autoprefetch": (is_autoprefetch, set_autoprefetch, "ᴘʀᴇꜰᴇᴛᴄʜ"),
         "autocache": (is_autocache, set_autocache, "ᴛɢ-ᴄᴀᴄʜᴇ"),
         "autoheal": (is_autoheal, set_autoheal, "ꜱᴇʟꜰ-ʜᴇᴀʟ"),
-        "autostorage": (is_autostorage, set_autostorage, "ᴅɪꜱᴋ-ᴄʟᴇᴀɴ"),
-        "autobackup": (is_autobackup, set_autobackup, "ᴀᴜᴛᴏ-ʙᴀᴄᴋᴜᴘ"),
+        "autostorage": (is_autostorage, set_autostorage, "ᴄʟᴇᴀɴ"),
+        "autobackup": (is_autobackup, set_autobackup, "ʙᴀᴄᴋᴜᴘ"),
         "autoadmin": (is_autoadmin_sync, set_autoadmin_sync, "ᴀᴅᴍɪɴ-ꜱʏɴᴄ"),
     }
     if key in sys_handlers:
@@ -656,15 +698,15 @@ async def _edit_or_send_panel(cb: CallbackQuery, text: str, markup: InlineKeyboa
         await msg.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
 
 
-@app.on_message(filters.command(["auto", "autopilot"]) & SUDOERS & ~filters.forwarded & ~filters.via_bot)
+@app.on_message(filters.command(["auto", "autopilot"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
 @capture_err
 async def cmd_owner_auto(_, message: Message):
-    """Open Owner Zero-Touch Auto-Pilot Control Panel & Categorized Command Center."""
+    """Open Owner Zero-Touch Auto-Pilot Control Panel (redirects non-sudoers cleanly to /allcmds)."""
     uid = message.from_user.id if message.from_user else 0
     if uid not in SUDOERS:
         return await message.reply_text(
             "⛔ <b>ᴏɴʟʏ ʙᴏᴛ ᴏᴡɴᴇʀ / ꜱᴜᴅᴏᴇʀꜱ ᴄᴀɴ ᴄᴏɴᴛʀᴏʟ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ.</b>\n"
-            "<i>ᴜꜱᴇ /allcmds ᴛᴏ ʙʀᴏᴡꜱᴇ ᴀʟʟ 470+ ᴏʀɢᴀɴɪᴢᴇᴅ ᴄᴏᴍᴍᴀɴᴅꜱ.</i>",
+            "ᴜꜱᴇ /allcmds ᴛᴏ ʙʀᴏᴡꜱᴇ ᴀʟʟ ᴏʀɢᴀɴɪᴢᴇᴅ ᴄᴏᴍᴍᴀɴᴅꜱ.",
             parse_mode=ParseMode.HTML,
         )
     arg = message.command[1].lower() if len(message.command or []) > 1 else ""
@@ -675,16 +717,17 @@ async def cmd_owner_auto(_, message: Message):
         return await message.reply_text(
             _render_hub_html(),
             parse_mode=ParseMode.HTML,
-            reply_markup=_hub_markup("auto"),
+            reply_markup=_hub_markup("auto", is_sudo=True),
         )
 
     if arg in ("all", "on", "enable", "1"):
-        await set_all_global_auto(True)
         if is_group:
             await set_all_chat_auto(chat_id, True)
             with contextlib.suppress(Exception):
                 if await is_active_chat(chat_id):
                     await StreamController.apply_audio_settings(chat_id, autolevel=True, trim=True)
+        else:
+            await set_all_global_auto(True)
     elif arg in ("off", "disable", "0"):
         if is_group:
             await set_all_chat_auto(chat_id, False)
@@ -706,11 +749,12 @@ async def cmd_owner_auto(_, message: Message):
 @app.on_message(filters.command(["allcmds", "commands"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
 @capture_err
 async def cmd_all_commands(_, message: Message):
-    """Open the organized 10-category inline Command Directory with Back buttons."""
+    """Open the clean 3-column inline Command Directory."""
+    uid = message.from_user.id if message.from_user else 0
     await message.reply_text(
         _render_hub_html(),
         parse_mode=ParseMode.HTML,
-        reply_markup=_hub_markup("cmd"),
+        reply_markup=_hub_markup("cmd", is_sudo=uid in SUDOERS),
     )
 
 
@@ -720,6 +764,7 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
     parts = (cb.data or "").split("|")
     action = parts[1] if len(parts) > 1 else "home"
     uid = cb.from_user.id if cb.from_user else 0
+    is_sudo = uid in SUDOERS
     msg = cb.message
     chat_id = msg.chat.id if msg and msg.chat else 0
     chat_title = msg.chat.title if msg and msg.chat else ""
@@ -738,16 +783,13 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
         is_priv = bool(msg and msg.chat and msg.chat.type == ChatType.PRIVATE)
         out = private_panel(_) if is_priv else start_panel(_)
         u_mention = cb.from_user.mention if cb.from_user else "ᴜꜱᴇʀ"
-        await _edit_or_send_panel(
-            cb,
-            _["start_2"].format(u_mention, app.mention),
-            InlineKeyboardMarkup(out),
-        )
+        txt = _["start_2"].format(u_mention, app.mention) if is_priv else _["start_1"].format(app.mention, SUPPORT_CHAT)
+        await _edit_or_send_panel(cb, txt, InlineKeyboardMarkup(out))
         return
 
     if action == "back_cmd":
         await cb.answer()
-        if uid in SUDOERS:
+        if is_sudo:
             status = await _collect_status(chat_id)
             await _edit_or_send_panel(
                 cb,
@@ -755,13 +797,13 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
                 _dashboard_markup(status, page=0),
             )
         else:
-            await _edit_or_send_panel(cb, _render_hub_html(), _hub_markup("cmd"))
+            await _edit_or_send_panel(cb, _render_hub_html(), _hub_markup("cmd", is_sudo=False))
         return
 
     if action == "hub":
         origin = parts[2] if len(parts) > 2 else "auto"
         await cb.answer()
-        await _edit_or_send_panel(cb, _render_hub_html(), _hub_markup(origin))
+        await _edit_or_send_panel(cb, _render_hub_html(), _hub_markup(origin, is_sudo=is_sudo))
         return
 
     if action == "cat":
@@ -771,12 +813,12 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
         except ValueError:
             page = 0
         origin = parts[4] if len(parts) > 4 else "auto"
-        text, markup = _render_category_page(cat_key, page, origin)
+        text, markup = _render_category_page(cat_key, page, origin, is_sudo=is_sudo)
         await cb.answer()
         await _edit_or_send_panel(cb, text, markup)
         return
 
-    if uid not in SUDOERS:
+    if not is_sudo:
         return await cb.answer("⛔ ᴏᴡɴᴇʀ / ꜱᴜᴅᴏ ᴏɴʟʏ.", show_alert=True)
 
     if action == "export":
@@ -805,14 +847,14 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
             dash_page = 1 if (len(parts) > 2 and int(parts[2]) == 1) else 0
         except ValueError:
             dash_page = 0
-        await set_all_global_auto(True)
         if is_group:
             await set_all_chat_auto(chat_id, True)
             with contextlib.suppress(Exception):
                 if await is_active_chat(chat_id):
                     await StreamController.apply_audio_settings(chat_id, autolevel=True, trim=True)
-            toast = "⚡ ᴀʟʟ 20 ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ ᴇɴɢɪɴᴇꜱ ᴏɴ!"
+            toast = "⚡ ɢʀᴏᴜᴘ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ ᴏɴ!"
         else:
+            await set_all_global_auto(True)
             toast = "⚡ ᴀʟʟ 20 ɢʟᴏʙᴀʟ & ɢʀᴏᴜᴘ ᴇɴɢɪɴᴇꜱ ᴏɴ!"
     elif action == "alloff":
         try:
@@ -833,7 +875,6 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
             dash_page = 1 if (len(parts) > 2 and int(parts[2]) == 1) else 0
         except ValueError:
             dash_page = 0
-        await set_all_global_auto(True)
         cnt = await enable_all_existing_chats_auto()
         toast = f"🌐 ꜱʏɴᴄᴇᴅ {cnt} ɢʀᴏᴜᴘ ᴅᴏᴄꜱ + 20 ᴇɴɢɪɴᴇꜱ ᴏɴ!"
     elif action == "updnow":

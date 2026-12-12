@@ -71,9 +71,12 @@ async def _expire_sleep_chat(chat_id: int) -> None:
 
         await StreamController.stop_stream(chat_id)
         try:
+            from pyrogram.enums import ParseMode
+
             await app.send_message(
                 chat_id,
-                "🌙 **sʟᴇᴇᴘ ᴛɪᴍᴇʀ ᴇɴᴅᴇᴅ** — ᴘʟᴀʏʙᴀᴄᴋ sᴛᴏᴘᴘᴇᴅ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ.",
+                "🌙 <b>ꜱʟᴇᴇᴘ ᴛɪᴍᴇʀ ᴇɴᴅᴇᴅ</b> — ᴘʟᴀʏʙᴀᴄᴋ ꜱᴛᴏᴘᴘᴇᴅ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ.",
+                parse_mode=ParseMode.HTML,
             )
         except Exception:
             pass

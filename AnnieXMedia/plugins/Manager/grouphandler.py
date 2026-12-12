@@ -58,13 +58,13 @@ def _view_btn(msg: Message):
 @capture_err
 async def pin(_, message: Message):
     if not is_group(message):
-        return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
+        return await message.reply_text("<b>ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!</b>", parse_mode=ParseMode.HTML)
 
     if not message.reply_to_message:
-        return await message.reply_text("**ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ ᴘɪɴ ɪᴛ!**")
+        return await message.reply_text("<b>ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ ᴘɪɴ ɪᴛ!</b>", parse_mode=ParseMode.HTML)
 
     if not await has_permission(message, "can_pin_messages"):
-        return await message.reply_text("**ʏᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴘɪɴ ᴍᴇssᴀɢᴇs.**")
+        return await message.reply_text("<b>ʏᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴘɪɴ ᴍᴇssᴀɢᴇs.</b>", parse_mode=ParseMode.HTML)
 
     try:
         await message.reply_to_message.pin()
@@ -86,13 +86,13 @@ async def pin(_, message: Message):
 @capture_err
 async def unpin(_, message: Message):
     if not is_group(message):
-        return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
+        return await message.reply_text("<b>ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!</b>", parse_mode=ParseMode.HTML)
 
     if not message.reply_to_message:
-        return await message.reply_text("**ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ ᴜɴᴘɪɴ ɪᴛ!**")
+        return await message.reply_text("<b>ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ ᴜɴᴘɪɴ ɪᴛ!</b>", parse_mode=ParseMode.HTML)
 
     if not await has_permission(message, "can_pin_messages"):
-        return await message.reply_text("**ʏᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴜɴᴘɪɴ ᴍᴇssᴀɢᴇs.**")
+        return await message.reply_text("<b>ʏᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴜɴᴘɪɴ ᴍᴇssᴀɢᴇs.</b>", parse_mode=ParseMode.HTML)
 
     try:
         await message.reply_to_message.unpin()
@@ -114,11 +114,11 @@ async def unpin(_, message: Message):
 @capture_err
 async def set_photo(_, message: Message):
     if not is_group(message):
-        return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
+        return await message.reply_text("<b>ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!</b>", parse_mode=ParseMode.HTML)
     if not message.reply_to_message:
-        return await message.reply_text("**ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴘʜᴏᴛᴏ ᴏʀ ᴅᴏᴄᴜᴍᴇɴᴛ.**")
+        return await message.reply_text("<b>ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴘʜᴏᴛᴏ ᴏʀ ᴅᴏᴄᴜᴍᴇɴᴛ.</b>", parse_mode=ParseMode.HTML)
     if not await has_permission(message, "can_change_info"):
-        return await message.reply_text("**ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.**")
+        return await message.reply_text("<b>ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.</b>", parse_mode=ParseMode.HTML)
 
     target = message.reply_to_message
     file_id = None
@@ -129,12 +129,12 @@ async def set_photo(_, message: Message):
     elif getattr(target, "document", None) and getattr(target.document, "mime_type", ""):
         if target.document.mime_type.startswith("image/"):
             if (getattr(target.document, "file_size", 0) or 0) > 10 * 1024 * 1024:
-                return await message.reply_text("**ɪᴍᴀɢᴇ ᴅᴏᴄᴜᴍᴇɴᴛ ᴍᴜsᴛ ʙᴇ ᴜɴᴅᴇʀ 10 ᴍʙ.**")
+                return await message.reply_text("<b>ɪᴍᴀɢᴇ ᴅᴏᴄᴜᴍᴇɴᴛ ᴍᴜsᴛ ʙᴇ ᴜɴᴅᴇʀ 10 ᴍʙ.</b>", parse_mode=ParseMode.HTML)
             file_id = target.document.file_id
             is_doc_img = True
 
     if not file_id:
-        return await message.reply_text("**ᴘʟᴇᴀsᴇ ʀᴇᴘʟʏ ᴡɪᴛʜ ᴀɴ ɪᴍᴀɢᴇ (ᴘʜᴏᴛᴏ ᴏʀ ɪᴍᴀɢᴇ ᴅᴏᴄᴜᴍᴇɴᴛ).**")
+        return await message.reply_text("<b>ᴘʟᴇᴀsᴇ ʀᴇᴘʟʏ ᴡɪᴛʜ ᴀɴ ɪᴍᴀɢᴇ (ᴘʜᴏᴛᴏ ᴏʀ ɪᴍᴀɢᴇ ᴅᴏᴄᴜᴍᴇɴᴛ).</b>", parse_mode=ParseMode.HTML)
 
     tmp_path = None
     try:
@@ -165,9 +165,9 @@ async def set_photo(_, message: Message):
 @capture_err
 async def remove_photo(_, message: Message):
     if not is_group(message):
-        return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
+        return await message.reply_text("<b>ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!</b>", parse_mode=ParseMode.HTML)
     if not await has_permission(message, "can_change_info"):
-        return await message.reply_text("**ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.**")
+        return await message.reply_text("<b>ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.</b>", parse_mode=ParseMode.HTML)
     try:
         await app.delete_chat_photo(message.chat.id)
         await message.reply_text(
@@ -184,9 +184,9 @@ async def remove_photo(_, message: Message):
 @capture_err
 async def set_title(_, message: Message):
     if not is_group(message):
-        return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
+        return await message.reply_text("<b>ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!</b>", parse_mode=ParseMode.HTML)
     if not await has_permission(message, "can_change_info"):
-        return await message.reply_text("**ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.**")
+        return await message.reply_text("<b>ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.</b>", parse_mode=ParseMode.HTML)
 
     title = None
     if len(message.command) > 1:
@@ -196,7 +196,7 @@ async def set_title(_, message: Message):
         title = message.reply_to_message.text.strip()
 
     if not title:
-        return await message.reply_text("**ᴘʟᴇᴀsᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ɴᴇᴡ ᴛɪᴛʟᴇ.**")
+        return await message.reply_text("<b>ᴘʟᴇᴀsᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ɴᴇᴡ ᴛɪᴛʟᴇ.</b>", parse_mode=ParseMode.HTML)
 
     try:
         await message.chat.set_title(title)
@@ -215,9 +215,9 @@ async def set_title(_, message: Message):
 @capture_err
 async def set_description(_, message: Message):
     if not is_group(message):
-        return await message.reply_text("**ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!**")
+        return await message.reply_text("<b>ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!</b>", parse_mode=ParseMode.HTML)
     if not await has_permission(message, "can_change_info"):
-        return await message.reply_text("**ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.**")
+        return await message.reply_text("<b>ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.</b>", parse_mode=ParseMode.HTML)
 
     desc = None
     if len(message.command) > 1:
@@ -227,7 +227,7 @@ async def set_description(_, message: Message):
         desc = message.reply_to_message.text.strip()
 
     if not desc:
-        return await message.reply_text("**ᴘʟᴇᴀsᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ɴᴇᴡ ᴅᴇsᴄʀɪᴘᴛɪᴏɴ.**")
+        return await message.reply_text("<b>ᴘʟᴇᴀsᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ɴᴇᴡ ᴅᴇsᴄʀɪᴘᴛɪᴏɴ.</b>", parse_mode=ParseMode.HTML)
 
     try:
         await message.chat.set_description(desc)

@@ -98,7 +98,7 @@ async def auto_end():
                             if users > 1:
                                 continue
                     except Exception:
-                        pass
+                        continue
                     try:
                         await StreamController.stop_stream(chat_id)
                     except Exception as exc:

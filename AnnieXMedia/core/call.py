@@ -11,6 +11,7 @@ from typing import Optional, Union
 
 from ntgcalls import TelegramServerError, ConnectionNotFound
 from pyrogram import Client
+from pyrogram.enums import ParseMode
 from pyrogram.errors import FloodWait, ChatAdminRequired
 from pyrogram.types import InlineKeyboardMarkup, LinkPreviewOptions
 from pytgcalls import PyTgCalls
@@ -133,19 +134,24 @@ def get_effective_video_quality(chat_id: Optional[int] = None) -> VideoQuality:
     return sd_480 if LOW_RESOURCE_HOST else VideoQuality.HD_720p
 
 
-async def sync_chat_video_quality(chat_id: int) -> str:
-    """Load persisted video quality preference into fast lookup cache."""
+async def sync_chat_video_quality(chat_id: int, orig_chat_id: Optional[int] = None) -> str:
+    """Load persisted video quality preference into fast lookup cache (cplay-aware)."""
     mode = await get_video_quality(chat_id)
+    if mode == "auto" and orig_chat_id and orig_chat_id != chat_id:
+        mode = await get_video_quality(orig_chat_id)
     if len(chat_video_quality) > 2048:
         chat_video_quality.clear()
     chat_video_quality[chat_id] = mode
     return mode
 
 
-async def sync_chat_audio_flags(chat_id: int) -> dict[str, bool]:
+async def sync_chat_audio_flags(chat_id: int, orig_chat_id: Optional[int] = None) -> dict[str, bool]:
     """Load persisted autolevel (dynaudnorm) and autotrim flags for FFmpeg filter chain."""
     al = await is_autolevel(chat_id)
     tr = await is_autotrim(chat_id)
+    if orig_chat_id and orig_chat_id != chat_id:
+        al = al and await is_autolevel(orig_chat_id)
+        tr = tr and await is_autotrim(orig_chat_id)
     if len(chat_audio_flags) > 2048:
         chat_audio_flags.clear()
     flags = {"autolevel": bool(al), "trim": bool(tr)}
@@ -293,11 +299,15 @@ async def send_now_playing_card(
         card_kind = "tg" if "live_" in queued else "stream"
 
     run = None
-    send_photo_fn = (lambda: reply_msg.reply_photo(photo=photo, caption=caption, reply_markup=markup)) if reply_msg else (
-        lambda: app.send_photo(chat_id=target_chat_id, photo=photo, caption=caption, reply_markup=markup)
+    send_photo_fn = (
+        lambda: reply_msg.reply_photo(photo=photo, caption=caption, parse_mode=ParseMode.HTML, reply_markup=markup)
+    ) if reply_msg else (
+        lambda: app.send_photo(chat_id=target_chat_id, photo=photo, caption=caption, parse_mode=ParseMode.HTML, reply_markup=markup)
     )
-    send_text_fn = (lambda: reply_msg.reply_text(caption, reply_markup=markup)) if reply_msg else (
-        lambda: app.send_message(chat_id=target_chat_id, text=caption, reply_markup=markup)
+    send_text_fn = (
+        lambda: reply_msg.reply_text(caption, parse_mode=ParseMode.HTML, reply_markup=markup)
+    ) if reply_msg else (
+        lambda: app.send_message(chat_id=target_chat_id, text=caption, parse_mode=ParseMode.HTML, reply_markup=markup)
     )
     try:
         run = await send_photo_fn()
@@ -385,6 +395,8 @@ async def _clear_(chat_id: int) -> None:
     autoend.pop(chat_id, None)
     mute.pop(chat_id, None)
     chat_audio_fx.pop(chat_id, None)
+    chat_audio_flags.pop(chat_id, None)
+    chat_video_quality.pop(chat_id, None)
     clear_sleep_timer(chat_id)
     with contextlib.suppress(Exception):
         from AnnieXMedia.core.reactions import clear_chat_reactions
@@ -660,6 +672,9 @@ class Call:
             if assistant is None:
                 return
             await assistant.mute(chat_id)
+            if len(mute) > 2048:
+                mute.clear()
+            mute[chat_id] = True
 
     @capture_internal_err
     async def unmute_stream(self, chat_id: int) -> None:
@@ -668,6 +683,9 @@ class Call:
             if assistant is None:
                 return
             await assistant.unmute(chat_id)
+            if len(mute) > 2048:
+                mute.clear()
+            mute[chat_id] = False
 
     @capture_internal_err
     async def stop_stream(self, chat_id: int) -> None:
@@ -1137,9 +1155,14 @@ class Call:
             if popped:
                 await auto_clean(popped)
 
-            if not check and prev_track and await is_autoplay(chat_id):
-                await queue_smart_autoplay_track(chat_id, prev_track)
-                check = db.get(chat_id)
+            if not check and prev_track:
+                prev_orig = int(prev_track.get("chat_id") or chat_id)
+                ap_on = await is_autoplay(chat_id)
+                if ap_on and prev_orig != chat_id:
+                    ap_on = await is_autoplay(prev_orig)
+                if ap_on:
+                    await queue_smart_autoplay_track(chat_id, prev_track)
+                    check = db.get(chat_id)
 
             if not check:
                 await _clear_(chat_id)
@@ -1185,8 +1208,8 @@ class Call:
                 check[0]["speed"] = 1.0
 
             video = str(streamtype) == "video"
-            await sync_chat_video_quality(chat_id)
-            await sync_chat_audio_flags(chat_id)
+            await sync_chat_video_quality(chat_id, original_chat_id)
+            await sync_chat_audio_flags(chat_id, original_chat_id)
 
             mystic = None
             if "vid_" in queued:

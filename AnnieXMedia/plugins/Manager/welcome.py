@@ -223,7 +223,7 @@ async def welcome(client, update: ChatMemberUpdated):
 
     if not await is_on(cid):
         if await auto_on(cid):
-            await safe_send(client.send_message, cid, "**ᴡᴇʟᴄᴏᴍᴇ ᴍᴇssᴀɢᴇs ʀᴇ-ᴇɴᴀʙʟᴇᴅ.**")
+            await safe_send(client.send_message, cid, "<b>ᴡᴇʟᴄᴏᴍᴇ ᴍᴇꜱꜱᴀɢᴇꜱ ʀᴇ-ᴇɴᴀʙʟᴇᴅ.</b>", parse_mode=ParseMode.HTML)
         else:
             return
 
@@ -231,7 +231,12 @@ async def welcome(client, update: ChatMemberUpdated):
     if burst >= JOIN_THRESHOLD:
         minutes = min(60, COOL_MINUTES + max(0, burst - JOIN_THRESHOLD) * 2)
         await cool(cid, minutes)
-        await safe_send(client.send_message, cid, f"**ᴍᴀssɪᴠᴇ ᴊᴏɪɴ ᴅᴇᴛᴇᴄᴛᴇᴅ (x{burst}). ᴡᴇʟᴄᴏᴍᴇ ᴍᴇssᴀɢᴇs ᴅɪsᴀʙʟᴇᴅ ғᴏʀ {minutes} ᴍɪɴᴜᴛᴇs.**")
+        await safe_send(
+            client.send_message,
+            cid,
+            f"<b>ᴍᴀꜱꜱɪᴠᴇ ᴊᴏɪɴ ᴅᴇᴛᴇᴄᴛᴇᴅ (x{burst}). ᴡᴇʟᴄᴏᴍᴇ ᴍᴇꜱꜱᴀɢᴇꜱ ᴅɪꜱᴀʙʟᴇᴅ ꜰᴏʀ {minutes} ᴍɪɴᴜᴛᴇꜱ.</b>",
+            parse_mode=ParseMode.HTML,
+        )
         return
 
     file_id = None

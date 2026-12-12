@@ -8,8 +8,11 @@ _col = mongodb["welcome"]
 
 
 async def is_on(chat_id: int) -> bool:
-    doc = await _col.find_one({"_id": chat_id}, {"state": 1})
-    if doc and "state" in doc:
+    try:
+        doc = await _col.find_one({"_id": chat_id}, {"state": 1})
+    except Exception:
+        doc = None
+    if isinstance(doc, dict) and "state" in doc:
         return doc.get("state") == "on"
     try:
         from AnnieXMedia.utils.database import is_autowelcome_default
@@ -21,16 +24,23 @@ async def is_on(chat_id: int) -> bool:
 
 async def set_all_welcome_state(enabled: bool) -> None:
     flag = "on" if enabled else "off"
-    await _col.update_many({}, {"$set": {"state": flag}})
+    try:
+        await _col.update_many({}, {"$set": {"state": flag}, "$unset": {"cool_until": ""}})
+    except Exception:
+        pass
 
 
 async def set_state(chat_id: int, flag: str) -> None:
     if flag not in ("on", "off"):
         raise ValueError("flag must be 'on' or 'off'")
-    update: dict = {"$set": {"state": flag}}
-    if flag == "off":
-        update["$unset"] = {"cool_until": ""}
-    await _col.update_one({"_id": chat_id}, update, upsert=True)
+    try:
+        await _col.update_one(
+            {"_id": chat_id},
+            {"$set": {"state": flag}, "$unset": {"cool_until": ""}},
+            upsert=True,
+        )
+    except Exception:
+        pass
 
 
 async def bump(chat_id: int, time_window: int = 8) -> int:

@@ -216,6 +216,33 @@ async def handle_show_bot_stats(client, callback_query, _):
     await _edit_media_or_reply_with_video(callback_query, caption, back_keyboard)
 
 
+@app.on_message(filters.command(["dbstats"]) & ~BANNED_USERS)
+@capture_err
+async def dbstats_cmd(_, message: Message):
+    """Show quick MongoDB storage and document statistics."""
+    try:
+        db_stats = await mongodb.command("dbstats")
+        data_mb = f"{db_stats.get('dataSize', 0) / (1024 ** 2):.2f}"
+        stor_mb = f"{db_stats.get('storageSize', 0) / (1024 ** 2):.2f}"
+        collections = db_stats.get("collections", 0)
+        objects = db_stats.get("objects", 0)
+    except Exception:
+        data_mb, stor_mb, collections, objects = "0.00", "0.00", 0, 0
+    served_chats, served_users = await asyncio.gather(
+        get_served_chats_count(),
+        get_served_users_count(),
+    )
+    await message.reply_text(
+        "💾 <b>ᴅᴀᴛᴀʙᴀsᴇ sᴛᴀᴛɪsᴛɪᴄs</b>\n\n"
+        f"• <b>ᴄᴏʟʟᴇᴄᴛɪᴏɴs :</b> <code>{collections}</code>\n"
+        f"• <b>ᴏʙᴊᴇᴄᴛs :</b> <code>{objects}</code>\n"
+        f"• <b>ᴅᴀᴛᴀ sɪᴢᴇ :</b> <code>{data_mb} ᴍʙ</code>\n"
+        f"• <b>sᴛᴏʀᴀɢᴇ sɪᴢᴇ :</b> <code>{stor_mb} ᴍʙ</code>\n"
+        f"• <b>sᴇʀᴠᴇᴅ :</b> <code>{served_chats}</code> ᴄʜᴀᴛs · <code>{served_users}</code> ᴜsᴇʀs",
+        parse_mode=ParseMode.HTML,
+    )
+
+
 @app.on_callback_query(filters.regex(f"^{StatsCallbacks.CLOSE}$") & ~BANNED_USERS)
 async def handle_close_stats(client, callback_query):
     try:

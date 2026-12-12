@@ -9,7 +9,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote
 
-from pyrogram.enums import ChatMemberStatus
+from pyrogram.enums import ChatMemberStatus, ParseMode
 from pyrogram.types import InlineKeyboardMarkup
 from youtubesearchpython.aio import VideosSearch
 
@@ -581,10 +581,10 @@ async def _send_now_playing_card(
     run = None
     try:
         img = await get_thumb(vidid)
-        run = await app.send_photo(chat_id, photo=img, caption=cap, reply_markup=markup)
+        run = await app.send_photo(chat_id, photo=img, caption=cap, parse_mode=ParseMode.HTML, reply_markup=markup)
     except Exception:
         try:
-            run = await app.send_message(chat_id, text=cap, reply_markup=markup)
+            run = await app.send_message(chat_id, text=cap, parse_mode=ParseMode.HTML, reply_markup=markup)
         except Exception:
             return
     if run and chat_id in db and db[chat_id]:
@@ -605,7 +605,7 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
     raw_ded = str(body.get("dedication") or "").strip()[:120]
     if is_secret:
         dedication_html = (
-            f"🎭 Secret Admirer — <i>“{html.escape(raw_ded)}”</i>"
+            f"🎭 Secret Admirer — “{html.escape(raw_ded)}”"
             if raw_ded
             else "🎭 Secret Confession"
         )

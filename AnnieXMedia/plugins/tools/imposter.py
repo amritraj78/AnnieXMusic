@@ -13,8 +13,6 @@ from AnnieXMedia.utils.admin_filters import admin_filter
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from config import BANNED_USERS
 
-_pretender_cache: dict[int, bool] = {}
-
 
 def _clean_field(val: str | None, fallback: str = "") -> str:
     if not val:
@@ -30,6 +28,7 @@ async def _is_pretender_enabled(chat_id: int) -> bool:
 
 
 @app.on_message(filters.group & ~filters.bot & ~filters.via_bot, group=69)
+@capture_err
 async def chk_usr(_, message: Message):
     if not message.from_user or message.sender_chat or not await _is_pretender_enabled(message.chat.id):
         return
@@ -135,7 +134,6 @@ async def set_mataa(_, message: Message):
     chat_title = _clean_field(message.chat.title, "this chat")
     if action in ("enable", "on", "1", "yes"):
         await impo_on(message.chat.id)
-        _pretender_cache[message.chat.id] = True
         await message.reply(
             f"✅ <b>ᴇɴᴀʙʟᴇᴅ ᴘʀᴇᴛᴇɴᴅᴇʀ ᴡᴀᴛᴄʜᴇʀ ꜰᴏʀ</b> {chat_title}",
             parse_mode=ParseMode.HTML,
@@ -143,7 +141,6 @@ async def set_mataa(_, message: Message):
         )
     elif action in ("disable", "off", "0", "no"):
         await impo_off(message.chat.id)
-        _pretender_cache[message.chat.id] = False
         await message.reply(
             f"⛔ <b>ᴅɪꜱᴀʙʟᴇᴅ ᴘʀᴇᴛᴇɴᴅᴇʀ ᴡᴀᴛᴄʜᴇʀ ꜰᴏʀ</b> {chat_title}",
             parse_mode=ParseMode.HTML,
@@ -172,7 +169,6 @@ async def cb_imposter_toggle(client, cb: CallbackQuery):
         except Exception:
             return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
     await (impo_on(cid) if target else impo_off(cid))
-    _pretender_cache[cid] = target
     await cb.answer(f"ɪᴍᴘᴏꜱᴛᴇʀ: {'ᴏɴ' if target else 'ᴏꜰꜰ'}")
     try:
         lbl = "✅ ᴇɴᴀʙʟᴇᴅ" if target else "⛔ ᴅɪꜱᴀʙʟᴇᴅ"

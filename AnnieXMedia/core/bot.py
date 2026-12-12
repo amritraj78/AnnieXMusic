@@ -201,6 +201,7 @@ class MusicBotClient(Client):
                     f"ɴᴀᴍᴇ : {html.escape(self.name or '')}\n"
                     f"ᴜsᴇʀɴᴀᴍᴇ : @{html.escape(self.username or '')}"
                 ),
+                parse_mode=ParseMode.HTML,
             )
             self._logger_boot_announced = True
             return True

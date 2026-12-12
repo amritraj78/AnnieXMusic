@@ -1291,6 +1291,7 @@ def _trim_all_runtime_caches(
         "autodj_cache",
         "welcomesong_cache",
         "cleanplay_cache",
+        "autolyrics_cache",
     ):
         obj = getattr(udb, d_name, None)
         if isinstance(obj, dict):
@@ -1443,8 +1444,8 @@ def storage_alert_markup() -> InlineKeyboardMarkup:
         [
             [InlineKeyboardButton("💾 ʙᴀᴄᴋᴜᴘ & ᴄʟᴇᴀɴ sᴛᴏʀᴀɢᴇ", callback_data="sh_backup_clean")],
             [
-                InlineKeyboardButton("🧪 ᴠᴇʀɪғʏ ᴛɢ+ᴍᴏɴɢᴏ", callback_data="sh_verify_backup"),
-                InlineKeyboardButton("🔄 ʀᴇғʀᴇsʜ sᴛᴀᴛᴜs", callback_data="sh_storage_stats"),
+                InlineKeyboardButton("🧪 ᴠᴇʀɪғʏ ᴅʙ", callback_data="sh_verify_backup"),
+                InlineKeyboardButton("🔄 ʀᴇғʀᴇsʜ", callback_data="sh_storage_stats"),
             ],
             [InlineKeyboardButton("❌ ᴄʟᴏsᴇ", callback_data="close")],
         ]

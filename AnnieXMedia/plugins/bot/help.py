@@ -247,8 +247,9 @@ async def back_to_main_cb(client: Client, CallbackQuery: types.CallbackQuery, _)
     is_priv = bool(CallbackQuery.message and CallbackQuery.message.chat.type == ChatType.PRIVATE)
     out = private_panel(_) if is_priv else start_panel(_)
     user_mention = CallbackQuery.from_user.mention if CallbackQuery.from_user else "User"
+    txt = _["start_2"].format(user_mention, app.mention) if is_priv else _["start_1"].format(app.mention, SUPPORT_CHAT)
     await _safe_help_edit(
         CallbackQuery,
-        _["start_2"].format(user_mention, app.mention),
-        reply_markup=InlineKeyboardMarkup(out)
+        txt,
+        reply_markup=InlineKeyboardMarkup(out),
     )

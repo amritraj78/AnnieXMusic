@@ -32,18 +32,19 @@ async def inline_query_handler(client, query):
 
         arg = text.split(None, 1)[1].strip() if " " in text else "beats"
         g_key = _GAME_KEY_ALIASES.get(arg, "beats")
-        g_lbl = html.escape(GAME_LABELS.get(g_key, "Beat Tiles"))
+        raw_lbl = GAME_LABELS.get(g_key, "Beat Tiles")
+        g_lbl = html.escape(raw_lbl)
         bot_u = getattr(app, "username", None) or config.BOT_USERNAME
         art = InlineQueryResultArticle(
             id=f"chg_{g_key}",
-            title=f"⚔️ Challenge: {g_lbl}",
+            title=f"⚔️ Challenge: {raw_lbl}",
             description="Send an interactive Neon Arcade battle invite!",
             input_message_content=InputTextMessageContent(
-                f"⚔️ <b>ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ ᴄʜᴀʟʟᴇɴɢᴇ!</b>\n\n• <b>ɢᴀᴍᴇ :</b> <code>{g_lbl}</code>\n<i>ᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴀᴄᴄᴇᴘᴛ &amp; sᴇᴛ ᴀ ɴᴇᴡ #1 sᴄᴏʀᴇ!</i>",
+                f"⚔️ <b>ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ ᴄʜᴀʟʟᴇɴɢᴇ!</b>\n\n• <b>ɢᴀᴍᴇ :</b> <code>{g_lbl}</code>\nᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴀᴄᴄᴇᴘᴛ &amp; ꜱᴇᴛ ᴀ ɴᴇᴡ #1 ꜱᴄᴏʀᴇ!",
                 parse_mode=ParseMode.HTML,
             ),
             reply_markup=InlineKeyboardMarkup(
-                [[InlineKeyboardButton(f"🕹️ ᴘʟᴀʏ {g_lbl}", url=f"https://t.me/{bot_u}?start=game_{g_key}")]]
+                [[InlineKeyboardButton(f"🕹️ ᴘʟᴀʏ {raw_lbl}", url=f"https://t.me/{bot_u}?start=game_{g_key}")]]
             ),
         )
         try:

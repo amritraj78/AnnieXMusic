@@ -19,11 +19,14 @@ async def _run_purge_range(app: Client, msg: Message, silent: bool = False):
     start_id = msg.reply_to_message.id
     end_id = msg.id
     if start_id >= end_id:
-        return await msg.reply("**ʀᴇᴘʟʏ ᴛᴏ ᴀɴ ᴏʟᴅᴇʀ ᴍᴇssᴀɢᴇ ᴛᴏ ᴘᴜʀɢᴇ.**")
+        return await msg.reply("<b>ʀᴇᴘʟʏ ᴛᴏ ᴀɴ ᴏʟᴅᴇʀ ᴍᴇꜱꜱᴀɢᴇ ᴛᴏ ᴘᴜʀɢᴇ.</b>", parse_mode=ParseMode.HTML)
 
     total = end_id - start_id
     if total > _MAX_PURGE_RANGE:
-        return await msg.reply(f"**ᴄᴀɴɴᴏᴛ ᴘᴜʀɢᴇ ᴍᴏʀᴇ ᴛʜᴀɴ `{_MAX_PURGE_RANGE}` ᴍᴇssᴀɢᴇs ᴀᴛ ᴏɴᴄᴇ (requested `{total}`).**")
+        return await msg.reply(
+            f"<b>ᴄᴀɴɴᴏᴛ ᴘᴜʀɢᴇ ᴍᴏʀᴇ ᴛʜᴀɴ <code>{_MAX_PURGE_RANGE}</code> ᴍᴇꜱꜱᴀɢᴇꜱ ᴀᴛ ᴏɴᴄᴇ (ʀᴇǫᴜᴇꜱᴛᴇᴅ <code>{total}</code>).</b>",
+            parse_mode=ParseMode.HTML,
+        )
 
     try:
         for batch_start in range(start_id, end_id, 100):
@@ -37,12 +40,12 @@ async def _run_purge_range(app: Client, msg: Message, silent: bool = False):
         with contextlib.suppress(Exception):
             await msg.delete()
         if not silent:
-            confirm = await app.send_message(chat_id=msg.chat.id, text=f"✅ | **ᴅᴇʟᴇᴛᴇᴅ `{total}` ᴍᴇssᴀɢᴇs.**")
+            confirm = await app.send_message(chat_id=msg.chat.id, text=f"✅ | <b>ᴅᴇʟᴇᴛᴇᴅ <code>{total}</code> ᴍᴇꜱꜱᴀɢᴇꜱ.</b>", parse_mode=ParseMode.HTML)
             await asyncio.sleep(3)
             with contextlib.suppress(Exception):
                 await confirm.delete()
     except MessageDeleteForbidden:
-        await msg.reply("**ɪ ᴄᴀɴ'ᴛ ᴅᴇʟᴇᴛᴇ ᴍᴇssᴀɢᴇs ɪɴ ᴛʜɪs ᴄʜᴀᴛ. ᴍᴀʏ ʙᴇ ᴛᴏᴏ ᴏʟᴅ ᴏʀ ɴᴏ ʀɪɢʜᴛs.**")
+        await msg.reply("<b>ɪ ᴄᴀɴ'ᴛ ᴅᴇʟᴇᴛᴇ ᴍᴇꜱꜱᴀɢᴇꜱ ɪɴ ᴛʜɪꜱ ᴄʜᴀᴛ. ᴍᴀʏ ʙᴇ ᴛᴏᴏ ᴏʟᴅ ᴏʀ ɴᴏ ʀɪɢʜᴛꜱ.</b>", parse_mode=ParseMode.HTML)
     except RPCError as e:
         await msg.reply(
             f"<b>ᴇʀʀᴏʀ ᴏᴄᴄᴜʀʀᴇᴅ:</b>\n<code>{html.escape(str(e))}</code>",
@@ -56,10 +59,10 @@ async def _run_purge_range(app: Client, msg: Message, silent: bool = False):
 @admin_required("can_delete_messages")
 async def purge(app: Client, msg: Message):
     if msg.chat.type not in _ALLOWED_PURGE_CHATS:
-        return await msg.reply("**ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇssᴀɢᴇs ɪɴ ᴀ ʙᴀsɪᴄ ɢʀᴏᴜᴘ. ᴘʟᴇᴀsᴇ ᴄᴏɴᴠᴇʀᴛ ɪᴛ ᴛᴏ ᴀ sᴜᴘᴇʀɢʀᴏᴜᴘ.**")
+        return await msg.reply("<b>ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇꜱꜱᴀɢᴇꜱ ɪɴ ᴀ ʙᴀꜱɪᴄ ɢʀᴏᴜᴘ. ᴘʟᴇᴀꜱᴇ ᴄᴏɴᴠᴇʀᴛ ɪᴛ ᴛᴏ ᴀ ꜱᴜᴘᴇʀɢʀᴏᴜᴘ.</b>", parse_mode=ParseMode.HTML)
 
     if not msg.reply_to_message:
-        return await msg.reply("**ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ sᴛᴀʀᴛ ᴘᴜʀɢᴇ!**")
+        return await msg.reply("<b>ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇꜱꜱᴀɢᴇ ᴛᴏ ꜱᴛᴀʀᴛ ᴘᴜʀɢᴇ!</b>", parse_mode=ParseMode.HTML)
 
     await _run_purge_range(app, msg, silent=False)
 
@@ -70,10 +73,10 @@ async def purge(app: Client, msg: Message):
 @admin_required("can_delete_messages")
 async def spurge(app: Client, msg: Message):
     if msg.chat.type not in _ALLOWED_PURGE_CHATS:
-        return await msg.reply("**ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇssᴀɢᴇs ɪɴ ᴀ ʙᴀsɪᴄ ɢʀᴏᴜᴘ. ᴘʟᴇᴀsᴇ ᴄᴏɴᴠᴇʀᴛ ɪᴛ ᴛᴏ ᴀ sᴜᴘᴇʀɢʀᴏᴜᴘ.**")
+        return await msg.reply("<b>ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇꜱꜱᴀɢᴇꜱ ɪɴ ᴀ ʙᴀꜱɪᴄ ɢʀᴏᴜᴘ. ᴘʟᴇᴀꜱᴇ ᴄᴏɴᴠᴇʀᴛ ɪᴛ ᴛᴏ ᴀ ꜱᴜᴘᴇʀɢʀᴏᴜᴘ.</b>", parse_mode=ParseMode.HTML)
 
     if not msg.reply_to_message:
-        return await msg.reply("**ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ sᴛᴀʀᴛ ᴘᴜʀɢᴇ!**")
+        return await msg.reply("<b>ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇꜱꜱᴀɢᴇ ᴛᴏ ꜱᴛᴀʀᴛ ᴘᴜʀɢᴇ!</b>", parse_mode=ParseMode.HTML)
 
     await _run_purge_range(app, msg, silent=True)
 
@@ -84,10 +87,10 @@ async def spurge(app: Client, msg: Message):
 @admin_required("can_delete_messages")
 async def del_msg(app: Client, msg: Message):
     if msg.chat.type not in _ALLOWED_PURGE_CHATS:
-        return await msg.reply("**ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇssᴀɢᴇs ɪɴ ᴀ ʙᴀsɪᴄ ɢʀᴏᴜᴘ.**")
+        return await msg.reply("<b>ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇꜱꜱᴀɢᴇꜱ ɪɴ ᴀ ʙᴀꜱɪᴄ ɢʀᴏᴜᴘ.</b>", parse_mode=ParseMode.HTML)
 
     if not msg.reply_to_message:
-        return await msg.reply("**ᴡʜᴀᴛ ᴅᴏ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴅᴇʟᴇᴛᴇ?**")
+        return await msg.reply("<b>ᴡʜᴀᴛ ᴅᴏ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴅᴇʟᴇᴛᴇ?</b>", parse_mode=ParseMode.HTML)
 
     target_id = msg.reply_to_message.id
     try:
@@ -97,7 +100,7 @@ async def del_msg(app: Client, msg: Message):
             await asyncio.sleep(min(int(e.value), 60))
             await app.delete_messages(chat_id=msg.chat.id, message_ids=[target_id, msg.id])
     except MessageDeleteForbidden:
-        await msg.reply("**ɪ ᴄᴀɴ'ᴛ ᴅᴇʟᴇᴛᴇ ᴛʜᴀᴛ ᴍᴇssᴀɢᴇ (ᴛᴏᴏ ᴏʟᴅ ᴏʀ ʟᴀᴄᴋ ʀɪɢʜᴛs).**")
+        await msg.reply("<b>ɪ ᴄᴀɴ'ᴛ ᴅᴇʟᴇᴛᴇ ᴛʜᴀᴛ ᴍᴇꜱꜱᴀɢᴇ (ᴛᴏᴏ ᴏʟᴅ ᴏʀ ʟᴀᴄᴋ ʀɪɢʜᴛꜱ).</b>", parse_mode=ParseMode.HTML)
     except Exception as e:
         await msg.reply(
             f"<b>ғᴀɪʟᴇᴅ ᴛᴏ ᴅᴇʟᴇᴛᴇ ᴍᴇssᴀɢᴇ:</b>\n<code>{html.escape(str(e))}</code>",

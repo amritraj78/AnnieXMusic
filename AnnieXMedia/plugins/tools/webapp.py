@@ -65,10 +65,10 @@ def build_private_webapp_markup() -> InlineKeyboardMarkup:
     """Return private-chat WebApp buttons (Telegram only allows web_app buttons in private chats)."""
     return InlineKeyboardMarkup(
         [
-            [InlineKeyboardButton("🎵 ᴏᴘᴇɴ ᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app"))],
+            [InlineKeyboardButton("🎵 ᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app"))],
             [
-                InlineKeyboardButton("🔍 sᴇᴀʀᴄʜ & ᴘʟᴀʏ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app?tab=search")),
-                InlineKeyboardButton("🕹️ ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ (13)", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game")),
+                InlineKeyboardButton("🔍 ꜱᴇᴀʀᴄʜ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app?tab=search")),
+                InlineKeyboardButton("🕹️ ᴀʀᴄᴀᴅᴇ (13)", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game")),
             ],
         ]
     )
@@ -79,7 +79,7 @@ def build_private_arcade_markup() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("🎹 ʙᴇᴀᴛ ᴛɪʟᴇs", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=beats")),
+                InlineKeyboardButton("🎹 ʙᴇᴀᴛs", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=beats")),
                 InlineKeyboardButton("🐍 sɴᴀᴋᴇ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=snake")),
                 InlineKeyboardButton("⚡ ғʟᴀᴘᴘʏ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=flappy")),
             ],
@@ -89,7 +89,7 @@ def build_private_arcade_markup() -> InlineKeyboardMarkup:
                 InlineKeyboardButton("🧠 ᴍᴇᴍᴏʀʏ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=memory")),
             ],
             [
-                InlineKeyboardButton("⭕ ᴛɪᴄᴛᴀᴄᴛᴏᴇ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=tictactoe")),
+                InlineKeyboardButton("⭕ ᴛᴛᴛ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=tictactoe")),
                 InlineKeyboardButton("🎲 ʟᴜᴅᴏ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=ludo")),
                 InlineKeyboardButton("♟️ ᴄʜᴇss", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=chess")),
             ],
@@ -97,9 +97,11 @@ def build_private_arcade_markup() -> InlineKeyboardMarkup:
                 InlineKeyboardButton("👾 sʜᴏᴏᴛᴇʀ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=shooter")),
                 InlineKeyboardButton("🧩 ᴛᴇᴛʀɪs", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=tetris")),
                 InlineKeyboardButton("🌀 sᴛᴀᴄᴋ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=stack")),
-                InlineKeyboardButton("🔤 ᴡᴏʀᴅʟᴇ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=wordle")),
             ],
-            [InlineKeyboardButton("🎵 ʙᴀᴄᴋ ᴛᴏ ᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app"))],
+            [
+                InlineKeyboardButton("🔤 ᴡᴏʀᴅʟᴇ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/game?game=wordle")),
+                InlineKeyboardButton("🎵 ᴍᴜsɪᴄ ᴀᴘᴘ", web_app=WebAppInfo(url=f"{_WEBAPP_URL}/app")),
+            ],
         ]
     )
 
@@ -235,12 +237,13 @@ async def cmd_arcade_challenge(_, message: Message):
     """Post a group Neon Arcade battle challenge card for any of the 13 games."""
     arg = message.command[1].strip().lower() if len(message.command or []) > 1 else "beats"
     game_key = _GAME_KEY_ALIASES.get(arg, "beats")
-    label = html.escape(GAME_LABELS.get(game_key, "Beat Tiles"))
+    raw_label = GAME_LABELS.get(game_key, "Beat Tiles")
+    label = html.escape(raw_label)
     challenger = message.from_user.mention if message.from_user else "Player"
     bot_user = _bot_username()
     if _WEBAPP_URL.startswith("https://"):
         btn = InlineKeyboardMarkup(
-            [[InlineKeyboardButton(f"⚔️ ᴀᴄᴄᴇᴘᴛ {label}", url=f"https://t.me/{bot_user}?start=game_{game_key}")]]
+            [[InlineKeyboardButton(f"⚔️ ᴀᴄᴄᴇᴘᴛ {raw_label}", url=f"https://t.me/{bot_user}?start=game_{game_key}")]]
         )
     else:
         btn = None
@@ -248,7 +251,7 @@ async def cmd_arcade_challenge(_, message: Message):
         f"⚔️ <b>ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ ɢʀᴏᴜᴘ ᴄʜᴀʟʟᴇɴɢᴇ!</b>\n\n"
         f"• <b>ᴄʜᴀʟʟᴇɴɢᴇʀ :</b> {challenger}\n"
         f"• <b>ɢᴀᴍᴇ :</b> <code>{label}</code>\n\n"
-        "<i>ᴛᴀᴘ ʙᴇʟᴏᴡ, sᴇᴛ ʏᴏᴜʀ ʜɪɢʜ sᴄᴏʀᴇ &amp; ᴄʟᴀɪᴍ #1 ᴏɴ ᴛʜᴇ ʟᴇᴀᴅᴇʀʙᴏᴀʀᴅ! 🏆</i>",
+        "ᴛᴀᴘ ʙᴇʟᴏᴡ, ꜱᴇᴛ ʏᴏᴜʀ ʜɪɢʜ ꜱᴄᴏʀᴇ &amp; ᴄʟᴀɪᴍ #1 ᴏɴ ᴛʜᴇ ʟᴇᴀᴅᴇʀʙᴏᴀʀᴅ! 🏆",
         parse_mode=ParseMode.HTML,
         reply_markup=btn,
     )

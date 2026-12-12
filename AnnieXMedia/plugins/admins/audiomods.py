@@ -63,7 +63,7 @@ async def _is_group_admin_or_auth(chat_id: int, message_or_cb) -> bool:
     except Exception:
         pass
     try:
-        token = int_to_alpha(uid)
+        token = await int_to_alpha(uid)
         if token in await get_authuser_names(orig_cid):
             return True
     except Exception:

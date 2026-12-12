@@ -15,6 +15,7 @@ from AnnieXMedia.utils.database import (
     add_gban_user,
     get_gbanned,
     get_served_chats,
+    is_banned_user,
     is_gbanned_user,
     remove_gban_user,
 )
@@ -45,7 +46,8 @@ async def global_ban(client, message: Message, _):
     is_gbanned = await is_gbanned_user(user.id)
     if is_gbanned:
         return await message.reply_text(_["gban_4"].format(user.mention), parse_mode=ParseMode.HTML)
-    await add_gban_user(user.id)
+    if not await add_gban_user(user.id):
+        return await message.reply_text("⚠️ Database write failed while applying global ban.")
     BANNED_USERS.add(user.id)
     served_chats = [int(chat["chat_id"]) for chat in await get_served_chats() if chat.get("chat_id")]
     time_expected = get_readable_time(len(served_chats))
@@ -91,8 +93,10 @@ async def global_un(client, message: Message, _):
     is_gbanned = await is_gbanned_user(user.id)
     if not is_gbanned:
         return await message.reply_text(_["gban_7"].format(user.mention), parse_mode=ParseMode.HTML)
-    await remove_gban_user(user.id)
-    BANNED_USERS.discard(user.id)
+    if not await remove_gban_user(user.id):
+        return await message.reply_text("⚠️ Database write failed while removing global ban.")
+    if not await is_banned_user(user.id):
+        BANNED_USERS.discard(user.id)
     served_chats = [int(chat["chat_id"]) for chat in await get_served_chats() if chat.get("chat_id")]
     time_expected = get_readable_time(len(served_chats))
     mystic = await message.reply_text(

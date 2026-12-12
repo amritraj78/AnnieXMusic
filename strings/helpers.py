@@ -77,7 +77,7 @@ HELP_2 = """
 • /autolyrics · /cleanmode (/cleanfilter) · /cleanplayer (/singlecard)
 • /welcomesong (/welcomevc) · /blockword (/blockartist, /unblockword)
 • /fairqueue · /requestmode (/djmode) · /partytime (/parties, /cancelparty)
-• /partylink (/unpartylink) · /settings · /reload (/admincache, /refresh) · /reboot
+• /partylink (/unpartylink) · /settings (/setting) · /reload (/admincache, /refresh) · /reboot
 • /bass, /8d, /lofi, /vocal (/vocaloff), /slowed, /nightcore, /karaoke, /chipmunk, /concert, /vaporwave, /normal (/resetfx)
 """
 
@@ -303,7 +303,7 @@ HELP_20 = """
 • /livecaption (/lrc) | /clip (/ringtone) | /findsong (/identify, /voiceplay)
 • /ambient (/focusmusic) | /pomodoro (/study) | /npcard (/storycard)
 • /musicdna (/aura, /myaura) | /toptracks (/charts, /topsongs)
-• /vibe (/like) | /wrapped (/mywrapped) | /lyrics | /song (/dl) | /artist (/singer)
+• /vibe (/like) | /wrapped (/mywrapped) | /lyrics (/lyric) | /song (/dl) | /artist (/singer)
 """
 
 # ───────────────────────────────────────────────────────────────────────

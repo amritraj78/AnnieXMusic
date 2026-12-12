@@ -56,7 +56,14 @@ def _roulette_markup(vc_cid: int, round_id: str, options: List[str]) -> InlineKe
 
 async def _auto_reveal_roulette(vc_cid: int, orig_cid: int, round_id: str, delay: float = 45.0) -> None:
     try:
-        await asyncio.sleep(delay)
+        remaining = int(delay)
+        while remaining > 0:
+            step = min(15, remaining)
+            await asyncio.sleep(step)
+            remaining -= step
+            st = _ACTIVE_ROULETTE.get(vc_cid)
+            if not st or st.get("round_id") != round_id:
+                return
     except asyncio.CancelledError:
         return
     st = _ACTIVE_ROULETTE.get(vc_cid)
@@ -68,8 +75,8 @@ async def _auto_reveal_roulette(vc_cid: int, orig_cid: int, round_id: str, delay
         cur["mystery"] = False
     with contextlib.suppress(Exception):
         await st["msg"].edit_text(
-            f"⏰ <b>ᴍʏsᴛᴇʀʏ ʀᴏᴜʟᴇᴛᴛᴇ ᴛɪᴍᴇ's ᴜᴘ!</b>\n\n"
-            f"• <b>ᴛʜᴇ sᴇᴄʀᴇᴛ sᴏɴɢ ᴡᴀs :</b> <code>{html.escape(st['answer_title'])}</code>",
+            f"⏰ <b>ᴍʏꜱᴛᴇʀʏ ʀᴏᴜʟᴇᴛᴛᴇ ᴛɪᴍᴇ'ꜱ ᴜᴘ!</b>\n\n"
+            f"• <b>ᴛʜᴇ ꜱᴇᴄʀᴇᴛ ꜱᴏɴɢ ᴡᴀꜱ :</b> <code>{html.escape(st['answer_title'])}</code>",
             parse_mode=ParseMode.HTML,
         )
 
@@ -97,6 +104,9 @@ async def cmd_roulette(_, message: Message):
             return await message.reply_text(_["setting_7"], reply_markup=close_markup(_))
     else:
         vc_cid = orig_cid
+
+    if vc_cid in _ACTIVE_ROULETTE:
+        return await message.reply_text("🎰 <b>ᴀ ᴍʏꜱᴛᴇʀʏ ʀᴏᴜʟᴇᴛᴛᴇ ʀᴏᴜɴᴅ ɪꜱ ᴀʟʀᴇᴀᴅʏ ᴀᴄᴛɪᴠᴇ!</b>", parse_mode=ParseMode.HTML)
 
     arg = message.command[1].strip().lower() if len(message.command or []) > 1 else ""
     mood_q = _MOOD_POOLS.get(arg) or (f"{arg} hit songs" if arg else random.choice(list(_MOOD_POOLS.values())))
@@ -162,22 +172,23 @@ async def cmd_roulette(_, message: Message):
 
     q_len = len(db.get(vc_cid) or [])
     hint_note = (
-        "🎧 <i>ʟɪsᴛᴇɴ ᴛᴏ ᴛʜᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴀɴᴅ ɢᴜᴇss ᴛʜᴇ sᴏɴɢ!</i>"
+        "🎧 ʟɪꜱᴛᴇɴ ᴛᴏ ᴛʜᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴀɴᴅ ɢᴜᴇꜱꜱ ᴛʜᴇ ꜱᴏɴɢ!"
         if q_len <= 1
-        else "⏳ <i>ǫᴜᴇᴜᴇᴅ ɴᴇxᴛ ᴀs #1 — ɢᴜᴇss ᴡʜᴇɴ ɪᴛ ᴘʟᴀʏs!</i>"
+        else "⏳ ǫᴜᴇᴜᴇᴅ ɴᴇxᴛ ᴀꜱ #1 — ɢᴜᴇꜱꜱ ᴡʜᴇɴ ɪᴛ ᴘʟᴀʏꜱ!"
     )
     prompt_msg = await app.send_message(
         orig_cid,
-        f"🎰 <b>ᴍʏsᴛᴇʀʏ sᴏɴɢ ʀᴏᴜʟᴇᴛᴛᴇ</b>\n\n"
+        f"🎰 <b>ᴍʏꜱᴛᴇʀʏ ꜱᴏɴɢ ʀᴏᴜʟᴇᴛᴛᴇ</b>\n\n"
         f"{hint_note}\n"
-        f"• <b>ʀᴇᴡᴀʀᴅ :</b> <code>+25 xᴘ</code> ғᴏʀ ғɪʀsᴛ ᴄᴏʀʀᴇᴄᴛ ɢᴜᴇss!\n"
-        f"<i>ᴛʜᴇ ᴛʀᴀᴄᴋ ᴛɪᴛʟᴇ ɪs ʜɪᴅᴅᴇɴ ɪɴ /queue &amp; ᴍɪɴɪ ᴀᴘᴘ ғᴏʀ 45s.</i>",
+        f"• <b>ʀᴇᴡᴀʀᴅ :</b> <code>+25 xᴘ</code> ꜰᴏʀ ꜰɪʀꜱᴛ ᴄᴏʀʀᴇᴄᴛ ɢᴜᴇꜱꜱ!\n"
+        f"• <b>ᴛɪᴍᴇʀ :</b> <code>45s</code> · ᴛɪᴛʟᴇ ʜɪᴅᴅᴇɴ ɪɴ /queue &amp; ᴍɪɴɪ ᴀᴘᴘ.",
         parse_mode=ParseMode.HTML,
         reply_markup=_roulette_markup(vc_cid, round_id, options),
     )
 
     if len(_ACTIVE_ROULETTE) > 256:
         _ACTIVE_ROULETTE.clear()
+    roul_task = spawn_task(_auto_reveal_roulette(vc_cid, orig_cid, round_id), name=f"roul_{vc_cid}_{round_id}")
     _ACTIVE_ROULETTE[vc_cid] = {
         "round_id": round_id,
         "vidid": vid,
@@ -187,8 +198,8 @@ async def cmd_roulette(_, message: Message):
         "guessed_users": set(),
         "msg": prompt_msg,
         "created_at": time.time(),
+        "task": roul_task,
     }
-    spawn_task(_auto_reveal_roulette(vc_cid, orig_cid, round_id), name=f"roul_{vc_cid}_{round_id}")
 
 
 @app.on_callback_query(filters.regex(r"^roul(?:_rev)?\|") & ~BANNED_USERS)
@@ -206,22 +217,24 @@ async def cb_roulette(_, callback: CallbackQuery):
     st = _ACTIVE_ROULETTE.get(vc_cid)
     round_id = parts[2] if len(parts) > 2 else ""
     if not st or st.get("round_id") != round_id:
-        return await callback.answer("⏰ This Mystery Roulette round already ended.", show_alert=True)
+        return await callback.answer("⏰ ᴛʜɪꜱ ᴍʏꜱᴛᴇʀʏ ʀᴏᴜʟᴇᴛᴛᴇ ʀᴏᴜɴᴅ ᴀʟʀᴇᴀᴅʏ ᴇɴᴅᴇᴅ.", show_alert=True)
 
     uid = callback.from_user.id
     if prefix == "roul_rev":
         is_admin = (uid in SUDOERS) or (uid in await _ensure_adminlist(callback.message.chat.id))
         if not is_admin:
-            return await callback.answer("Only admins can reveal early.", show_alert=True)
+            return await callback.answer("🚫 ᴏɴʟʏ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ʀᴇᴠᴇᴀʟ ᴇᴀʀʟʏ.", show_alert=True)
         _ACTIVE_ROULETTE.pop(vc_cid, None)
+        if st.get("task") and not st["task"].done():
+            st["task"].cancel()
         cur = (db.get(vc_cid) or [None])[0]
         if isinstance(cur, dict) and cur.get("vidid") == st.get("vidid"):
             cur["mystery"] = False
-        await callback.answer("Revealed!")
+        await callback.answer("👁️ ʀᴇᴠᴇᴀʟᴇᴅ!")
         with contextlib.suppress(Exception):
             await callback.edit_message_text(
                 f"👁️ <b>ʀᴏᴜʟᴇᴛᴛᴇ ʀᴇᴠᴇᴀʟᴇᴅ ʙʏ {callback.from_user.mention}</b>\n\n"
-                f"• <b>sᴏɴɢ :</b> <code>{html.escape(st['answer_title'])}</code>",
+                f"• <b>ꜱᴏɴɢ :</b> <code>{html.escape(st['answer_title'])}</code>",
                 parse_mode=ParseMode.HTML,
             )
         return
@@ -231,19 +244,21 @@ async def cb_roulette(_, callback: CallbackQuery):
     choice_idx = int(parts[3])
     guessed: set = st.setdefault("guessed_users", set())
     if uid in guessed:
-        return await callback.answer("You already took your guess for this round!", show_alert=True)
+        return await callback.answer("⚠️ ʏᴏᴜ ᴀʟʀᴇᴀᴅʏ ɢᴜᴇꜱꜱᴇᴅ ᴛʜɪꜱ ʀᴏᴜɴᴅ!", show_alert=True)
     guessed.add(uid)
 
     if choice_idx != int(st["correct_idx"]):
-        return await callback.answer("❌ Not that one! Keep listening!", show_alert=False)
+        return await callback.answer("❌ ɴᴏᴛ ᴛʜᴀᴛ ᴏɴᴇ! ᴋᴇᴇᴘ ʟɪꜱᴛᴇɴɪɴɢ!", show_alert=False)
 
     _ACTIVE_ROULETTE.pop(vc_cid, None)
+    if st.get("task") and not st["task"].done():
+        st["task"].cancel()
     cur = (db.get(vc_cid) or [None])[0]
     if isinstance(cur, dict) and cur.get("vidid") == st.get("vidid"):
         cur["mystery"] = False
 
     uname = callback.from_user.first_name or "Winner"
-    await update_arcade_profile(uid, uname, xp_delta=25, score_value=25)
+    await update_arcade_profile(uid, uname, "roulette", 25, quiz_win=True)
     schedule_quest_action(uid, "quiz", uname)
     await callback.answer("🎉 CORRECT! +25 XP!", show_alert=True)
     with contextlib.suppress(Exception):

@@ -53,14 +53,38 @@ def _write_json(path: str, data: Any):
 async def _dump_collection(collection, path: str) -> int:
     data = []
     async for doc in collection.find({}):
-        doc.pop("_id", None)
+        raw_id = doc.get("_id")
+        if raw_id is not None and not isinstance(raw_id, (int, str)):
+            doc.pop("_id", None)
         for key, value in list(doc.items()):
             if isinstance(value, datetime):
-                doc[key] = value.isoformat()
+                doc[key] = {"__dt__": value.isoformat()}
         data.append(doc)
     if data:
         await asyncio.to_thread(_write_json, path, data)
     return len(data)
+
+
+def _rehydrate_doc_dates(doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Restore exported datetime markers or known ISO datetime fields back into UTC datetime objects."""
+    dt_fields = ("cool_until", "last_ts", "expires_at", "trigger_at", "created_at")
+    out: Dict[str, Any] = {}
+    for k, v in doc.items():
+        if isinstance(v, dict) and "__dt__" in v and len(v) == 1:
+            try:
+                parsed = datetime.fromisoformat(str(v["__dt__"]))
+                out[k] = parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+            except Exception:
+                out[k] = v["__dt__"]
+        elif k in dt_fields and isinstance(v, str):
+            try:
+                parsed = datetime.fromisoformat(v)
+                out[k] = parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+            except Exception:
+                out[k] = v
+        else:
+            out[k] = v
+    return out
 
 
 def _read_redacted_error_tail(max_chars: int = 8000) -> str:
@@ -374,10 +398,22 @@ def _load_zip_collections(zip_path: str) -> Dict[str, List[Dict[str, Any]]]:
 
 
 def _natural_filter_for_doc(coll_name: str, doc: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if coll_name == "welcome" and doc.get("_id") is not None:
+        return {"_id": doc["_id"]}
     if coll_name == "track_cache" and doc.get("vidid") and doc.get("mode"):
         return {"vidid": doc["vidid"], "mode": doc["mode"]}
     if coll_name == "game_scores" and doc.get("user_id") is not None and doc.get("game"):
         return {"user_id": doc["user_id"], "game": doc["game"]}
+    if coll_name == "group_charts" and doc.get("chat_id") is not None and doc.get("vidid"):
+        return {"chat_id": doc["chat_id"], "vidid": doc["vidid"]}
+    if coll_name == "user_stats" and doc.get("chat_id") is not None and doc.get("user_id") is not None:
+        return {"chat_id": doc["chat_id"], "user_id": doc["user_id"]}
+    if coll_name == "tempadmins" and doc.get("chat_id") is not None and doc.get("user_id") is not None:
+        return {"chat_id": doc["chat_id"], "user_id": doc["user_id"]}
+    if coll_name == "user_quests" and doc.get("user_id") is not None and doc.get("day_key"):
+        return {"user_id": doc["user_id"], "day_key": doc["day_key"]}
+    if coll_name == "scheduled_parties" and doc.get("chat_id") is not None and doc.get("trigger_at") is not None:
+        return {"chat_id": doc["chat_id"], "trigger_at": doc["trigger_at"]}
     if coll_name == "authuser" and doc.get("chat_id") is not None:
         return {"chat_id": doc["chat_id"]}
     for key in ("chat_id", "user_id", "sudo", "on_off", "chat_id_toggle", "_id"):
@@ -597,8 +633,14 @@ async def cmd_restore(_: Client, message: Message):
         for cname, docs in colls.items():
             coll = mongodb[cname]
             existing_cnt = await coll.count_documents({})
+            keep_int_id = cname == "welcome"
             if existing_cnt == 0:
-                clean_docs = [{k: v for k, v in d.items() if k != "_id"} for d in docs]
+                clean_docs = []
+                for d in docs:
+                    item = _rehydrate_doc_dates(d)
+                    if not (keep_int_id and isinstance(item.get("_id"), (int, str))):
+                        item.pop("_id", None)
+                    clean_docs.append(item)
                 if clean_docs:
                     await coll.insert_many(clean_docs, ordered=False)
                     restored_docs += len(clean_docs)
@@ -606,14 +648,19 @@ async def cmd_restore(_: Client, message: Message):
             else:
                 coll_updated = 0
                 for d in docs:
-                    payload = {k: v for k, v in d.items() if k != "_id"}
-                    flt = _natural_filter_for_doc(cname, payload)
-                    if flt:
+                    item = _rehydrate_doc_dates(d)
+                    flt = _natural_filter_for_doc(cname, item)
+                    payload = {k: v for k, v in item.items() if k != "_id"}
+                    if flt and payload:
                         await coll.update_one(flt, {"$set": payload}, upsert=True)
                         coll_updated += 1
                 if coll_updated:
                     restored_docs += coll_updated
                     restored_colls += 1
+
+        from AnnieXMedia.utils.database import reset_runtime_caches_after_restore
+
+        await reset_runtime_caches_after_restore()
 
         await prog.edit_text(
             "✅ <b>ᴍᴏɴɢᴏᴅʙ ʀᴇsᴛᴏʀᴇ ᴄᴏᴍᴘʟᴇᴛᴇᴅ!</b>\n\n"

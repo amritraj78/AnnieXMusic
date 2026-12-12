@@ -15,13 +15,13 @@ ROLE_SECTIONS = {
 
 def _role_filter_row(active_role: str = "") -> list[InlineKeyboardButton]:
     labels = (
-        ("members", "👥 ᴍᴇᴍʙᴇʀꜱ"),
-        ("admins", "🛡️ ᴀᴅᴍɪɴꜱ"),
+        ("members", "👥 ᴍᴇᴍʙᴇʀs"),
+        ("admins", "🛡️ ᴀᴅᴍɪɴs"),
         ("owner", "👑 ᴏᴡɴᴇʀ"),
     )
     return [
         InlineKeyboardButton(
-            text=f"• {lbl} •" if key == active_role else lbl,
+            text=f"▸{lbl}" if key == active_role else lbl,
             callback_data=f"help_role:{key}",
         )
         for key, lbl in labels
