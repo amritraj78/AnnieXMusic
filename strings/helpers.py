@@ -1,5 +1,35 @@
 # Authored By Certified Coders © 2025
 # ───────────────────────────────────────────────────────────────────────
+import re as _re
+
+_SMALL_CAPS_MAP = str.maketrans(
+    "abcdefghijklmnopqrstuvwxyz",
+    "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ",
+)
+_SC_SKIP_RE = _re.compile(
+    r"(<[^>]+>|&[a-zA-Z0-9#]+;|https?://\S+|(?:^|(?<=[\s(/|]))[/.][a-zA-Z0-9_]+|@[a-zA-Z0-9_]+)",
+    _re.IGNORECASE,
+)
+
+
+def to_small_caps(text: str, *, keep_commands: bool = True) -> str:
+    """Convert text to unified ᴡᴀɴɴᴀ Small-Caps while preserving HTML tags & commands."""
+    raw = str(text or "")
+    if not raw:
+        return ""
+    if not keep_commands:
+        return raw.lower().translate(_SMALL_CAPS_MAP)
+    out: list[str] = []
+    pos = 0
+    for m in _SC_SKIP_RE.finditer(raw):
+        if m.start() > pos:
+            out.append(raw[pos : m.start()].lower().translate(_SMALL_CAPS_MAP))
+        out.append(m.group(0))
+        pos = m.end()
+    if pos < len(raw):
+        out.append(raw[pos:].lower().translate(_SMALL_CAPS_MAP))
+    return "".join(out)
+
 
 # ── inside helpers.py ────────────────────────────────────────────────
 HELP_1_PROMO = """
@@ -38,17 +68,17 @@ HELP_1_PUNISH = """
 
 # ───────────────────────────────────────────────────────────────────────
 HELP_2 = """
-<b><u>ᴀᴅᴍɪɴ &amp; ᴀᴜᴅɪᴏ ꜱᴛᴜᴅɪᴏ :</u></b> (ᴘʀᴇꜰɪx <b>c</b> ꜰᴏʀ ᴄʜᴀɴɴᴇʟ)
+<b><u>ᴀᴅᴍɪɴ &amp; ᴀᴜᴅɪᴏ ꜱᴛᴜᴅɪᴏ :</u></b> (<b>c</b> = ᴄʜᴀɴɴᴇʟ)
 
-• /pause | /resume | /skip | /stop | /voteskip
-• /playnext | /remove | /move | /jump | /queue
-• /vquality [ᴀᴜᴛᴏ|480ᴘ|720ᴘ] · /sleeptimer [ᴍɪɴ|ᴏꜰꜰ]
-• /autolevel | /autotrim | /autodj | /cleanplayer
-• /autolyrics | /cleanmode | /blockword | /welcomesong | /247
-• /fairqueue | /requestmode | /partytime | /partylink
-• /bass, /8d, /lofi, /vocal, /slowed, /nightcore, /karaoke, /chipmunk, /concert, /normal
-• /volume &lt;10-200&gt; · /autoplay · /radio [ᴍᴏᴏᴅ]
-• /settings | /reload | /reboot
+• /pause | /resume | /skip (/next) | /stop (/end) | /voteskip
+• /volume (/vol) &lt;10-200&gt; · /vquality · /247 · /autoplay (/smartradio)
+• /sleeptimer (/stimer, /autostop) [ᴍɪɴ|ᴏꜰꜰ] · /radio (/vibes)
+• /autolevel (/normalize) · /autotrim (/silencetrim) · /autodj (/djvoice)
+• /autolyrics · /cleanmode (/cleanfilter) · /cleanplayer (/singlecard)
+• /welcomesong (/welcomevc) · /blockword (/blockartist, /unblockword)
+• /fairqueue · /requestmode (/djmode) · /partytime (/parties, /cancelparty)
+• /partylink (/unpartylink) · /settings · /reload (/admincache, /refresh) · /reboot
+• /bass, /8d, /lofi, /vocal (/vocaloff), /slowed, /nightcore, /karaoke, /chipmunk, /concert, /vaporwave, /normal (/resetfx)
 """
 
 # ───────────────────────────────────────────────────────────────────────
@@ -69,7 +99,7 @@ HELP_4 = """
 ʀᴇꜱᴛʀɪᴄᴛ ᴜɴᴡᴀɴᴛᴇᴅ ᴄʜᴀᴛꜱ ꜰʀᴏᴍ ᴜꜱɪɴɢ ᴛʜᴇ ʙᴏᴛ.
 
 • /blchat (/blacklistchat) [ᴄʜᴀᴛ_ɪᴅ] : ʙʟᴀᴄᴋʟɪꜱᴛ ᴀ ᴄʜᴀᴛ.
-• /whitelistchat (/unblchat) [ᴄʜᴀᴛ_ɪᴅ] : ᴡʜɪᴛᴇʟɪꜱᴛ ᴀ ᴄʜᴀᴛ.
+• /whitelistchat (/unblacklistchat, /unblchat) [ᴄʜᴀᴛ_ɪᴅ] : ᴡʜɪᴛᴇʟɪꜱᴛ ᴄʜᴀᴛ.
 • /blchats (/blacklistedchats) : ʟɪꜱᴛ ʙʟᴀᴄᴋʟɪꜱᴛᴇᴅ ᴄʜᴀᴛꜱ.
 """
 
@@ -87,13 +117,15 @@ HELP_5 = """
 # ───────────────────────────────────────────────────────────────────────
 HELP_6 = """
 <b><u>ᴄʜᴀɴɴᴇʟ ᴘʟᴀʏ :</u></b>
-ꜱᴛʀᴇᴀᴍ ᴀᴜᴅɪᴏ &amp; ᴠɪᴅᴇᴏ ᴛᴏ ᴀ ʟɪɴᴋᴇᴅ ᴄʜᴀɴɴᴇʟ ᴠᴄ.
+ꜱᴛʀᴇᴀᴍ &amp; ᴄᴏɴᴛʀᴏʟ ᴀ ʟɪɴᴋᴇᴅ ᴄʜᴀɴɴᴇʟ ᴠᴄ:
 
-• /channelplay [ᴄʜᴀɴɴᴇʟ ᴜꜱᴇʀɴᴀᴍᴇ/ɪᴅ | ᴅɪꜱᴀʙʟᴇ] : ʟɪɴᴋ/ᴜɴʟɪɴᴋ ᴄʜᴀɴɴᴇʟ.
-• /cplay | /cvplay : ᴘʟᴀʏ ᴀᴜᴅɪᴏ/ᴠɪᴅᴇᴏ ɪɴ ᴄʜᴀɴɴᴇʟ.
-• /cplayforce | /cvplayforce : ꜰᴏʀᴄᴇ ᴘʟᴀʏ ɪᴍᴍᴇᴅɪᴀᴛᴇʟʏ.
-• /cpause, /cresume, /cskip, /cstop, /cqueue, /cplayer : ᴄʜᴀɴɴᴇʟ ᴄᴏɴᴛʀᴏʟꜱ.
-• /cvolume, /c247, /cbass, /c8d, /cspeed : ᴄʜᴀɴɴᴇʟ ꜱᴛᴜᴅɪᴏ ꜰx.
+• /channelplay [ᴄʜᴀɴɴᴇʟ|ᴅɪꜱᴀʙʟᴇ] · /cplay, /cvplay, /cplayforce, /cvplayforce
+• /cplaynext, /cvplaynext, /cdedicate, /croulette, /csave, /csimilar
+• /cclip, /clivecaption, /cpause, /cresume, /cskip, /cnext, /cstop, /cend
+• /cvoteskip, /cqueue, /cplayer, /cplaying, /cremove, /cmove, /cjump, /c247
+• /cautolevel, /cautotrim, /cautolyrics, /cvquality, /cfairqueue, /crequestmode
+• /cvolume, /cvol, /csleeptimer, /cstimer, /cautostop, /cbass, /c8d, /clofi
+• /cvocal, /ckaraoke, /cconcert, /cchipmunk, /cvaporwave, /cslowed, /cnightcore, /cnormal
 """
 
 # ───────────────────────────────────────────────────────────────────────
@@ -137,16 +169,13 @@ HELP_9 = """
 # ───────────────────────────────────────────────────────────────────────
 HELP_10 = """
 <b><u>ɢᴀᴍᴇꜱ &amp; 13-ɪɴ-1 ᴀʀᴄᴀᴅᴇ :</u></b>
-• /game (/arcade) · /challenge [ɢᴀᴍᴇ] : 13-ɪɴ-1 ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ &amp; ɢʀᴏᴜᴘ ʙᴀᴛᴛʟᴇ.
-• /quiz [ᴘᴀᴄᴋ | ʀᴏᴜɴᴅꜱ | ᴍᴇɴᴜ | ꜱᴛᴏᴘ] : ᴍᴜʟᴛɪ-ʀᴏᴜɴᴅ ᴍᴜꜱɪᴄ ǫᴜɪᴢ (+xᴘ).
-• /songbattle &lt;ꜱᴏɴɢ1&gt; vs &lt;ꜱᴏɴɢ2&gt; : ᴠᴏᴛᴇ ᴡʜɪᴄʜ ꜱᴏɴɢ ᴘʟᴀʏꜱ ɴᴇxᴛ (+xᴘ).
-• /lyricquiz : ꜰɪɴɪꜱʜ-ᴛʜᴇ-ʟʏʀɪᴄ ᴛʀɪᴠɪᴀ (+xᴘ).
-• /twin [ʀᴇᴘʟʏ] · /djboard : ᴍᴜꜱɪᴄ ᴄᴏᴍᴘᴀᴛɪʙɪʟɪᴛʏ &amp; ɢʀᴏᴜᴘ ʜᴀʟʟ ᴏꜰ ꜰᴀᴍᴇ.
-• /quests : ᴅᴀɪʟʏ ᴍᴜꜱɪᴄ &amp; ᴀʀᴄᴀᴅᴇ ǫᴜᴇꜱᴛꜱ + ʀᴀʀᴇ ᴛɪᴛʟᴇꜱ.
-• /chess, /ludo, /ttt (/tictactoe) : ꜱᴛʀᴀᴛᴇɢʏ &amp; ʙᴏᴀʀᴅ ɢᴀᴍᴇꜱ.
-• /shooter, /tetris, /stack, /wordle : ᴀʀᴄᴀᴅᴇ &amp; ᴡᴏʀᴅ ɢᴀᴍᴇꜱ.
-• /rps [ʀᴇᴘʟʏ] : ʀᴏᴄᴋ-ᴘᴀᴘᴇʀ-ꜱᴄɪꜱꜱᴏʀꜱ ᴅᴜᴇʟ.
-• /wordchain (/antakshari) : ɢʀᴏᴜᴘ ᴡᴏʀᴅ ᴄʜᴀɪɴ (/stopwordchain).
+• /game (/arcade) · /challenge (/arcadebattle) [ɢᴀᴍᴇ] : 13-ɪɴ-1 ᴀʀᴄᴀᴅᴇ.
+• /quiz (/musicquiz) · /lyricquiz (/finishlyric) : ᴍᴜꜱɪᴄ &amp; ʟʏʀɪᴄ ǫᴜɪᴢ (+xᴘ).
+• /songbattle (/battle) &lt;ᴀ&gt; vs &lt;ʙ&gt; : ᴠᴏᴛᴇ ɴᴇxᴛ ꜱᴏɴɢ (+xᴘ).
+• /twin (/compatibility, /musictwin) · /djboard (/halloffame) : ꜱᴛᴀᴛꜱ.
+• /quests (/dailyquests) : ᴅᴀɪʟʏ ǫᴜᴇꜱᴛꜱ &amp; ᴛɪᴛʟᴇꜱ.
+• /chess, /ludo, /ttt (/tictactoe), /shooter, /tetris, /stack, /wordle
+• /rps · /wordchain (/antakshari, /stopwordchain) : ᴡᴏʀᴅ ᴄʜᴀɪɴ.
 • /dice 🎲  /dart 🎯  /basket 🏀  /ball 🎳  /football ⚽  /jackpot 🎰
 """
 
@@ -156,7 +185,7 @@ HELP_11 = """
 
 • /addsudo | /delsudo (/rmsudo) : ᴀᴅᴅ ᴏʀ ʀᴇᴍᴏᴠᴇ ꜱᴜᴅᴏ ᴜꜱᴇʀꜱ.
 • /delallsudo : ᴄʟᴇᴀʀ ᴀʟʟ ꜱᴜᴅᴏ ᴜꜱᴇʀꜱ.
-• /sudolist (/sudoers) : ᴠɪᴇᴡ ꜱᴜᴅᴏᴇʀꜱ ʟɪꜱᴛ.
+• /sudolist (/listsudo, /sudoers) : ᴠɪᴇᴡ ꜱᴜᴅᴏᴇʀꜱ ʟɪꜱᴛ.
 • /backup : ᴇxᴘᴏʀᴛ &amp; ꜱᴇɴᴅ ᴍᴏɴɢᴏᴅʙ ᴢɪᴘ ʙᴀᴄᴋᴜᴘ.
 • /restore [ᴄʜᴇᴄᴋ|ᴀᴘᴘʟʏ] : ᴠᴇʀɪꜰʏ ᴏʀ ʀᴇꜱᴛᴏʀᴇ ᴍᴏɴɢᴏᴅʙ ꜰʀᴏᴍ ᴛᴇʟᴇɢʀᴀᴍ ɢʀᴏᴜᴘ ʙᴀᴄᴋᴜᴘ.
 • /setcookies [ᴜʀʟ|ʀᴇᴘʟʏ] | /cookiestatus | /clearcookies : ᴘᴇʀꜱɪꜱᴛ ʏᴛ ᴄᴏᴏᴋɪᴇꜱ.
@@ -193,7 +222,7 @@ HELP_13 = """
 HELP_14 = """
 <u><b>ʟᴏɢꜱ, ᴜᴘᴅᴀᴛᴇ &amp; ꜱᴜᴅᴏ :</b></u> [ꜱᴜᴅᴏᴇʀꜱ]
 
-• /logs (/getlog) : ᴅᴏᴡɴʟᴏᴀᴅ ʀᴜɴᴛɪᴍᴇ ʙᴏᴛ ʟᴏɢꜱ.
+• /logs (/getlog, /getlogs) : ᴅᴏᴡɴʟᴏᴀᴅ ʀᴜɴᴛɪᴍᴇ ʙᴏᴛ ʟᴏɢꜱ.
 • /logger &lt;ᴇɴᴀʙʟᴇ | ᴅɪꜱᴀʙʟᴇ&gt; : ᴛᴏɢɢʟᴇ ᴀᴄᴛɪᴠɪᴛʏ ʟᴏɢɢɪɴɢ.
 • /maintenance &lt;ᴇɴᴀʙʟᴇ | ᴅɪꜱᴀʙʟᴇ&gt; : ᴛᴏɢɢʟᴇ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ ᴍᴏᴅᴇ.
 • /update (/gitpull) | /restart : ᴘᴜʟʟ ᴜᴘᴅᴀᴛᴇꜱ ᴏʀ ʀᴇꜱᴛᴀʀᴛ.
@@ -216,13 +245,13 @@ HELP_16 = """
 • /pin | /unpin : ᴘɪɴ ᴏʀ ᴜɴᴘɪɴ ʀᴇᴘʟɪᴇᴅ ᴍᴇꜱꜱᴀɢᴇ.
 • /admins (/staff) | /bots : ʟɪꜱᴛ ᴀᴅᴍɪɴꜱ &amp; ʙᴏᴛꜱ.
 • /givelink : ɢᴇɴᴇʀᴀᴛᴇ ɢʀᴏᴜᴘ ɪɴᴠɪᴛᴇ ʟɪɴᴋ.
-• /settitle | /setdescription : ᴜᴘᴅᴀᴛᴇ ɢʀᴏᴜᴘ ɪɴꜰᴏ.
+• /settitle | /setdescription (/setdiscription) : ᴜᴘᴅᴀᴛᴇ ɢʀᴏᴜᴘ ɪɴꜰᴏ.
 • /setphoto | /removephoto : ᴄʜᴀɴɢᴇ ᴏʀ ʀᴇᴍᴏᴠᴇ ɢʀᴏᴜᴘ ᴘꜰᴘ.
 • /welcome &lt;ᴏɴ | ᴏꜰꜰ&gt; : ᴛᴏɢɢʟᴇ ᴡᴇʟᴄᴏᴍᴇ ʙᴀɴɴᴇʀꜱ.
 • /zombies : ꜱᴄᴀɴ &amp; ᴄʟᴇᴀɴ ᴅᴇʟᴇᴛᴇᴅ ᴀᴄᴄᴏᴜɴᴛꜱ.
 • /imposter &lt;ᴏɴ | ᴏꜰꜰ&gt; : ᴡᴀᴛᴄʜ ɴᴀᴍᴇ/ᴜꜱᴇʀɴᴀᴍᴇ ᴄʜᴀɴɢᴇꜱ.
-• /userbotjoin | /userbotleave : ᴀᴅᴅ/ʀᴇᴍᴏᴠᴇ ᴍᴜꜱɪᴄ ᴀꜱꜱɪꜱᴛᴀɴᴛ.
-• /lang (/setlang) : ᴄʜᴀɴɢᴇ ᴄʜᴀᴛ ʟᴀɴɢᴜᴀɢᴇ.
+• /userbotjoin (/assistantjoin) | /userbotleave : ᴍᴀɴᴀɢᴇ ᴀꜱꜱɪꜱᴛᴀɴᴛ.
+• /lang (/setlang, /language) : ᴄʜᴀɴɢᴇ ᴄʜᴀᴛ ʟᴀɴɢᴜᴀɢᴇ.
 """
 
 # ───────────────────────────────────────────────────────────────────────
@@ -234,7 +263,7 @@ HELP_17 = """
 • /cutie, /hot, /sexy, /horny, /gay, /lesbian, /boob, /cock
 • /truth | /dare | /bored : ᴘᴀʀᴛʏ ᴄʜᴀʟʟᴇɴɢᴇꜱ &amp; ɪᴅᴇᴀꜱ.
 • /waifu : ʀᴀɴᴅᴏᴍ ᴀɴɪᴍᴇ ᴡᴀɪꜰᴜ ᴘʜᴏᴛᴏ.
-• /hug, /kiss, /slap, /pat, /punch, /bite, /cuddle, /wink, /poke, /dance, /blush, /smug, /tickle, /yeet, /happy, /baka, /stare, /wave, /shrug, /sleep, /lurk
+• /hug, /kiss, /slap, /pat, /punch, /bite, /cuddle, /wink, /poke, /dance, /blush, /smug, /tickle, /yeet, /happy, /baka, /stare, /wave, /shrug, /sleep, /lurk, /highfive, /shoot, /nod, /nope, /feed, /nom, /yawn, /facepalm, /think, /peck, /smile
 """
 
 # ───────────────────────────────────────────────────────────────────────
@@ -256,25 +285,25 @@ HELP_19 = """
 
 • /start : ꜱᴛᴀʀᴛ ʙᴏᴛ &amp; ꜱʏꜱᴛᴇᴍ ᴏᴠᴇʀᴠɪᴇᴡ.
 • /app (/webapp, /miniapp) : ᴏᴘᴇɴ ᴠᴇʟᴠᴇᴛ ᴀᴜʀᴏʀᴀ ᴍɪɴɪ ᴀᴘᴘ.
-• /help : ᴏᴘᴇɴ ɪɴᴛᴇʀᴀᴄᴛɪᴠᴇ ʜᴇʟᴘ &amp; ᴄᴀᴛᴇɢᴏʀɪᴇꜱ.
+• /help | /commands (/allcmds) : ᴏᴘᴇɴ ɪɴᴛᴇʀᴀᴄᴛɪᴠᴇ ʜᴇʟᴘ &amp; ᴄᴏᴍᴍᴀɴᴅ ʜᴜʙ.
 • /ping : ꜱʜᴏᴡ ʙᴏᴛ ʟᴀᴛᴇɴᴄʏ, ʀᴀᴍ &amp; ᴜᴘᴛɪᴍᴇ.
-• /stats (/gstats) : ᴠɪᴇᴡ ꜱᴇʀᴠᴇᴅ ᴄʜᴀᴛꜱ &amp; ɢʟᴏʙᴀʟ ꜱᴛᴀᴛꜱ.
+• /stats (/gstats) | /dbstats : ꜱᴇʀᴠᴇᴅ ᴄʜᴀᴛꜱ &amp; ᴅᴀᴛᴀʙᴀꜱᴇ ꜱᴛᴀᴛꜱ.
 """
 
 # ───────────────────────────────────────────────────────────────────────
 HELP_20 = """
-<b><u>ᴘʟᴀʏ &amp; ᴍᴏᴅᴇꜱ :</u></b>
-ᴀᴅᴅ <b>v</b> ꜰᴏʀ ᴠɪᴅᴇᴏ · <b>c</b> ꜰᴏʀ ᴄʜᴀɴɴᴇʟ · <b>force</b> ᴛᴏ ᴘʟᴀʏ ɴᴏᴡ.
+<b><u>ᴘʟᴀʏ &amp; ᴍᴏᴅᴇꜱ :</u></b> (<b>v</b>=ᴠɪᴅᴇᴏ · <b>c</b>=ᴄʜᴀɴɴᴇʟ · <b>force</b>=ɴᴏᴡ)
 
-• /play | /vplay | /playforce | /vplayforce : ꜱᴛʀᴇᴀᴍ ɪɴ ᴠᴄ.
-• /cplay | /cvplay | /cplayforce | /cvplayforce : ᴄʜᴀɴɴᴇʟ ᴠᴄ.
-• /dedicate | /confess [@ᴜꜱᴇʀ] &lt;ꜱᴏɴɢ&gt; [| &lt;ɴᴏᴛᴇ&gt;] : ᴅᴇᴅɪᴄᴀᴛᴇ / ꜱᴇᴄʀᴇᴛ ᴘʟᴀʏ.
-• /roulette [ᴍᴏᴏᴅ] · /similar [1-5] : ᴍʏꜱᴛᴇʀʏ ɢᴜᴇꜱꜱ &amp; ꜱɪᴍɪʟᴀʀ ǫᴜᴇᴜᴇ.
-• /save | /favs · /importplaylist | /playplaylist : ʙᴏᴏᴋᴍᴀʀᴋ &amp; ʟɪʙʀᴀʀʏ.
-• /livecaption [ᴏɴ|ᴏꜰꜰ] · /clip [ᴍᴍ:ꜱꜱ] [ꜱᴇᴄ] : ʟɪᴠᴇ ʟʏʀɪᴄꜱ &amp; ᴍᴘ3 ᴄʟɪᴘ.
-• /radio [ᴍᴏᴏᴅ] · /gadd · /gplaylist · /gplay : ʀᴀᴅɪᴏ &amp; ꜱʜᴀʀᴇᴅ ᴘʟᴀʏʟɪꜱᴛ.
-• /ambient · /pomodoro · /npcard · /musicdna : ꜰᴏᴄᴜꜱ &amp; ᴅɴᴀ ᴄᴀʀᴅ.
-• /playmode · /findsong · /lyrics · /song · /artist · /vibe · /wrapped
+• /play, /vplay, /playforce, /vplayforce, /cplay, /cvplay
+• /dedicate (/vdedicate) | /confess (/secretplay, /crushsong)
+• /roulette (/mysteryplay) | /similar (/morelikethis)
+• /save (/bookmark) | /favs (/saved) | /importplaylist (/saveplaylist)
+• /playplaylist (/mylist) | /radio (/vibes) | /playmode (/mode)
+• /gadd (/groupadd) | /gplaylist (/groupplaylist, /gplay) | /gremove (/groupremove)
+• /livecaption (/lrc) | /clip (/ringtone) | /findsong (/identify, /voiceplay)
+• /ambient (/focusmusic) | /pomodoro (/study) | /npcard (/storycard)
+• /musicdna (/aura, /myaura) | /toptracks (/charts, /topsongs)
+• /vibe (/like) | /wrapped (/mywrapped) | /lyrics | /song (/dl) | /artist (/singer)
 """
 
 # ───────────────────────────────────────────────────────────────────────
@@ -314,10 +343,10 @@ HELP_24 = """
 ᴍᴀɴᴀɢᴇ, ʀᴇᴏʀᴅᴇʀ &amp; ᴊᴜᴍᴘ ᴛᴏ ᴜᴘᴄᴏᴍɪɴɢ ᴛʀᴀᴄᴋꜱ.
 
 • /playnext &lt;ꜱᴏɴɢ&gt; : ɪɴꜱᴇʀᴛ ᴀᴛ #1 ᴜᴘ ɴᴇxᴛ (ᴀʟꜱᴏ /vplaynext, /cplaynext).
-• /remove &lt;# | last&gt; · /move &lt;ꜰʀᴏᴍ&gt; &lt;ᴛᴏ&gt; · /jump &lt;#&gt; : ᴇᴅɪᴛ ǫᴜᴇᴜᴇ.
+• /remove (/qdel) &lt;# | last&gt; · /move &lt;ꜰʀᴏᴍ&gt; &lt;ᴛᴏ&gt; · /jump &lt;#&gt; : ᴇᴅɪᴛ ǫᴜᴇᴜᴇ.
 • /shuffle | /cshuffle : ꜱʜᴜꜰꜰʟᴇ ᴛʜᴇ ǫᴜᴇᴜᴇ.
 • /queue | /cqueue : ᴠɪᴇᴡ ɴᴏᴡ ᴘʟᴀʏɪɴɢ &amp; ǫᴜᴇᴜᴇ.
-• /player | /cplayer : ᴏᴘᴇɴ ɪɴᴛᴇʀᴀᴄᴛɪᴠᴇ ᴘʟᴀʏᴇʀ.
+• /player (/playing) | /cplayer (/cplaying) : ᴏᴘᴇɴ ɪɴᴛᴇʀᴀᴄᴛɪᴠᴇ ᴘʟᴀʏᴇʀ.
 """
 
 # ───────────────────────────────────────────────────────────────────────
@@ -380,14 +409,12 @@ HELP_29 = """
 HELP_30 = """
 <b><u>ꜱᴇʟꜰ-ʜᴇᴀʟ &amp; ᴀᴜᴛᴏᴍᴀᴛɪᴏɴ :</u></b> [ꜱᴜᴅᴏᴇʀꜱ]
 
-• /selfheal (/heal, /cachestats) [ɴᴏᴡ] : ʟɪᴠᴇ ᴡᴀᴛᴄʜᴅᴏɢ, ʀᴀᴍ/ᴄᴘᴜ, ᴄᴀᴄʜᴇ &amp; ᴏɴ-ᴅᴇᴍᴀɴᴅ ʜᴇᴀʟ.
-• /storage (/cleanstorage) [ɴᴏᴡ] : ᴅɪꜱᴋ/ʀᴀᴍ ꜱᴛᴀᴛꜱ, ʙᴀᴄᴋᴜᴘ ᴛᴏ ɢʀᴏᴜᴘ + ᴍᴏɴɢᴏ &amp; ʟᴏᴄᴀʟ ᴄʟᴇᴀɴᴜᴘ.
+• /auto (/autopilot, /allcmds) : ᴏᴡɴᴇʀ ᴀᴜᴛᴏ-ᴘɪʟᴏᴛ &amp; ᴄᴏᴍᴍᴀɴᴅ ᴄᴇɴᴛᴇʀ.
+• /selfheal (/heal, /cachestats) [ɴᴏᴡ] : ʟɪᴠᴇ ᴡᴀᴛᴄʜᴅᴏɢ &amp; ᴏɴ-ᴅᴇᴍᴀɴᴅ ʜᴇᴀʟ.
+• /storage (/cleanstorage) [ɴᴏᴡ] : ᴅɪꜱᴋ/ʀᴀᴍ ꜱᴛᴀᴛꜱ + ᴄʟᴇᴀɴᴜᴘ.
 • /autoupdate [ᴏɴ | ᴏꜰꜰ | ɴᴏᴡ] : ɪᴅʟᴇ-ꜱᴀꜰᴇ ɢɪᴛ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ.
 • /autoend [ᴇɴᴀʙʟᴇ | ᴅɪꜱᴀʙʟᴇ] : ᴀᴜᴛᴏ-ʟᴇᴀᴠᴇ ᴇᴍᴘᴛʏ ᴠᴄ.
-• /activevc (/vc) | /activev (/avc) : ʟɪꜱᴛ ᴀᴄᴛɪᴠᴇ ᴄᴀʟʟꜱ.
-• /ac | /av : ᴄᴏᴜɴᴛ ᴀᴄᴛɪᴠᴇ ᴀᴜᴅɪᴏ &amp; ᴠɪᴅᴇᴏ ᴠᴄꜱ.
-• /speedtest (/spt) : ꜱᴇʀᴠᴇʀ ɴᴇᴛᴡᴏʀᴋ ꜱᴘᴇᴇᴅᴛᴇꜱᴛ.
-• /setmenubutton : ᴜᴘᴅᴀᴛᴇ ᴍɪɴɪ ᴀᴘᴘ ᴍᴇɴᴜ ʙᴜᴛᴛᴏɴ.
-• /link (/invitelink) &lt;ᴄʜᴀᴛ_ɪᴅ&gt; : ꜰᴇᴛᴄʜ ɪɴᴠɪᴛᴇ ʟɪɴᴋ.
+• /activevc (/activevoice, /vc) | /activev (/activevideo, /avc)
+• /ac | /av | /speedtest (/spt) | /setmenubutton | /link (/invitelink)
 """
 # ───────────────────────────────────────────────────────────────────────

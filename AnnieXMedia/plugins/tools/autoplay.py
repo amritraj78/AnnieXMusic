@@ -3,7 +3,7 @@
 import contextlib
 import html
 from pyrogram import filters
-from pyrogram.enums import ChatMemberStatus, ParseMode
+from pyrogram.enums import ChatMemberStatus, ChatType, ParseMode
 from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from AnnieXMedia import app
@@ -23,8 +23,10 @@ from AnnieXMedia.utils.database import (
     autoupdate_on,
     autoplay_off,
     autoplay_on,
+    get_global_auto_prefs,
     is_autoupdate,
     is_autoplay,
+    set_global_auto_pref,
 )
 from AnnieXMedia.utils.decorators.language import language
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
@@ -32,12 +34,61 @@ from AnnieXMedia.utils.inline import close_markup
 from config import BANNED_USERS, OWNER_ID
 
 
-@app.on_message(filters.command(["autoplay", "smartradio"]) & filters.group & ~BANNED_USERS)
+def _autoplay_text(new_state: bool, is_global: bool = False) -> str:
+    scope = "ɢʟᴏʙᴀʟ ᴅᴇꜰᴀᴜʟᴛ" if is_global else "ɢʀᴏᴜᴘ"
+    status_lbl = "✅ ᴇɴᴀʙʟᴇᴅ" if new_state else "⛔ ᴅɪꜱᴀʙʟᴇᴅ"
+    desc = (
+        "ᴡʜᴇɴ ᴛʜᴇ ǫᴜᴇᴜᴇ ᴇɴᴅꜱ, ꜱɪᴍɪʟᴀʀ ꜱᴏɴɢꜱ ᴡɪʟʟ ᴘʟᴀʏ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ."
+        if new_state
+        else "ʙᴏᴛ ᴡɪʟʟ ꜱᴛᴏᴘ ᴀꜰᴛᴇʀ ᴛʜᴇ ᴄᴜʀʀᴇɴᴛ ǫᴜᴇᴜᴇ ꜰɪɴɪꜱʜᴇꜱ."
+    )
+    return (
+        f"📻 <b>ꜱᴍᴀʀᴛ ᴀᴜᴛᴏᴘʟᴀʏ ʀᴀᴅɪᴏ</b> (<code>{scope}</code>) : <code>{status_lbl}</code>\n\n"
+        f"<i>{desc}</i>\n"
+        "• <b>ᴜꜱᴀɢᴇ :</b> <code>/autoplay on</code> | <code>off</code>"
+    )
+
+
+def _autoplay_markup(cid: int, cur: bool) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✅ ᴇɴᴀʙʟᴇᴅ" if cur else "⚡ ᴇɴᴀʙʟᴇ", callback_data=f"aplay|{cid}|1"),
+                InlineKeyboardButton("⛔ ᴅɪꜱᴀʙʟᴇᴅ" if not cur else "⏸ ᴅɪꜱᴀʙʟᴇ", callback_data=f"aplay|{cid}|0"),
+            ],
+            [InlineKeyboardButton("✖ ᴄʟᴏꜱᴇ", callback_data="close")],
+        ]
+    )
+
+
+@app.on_message(filters.command(["autoplay", "smartradio"]) & ~filters.forwarded & ~BANNED_USERS)
 @capture_err
 @language
 async def cmd_autoplay(_, message: Message, _lang):
-    """Toggle Smart Autoplay Radio on/off for the current group."""
+    """Toggle Smart Autoplay Radio on/off for group or Global PM default."""
     uid = message.from_user.id if message.from_user else 0
+    is_priv = bool(message.chat and message.chat.type == ChatType.PRIVATE)
+    if is_priv:
+        if uid not in SUDOERS:
+            return await message.reply_text(
+                "📻 <b>ꜱᴍᴀʀᴛ ᴀᴜᴛᴏᴘʟᴀʏ :</b> ᴜꜱᴇ ᴛʜɪꜱ ᴄᴏᴍᴍᴀɴᴅ ɪɴꜱɪᴅᴇ ᴀ ɢʀᴏᴜᴘ ᴄʜᴀᴛ.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=close_markup(_lang),
+            )
+        arg = message.command[1].lower() if len(message.command or []) > 1 else ""
+        if arg in ("on", "enable", "1", "yes"):
+            cur = await set_global_auto_pref("autoplay", True)
+        elif arg in ("off", "disable", "0", "no"):
+            cur = await set_global_auto_pref("autoplay", False)
+        else:
+            gprefs = await get_global_auto_prefs()
+            cur = bool(gprefs.get("autoplay", True))
+        return await message.reply_text(
+            _autoplay_text(cur, is_global=True),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_autoplay_markup(0, cur),
+        )
+
     is_anon_admin = bool(message.sender_chat and message.sender_chat.id == message.chat.id)
     if not uid and not is_anon_admin:
         return await message.reply_text(_lang["general_3"])
@@ -58,21 +109,55 @@ async def cmd_autoplay(_, message: Message, _lang):
     elif arg in ("off", "disable", "0", "no"):
         await autoplay_off(message.chat.id)
         new_state = False
+    elif not arg:
+        new_state = current
     else:
-        if current:
-            await autoplay_off(message.chat.id)
-            new_state = False
-        else:
-            await autoplay_on(message.chat.id)
-            new_state = True
+        return await message.reply_text(
+            "❌ ᴜꜱᴇ <code>/autoplay on</code> ᴏʀ <code>/autoplay off</code>.",
+            parse_mode=ParseMode.HTML,
+        )
 
-    status_lbl = "✅ <b>ᴇɴᴀʙʟᴇᴅ</b>" if new_state else "⛔ <b>ᴅɪsᴀʙʟᴇᴅ</b>"
     await message.reply_text(
-        f"📻 <b>sᴍᴀʀᴛ ᴀᴜᴛᴏᴘʟᴀʏ ʀᴀᴅɪᴏ :</b> {status_lbl}\n\n"
-        f"{'ᴡʜᴇɴ ᴛʜᴇ ǫᴜᴇᴜᴇ ᴇɴᴅs, sɪᴍɪʟᴀʀ sᴏɴɢs ᴡɪʟʟ ᴘʟᴀʏ ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ.' if new_state else 'ʙᴏᴛ ᴡɪʟʟ ʟᴇᴀᴠᴇ ᴛʜᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴀғᴛᴇʀ ᴛʜᴇ ǫᴜᴇᴜᴇ ғɪɴɪsʜᴇs.'}",
+        _autoplay_text(new_state, is_global=False),
         parse_mode=ParseMode.HTML,
-        reply_markup=close_markup(_lang),
+        reply_markup=_autoplay_markup(message.chat.id, new_state),
     )
+
+
+@app.on_callback_query(filters.regex(r"^aplay\|(-?\d+)\|(0|1)$") & ~BANNED_USERS)
+@capture_callback_err
+@language
+async def cb_autoplay_toggle(_, cb: CallbackQuery, _lang):
+    parts = cb.data.split("|")
+    cid, target = int(parts[1]), parts[2] == "1"
+    uid = cb.from_user.id if cb.from_user else 0
+    if cid == 0:
+        if uid not in SUDOERS:
+            return await cb.answer("⛔ ᴏɴʟʏ ᴏᴡɴᴇʀ/ꜱᴜᴅᴏ ᴄᴀɴ ᴇᴅɪᴛ ɢʟᴏʙᴀʟ ᴅᴇꜰᴀᴜʟᴛꜱ.", show_alert=True)
+        cur = await set_global_auto_pref("autoplay", target)
+        is_global = True
+    else:
+        is_anon = bool(cb.message and cb.message.sender_chat and cb.message.chat and cb.message.sender_chat.id == cb.message.chat.id)
+        if not is_anon and uid not in SUDOERS:
+            try:
+                member = await app.get_chat_member(cid, uid)
+                if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+                    return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
+            except Exception:
+                return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
+        if target:
+            await autoplay_on(cid)
+        else:
+            await autoplay_off(cid)
+        cur = target
+        is_global = False
+    await cb.answer(f"ᴀᴜᴛᴏᴘʟᴀʏ: {'ᴏɴ' if cur else 'ᴏꜰꜰ'}")
+    with contextlib.suppress(Exception):
+        await cb.edit_message_text(
+            _autoplay_text(cur, is_global=is_global),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_autoplay_markup(cid, cur),
+        )
 
 
 @app.on_message(
@@ -301,6 +386,30 @@ async def cb_verify_backup(_, callback: CallbackQuery):
     )
 
 
+def _autoupdate_markup(cur: bool) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("✅ ᴇɴᴀʙʟᴇᴅ" if cur else "⚡ ᴇɴᴀʙʟᴇ", callback_data="aupd|1"),
+                InlineKeyboardButton("⛔ ᴅɪꜱᴀʙʟᴇᴅ" if not cur else "⏸ ᴅɪꜱᴀʙʟᴇ", callback_data="aupd|0"),
+            ],
+            [
+                InlineKeyboardButton("🔍 ᴄʜᴇᴄᴋ ɴᴏᴡ", callback_data="aupd|now"),
+                InlineKeyboardButton("🎛️ /auto", callback_data="auto_panel|home|0"),
+            ],
+        ]
+    )
+
+
+def _autoupdate_text(cur: bool) -> str:
+    lbl = "✅ ᴇɴᴀʙʟᴇᴅ" if cur else "⛔ ᴅɪꜱᴀʙʟᴇᴅ"
+    return (
+        f"🔄 <b>ɪᴅʟᴇ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ :</b> <code>{lbl}</code>\n\n"
+        "<i>ᴡʜᴇɴ ᴢᴇʀᴏ ᴠᴏɪᴄᴇ ᴄʜᴀᴛꜱ ᴀʀᴇ ᴀᴄᴛɪᴠᴇ, ᴛʜᴇ ʙᴏᴛ ᴘᴜʟʟꜱ ᴜᴘꜱᴛʀᴇᴀᴍ ᴜᴘᴅᴀᴛᴇꜱ &amp; ʀᴇꜱᴛᴀʀᴛꜱ ᴄʟᴇᴀɴʟʏ.</i>\n"
+        "• <b>ᴜꜱᴀɢᴇ :</b> <code>/autoupdate on</code> | <code>off</code> | <code>now</code>"
+    )
+
+
 @app.on_message(
     filters.command(["autoupdate"])
     & SUDOERS
@@ -313,26 +422,44 @@ async def cmd_autoupdate(_, message: Message):
     arg = message.command[1].lower() if len(message.command or []) > 1 else ""
     if arg in ("on", "enable", "1", "yes"):
         await autoupdate_on()
-        return await message.reply_text(
-            "🔄 <b>ɪᴅʟᴇ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ :</b> ✅ <b>ᴇɴᴀʙʟᴇᴅ</b>\n\n"
-            "ᴡʜᴇɴ ᴢᴇʀᴏ ᴠᴏɪᴄᴇ ᴄʜᴀᴛs ᴀʀᴇ ᴀᴄᴛɪᴠᴇ, ᴛʜᴇ ʙᴏᴛ ᴡɪʟʟ sᴀғᴇʟʏ ᴘᴜʟʟ ᴜᴘsᴛʀᴇᴀᴍ ᴜᴘᴅᴀᴛᴇs, "
-            "ᴠᴇʀɪғʏ sʏɴᴛᴀx, ᴀɴᴅ ᴄʟᴇᴀɴʟʏ ʀᴇsᴛᴀʀᴛ ɪᴛsᴇʟғ.",
-            parse_mode=ParseMode.HTML,
-        )
-    if arg in ("off", "disable", "0", "no"):
+    elif arg in ("off", "disable", "0", "no"):
         await autoupdate_off()
-        return await message.reply_text(
-            "🔄 <b>ɪᴅʟᴇ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ :</b> ⛔ <b>ᴅɪsᴀʙʟᴇᴅ</b>",
-            parse_mode=ParseMode.HTML,
-        )
-    if arg in ("now", "run", "check"):
-        wait = await message.reply_text("🔍 ᴄʜᴇᴄᴋɪɴɢ ᴜᴘsᴛʀᴇᴀᴍ ʀᴇᴘᴏsɪᴛᴏʀʏ ғᴏʀ ᴜᴘᴅᴀᴛᴇs...")
+    elif arg in ("now", "run", "check"):
+        wait = await message.reply_text("🔍 ᴄʜᴇᴄᴋɪɴɢ ᴜᴘꜱᴛʀᴇᴀᴍ ʀᴇᴘᴏꜱɪᴛᴏʀʏ ꜰᴏʀ ᴜᴘᴅᴀᴛᴇꜱ...")
         status = await check_and_run_auto_update_now()
         return await wait.edit_text(html.escape(str(status)), parse_mode=ParseMode.HTML)
 
     current = await is_autoupdate()
     return await message.reply_text(
-        f"🔄 <b>ɪᴅʟᴇ ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ :</b> <code>{'ᴇɴᴀʙʟᴇᴅ' if current else 'ᴅɪsᴀʙʟᴇᴅ'}</code>\n\n"
-        "ᴜsᴀɢᴇ : <code>/autoupdate on</code>, <code>/autoupdate off</code>, ᴏʀ <code>/autoupdate now</code>",
+        _autoupdate_text(current),
         parse_mode=ParseMode.HTML,
+        reply_markup=_autoupdate_markup(current),
     )
+
+
+@app.on_callback_query(filters.regex(r"^aupd\|(0|1|now)$") & SUDOERS & ~BANNED_USERS)
+@capture_callback_err
+async def cb_autoupdate_toggle(_, cb: CallbackQuery):
+    act = cb.data.split("|", 1)[1]
+    if act == "now":
+        await cb.answer("🔍 ᴄʜᴇᴄᴋɪɴɢ ᴜᴘꜱᴛʀᴇᴀᴍ...", show_alert=False)
+        status = await check_and_run_auto_update_now()
+        with contextlib.suppress(Exception):
+            await cb.edit_message_text(
+                html.escape(str(status)),
+                parse_mode=ParseMode.HTML,
+                reply_markup=_autoupdate_markup(await is_autoupdate()),
+            )
+        return
+    if act == "1":
+        await autoupdate_on()
+    else:
+        await autoupdate_off()
+    cur = await is_autoupdate()
+    await cb.answer(f"ᴀᴜᴛᴏ-ᴜᴘᴅᴀᴛᴇ: {'ᴏɴ' if cur else 'ᴏꜰꜰ'}")
+    with contextlib.suppress(Exception):
+        await cb.edit_message_text(
+            _autoupdate_text(cur),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_autoupdate_markup(cur),
+        )

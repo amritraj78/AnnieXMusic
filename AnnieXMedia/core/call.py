@@ -1095,7 +1095,7 @@ class Call:
                     users = len(await assistant.get_participants(chat_id))
                 except Exception:
                     users = 0
-                if users == 1:
+                if users <= 1:
                     autoend[chat_id] = datetime.now() + timedelta(minutes=1)
 
 

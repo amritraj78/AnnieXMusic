@@ -147,19 +147,21 @@ async def helper_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
 
 # ─────────────────────────────────────────  pagination callbacks ─────
 
+_ROLE_TITLES = {
+    "members": "👥 <b>ᴍᴇᴍʙᴇʀ ᴄᴏᴍᴍᴀɴᴅꜱ</b> — ᴍᴜꜱɪᴄ, ᴍɪɴɪ ᴀᴘᴘ, ɢᴀᴍᴇꜱ &amp; ꜰᴜɴ ᴛᴏᴏʟꜱ",
+    "admins": "🛡️ <b>ᴀᴅᴍɪɴ ᴄᴏᴍᴍᴀɴᴅꜱ</b> — ᴍᴏᴅᴇʀᴀᴛɪᴏɴ, ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴄᴏɴᴛʀᴏʟꜱ &amp; ɢʀᴏᴜᴘ ᴛᴏᴏʟꜱ",
+    "owner": "👑 <b>ᴏᴡɴᴇʀ &amp; ꜱᴜᴅᴏ ᴄᴏᴍᴍᴀɴᴅꜱ</b> — ɢʟᴏʙᴀʟ ᴄᴏɴᴛʀᴏʟꜱ, ʟᴏɢꜱ &amp; ꜱᴇʟꜰ-ʜᴇᴀʟ",
+}
+
+
 @app.on_callback_query(filters.regex(r"^help_role:(members|admins|owner)$") & ~BANNED_USERS)
 @capture_callback_err
 @languageCB
 async def help_role_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     role_key = CallbackQuery.data.split(":", 1)[1]
-    role_titles = {
-        "members": "👥 <b>ᴍᴇᴍʙᴇʀ ᴄᴏᴍᴍᴀɴᴅs</b> — ᴍᴜsɪᴄ, ᴍɪɴɪ ᴀᴘᴘ, ɢᴀᴍᴇs &amp; ғᴜɴ ᴛᴏᴏʟs",
-        "admins": "🛡️ <b>ᴀᴅᴍɪɴ ᴄᴏᴍᴍᴀɴᴅs</b> — ᴍᴏᴅᴇʀᴀᴛɪᴏɴ, ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴄᴏɴᴛʀᴏʟs &amp; ɢʀᴏᴜᴘ ᴛᴏᴏʟs",
-        "owner": "👑 <b>ᴏᴡɴᴇʀ &amp; sᴜᴅᴏ ᴄᴏᴍᴍᴀɴᴅs</b> — ɢʟᴏʙᴀʟ ᴄᴏɴᴛʀᴏʟs, ʟᴏɢs &amp; sᴇʟғ-ʜᴇᴀʟ",
-    }
     await _safe_help_edit(
         CallbackQuery,
-        role_titles.get(role_key, _["help_1"].format(html.escape(SUPPORT_CHAT))),
+        _ROLE_TITLES.get(role_key, _["help_1"].format(html.escape(SUPPORT_CHAT))),
         reply_markup=role_page(_, role_key),
     )
 
@@ -201,12 +203,7 @@ async def help_back_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
         keyboard = second_page(_)
     elif page in ("rmembers", "radmins", "rowner"):
         role_key = page[1:]
-        role_titles = {
-            "members": "👥 <b>ᴍᴇᴍʙᴇʀ ᴄᴏᴍᴍᴀɴᴅs</b> — ᴍᴜsɪᴄ, ᴍɪɴɪ ᴀᴘᴘ, ɢᴀᴍᴇs &amp; ғᴜɴ ᴛᴏᴏʟs",
-            "admins": "🛡️ <b>ᴀᴅᴍɪɴ ᴄᴏᴍᴍᴀɴᴅs</b> — ᴍᴏᴅᴇʀᴀᴛɪᴏɴ, ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴄᴏɴᴛʀᴏʟs &amp; ɢʀᴏᴜᴘ ᴛᴏᴏʟs",
-            "owner": "👑 <b>ᴏᴡɴᴇʀ &amp; sᴜᴅᴏ ᴄᴏᴍᴍᴀɴᴅs</b> — ɢʟᴏʙᴀʟ ᴄᴏɴᴛʀᴏʟs, ʟᴏɢs &amp; sᴇʟғ-ʜᴇᴀʟ",
-        }
-        caption = role_titles.get(role_key, caption)
+        caption = _ROLE_TITLES.get(role_key, caption)
         keyboard = role_page(_, role_key)
     else:
         return await CallbackQuery.answer("Invalid page.", show_alert=True)

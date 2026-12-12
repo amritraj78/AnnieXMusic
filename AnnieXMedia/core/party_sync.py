@@ -94,9 +94,15 @@ async def synth_dj_voice(text: str, voice: str = "en-IN-NeerjaExpressiveNeural")
     return None
 
 
-async def is_track_blocked_for_chat(chat_id: int, title: str) -> Optional[str]:
+async def is_track_blocked_for_chat(
+    chat_id: int,
+    title: str,
+    duration_sec: int = 0,
+) -> Optional[str]:
     """Return matching blocked keyword if track violates chat clean filter or artist blocklist."""
     low = str(title or "").lower()
+    if duration_sec and int(duration_sec) > 7200 and await is_clean_mode(chat_id):
+        return "2+ hour loop"
     if not low:
         return None
     if await is_clean_mode(chat_id):

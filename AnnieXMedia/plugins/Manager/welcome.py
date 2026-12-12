@@ -92,8 +92,14 @@ async def safe_send(func, *args, **kwargs):
 @app.on_message(filters.command("welcome") & filters.group & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def toggle(client, m: Message):
+    cur = await is_on(m.chat.id)
     if len(m.command) != 2:
-        return await m.reply_text("**Usage:**\n⦿/welcome [on|off]\n➤ Annie Special Welcome.....")
+        lbl = "✅ ᴇɴᴀʙʟᴇᴅ" if cur else "⛔ ᴅɪꜱᴀʙʟᴇᴅ"
+        return await m.reply_text(
+            f"👋 <b>ᴡᴇʟᴄᴏᴍᴇ ɢʀᴇᴇᴛɪɴɢꜱ :</b> <code>{lbl}</code>\n"
+            "• <b>ᴜꜱᴀɢᴇ :</b> <code>/welcome on</code> | <code>/welcome off</code>",
+            parse_mode=ParseMode.HTML,
+        )
     is_anon = bool(m.sender_chat and m.chat and m.sender_chat.id == m.chat.id)
     if not is_anon:
         user_id = m.from_user.id if m.from_user else None
@@ -104,18 +110,33 @@ async def toggle(client, m: Message):
         except Exception:
             return
         if u.status not in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
-            return await m.reply_text("**sᴏʀʀʏ ᴏɴʟʏ ᴀᴅᴍɪɴs ᴄᴀɴ ᴄʜᴀɴɢᴇ ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪғɪᴄᴀᴛɪᴏɴ sᴛᴀᴛᴜs!**")
-    flag = m.command[1].lower()
-    if flag not in ("on", "off"):
-        return await m.reply_text("**Usage:**\n⦿/welcome [on|off]\n➤ Annie Special Welcome.....")
-    cur = await is_on(m.chat.id)
+            return await m.reply_text(
+                "<b>⛔ ꜱᴏʀʀʏ, ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴄʜᴀɴɢᴇ ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪꜰɪᴄᴀᴛɪᴏɴꜱ.</b>",
+                parse_mode=ParseMode.HTML,
+            )
+    raw_flag = m.command[1].lower()
+    if raw_flag in ("on", "enable", "1", "yes"):
+        flag = "on"
+    elif raw_flag in ("off", "disable", "0", "no"):
+        flag = "off"
+    else:
+        return await m.reply_text(
+            "• <b>ᴜꜱᴀɢᴇ :</b> <code>/welcome on</code> | <code>/welcome off</code>",
+            parse_mode=ParseMode.HTML,
+        )
     if flag == "off" and not cur:
-        return await m.reply_text("**ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪғɪᴄᴀᴛɪᴏɴ ᴀʟʀᴇᴀᴅʏ ᴅɪsᴀʙʟᴇᴅ!**")
+        return await m.reply_text(
+            "ℹ️ <b>ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪꜰɪᴄᴀᴛɪᴏɴꜱ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ᴅɪꜱᴀʙʟᴇᴅ.</b>",
+            parse_mode=ParseMode.HTML,
+        )
     if flag == "on" and cur:
-        return await m.reply_text("**ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪғɪᴄᴀᴛɪᴏɴ ᴀʟʀᴇᴀᴅʏ ᴇɴᴀʙʟᴇᴅ!**")
+        return await m.reply_text(
+            "ℹ️ <b>ᴡᴇʟᴄᴏᴍᴇ ɴᴏᴛɪꜰɪᴄᴀᴛɪᴏɴꜱ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ᴇɴᴀʙʟᴇᴅ.</b>",
+            parse_mode=ParseMode.HTML,
+        )
     await set_state(m.chat.id, flag)
     await m.reply_text(
-        f"<b>{'ᴇɴᴀʙʟᴇᴅ' if flag == 'on' else 'ᴅɪsᴀʙʟᴇᴅ'} ᴡᴇʟᴄᴏᴍᴇ ɪɴ {html.escape(m.chat.title or 'Chat')}</b>",
+        f"👋 <b>{'ᴇɴᴀʙʟᴇᴅ' if flag == 'on' else 'ᴅɪꜱᴀʙʟᴇᴅ'} ᴡᴇʟᴄᴏᴍᴇ ɪɴ {html.escape(m.chat.title or 'Chat')}</b>",
         parse_mode=ParseMode.HTML,
     )
 

@@ -15,8 +15,8 @@ ROLE_SECTIONS = {
 
 def _role_filter_row(active_role: str = "") -> list[InlineKeyboardButton]:
     labels = (
-        ("members", "👥 ᴍᴇᴍʙᴇʀs"),
-        ("admins", "🛡️ ᴀᴅᴍɪɴs"),
+        ("members", "👥 ᴍᴇᴍʙᴇʀꜱ"),
+        ("admins", "🛡️ ᴀᴅᴍɪɴꜱ"),
         ("owner", "👑 ᴏᴡɴᴇʀ"),
     )
     return [
@@ -48,6 +48,11 @@ def first_page(_):
     buttons.extend(generate_help_buttons(_, 1, 15, current_page=1))
     buttons.append(
         [
+            InlineKeyboardButton(text="📚 ᴄᴏᴍᴍᴀɴᴅ ʜᴜʙ", callback_data="auto_panel|hub|0"),
+        ]
+    )
+    buttons.append(
+        [
             InlineKeyboardButton(text="๏ ᴍᴇɴᴜ ๏", callback_data="back_to_main"),
             InlineKeyboardButton(text="๏ ɴᴇxᴛ ๏", callback_data="help_next_2")
         ]
@@ -58,6 +63,11 @@ def first_page(_):
 def second_page(_):
     buttons = [_role_filter_row()]
     buttons.extend(generate_help_buttons(_, 16, TOTAL_SECTIONS, current_page=2))
+    buttons.append(
+        [
+            InlineKeyboardButton(text="📚 ᴄᴏᴍᴍᴀɴᴅ ʜᴜʙ", callback_data="auto_panel|hub|0"),
+        ]
+    )
     buttons.append(
         [
             InlineKeyboardButton(text="๏ ʙᴀᴄᴋ ๏", callback_data="help_prev_1"),

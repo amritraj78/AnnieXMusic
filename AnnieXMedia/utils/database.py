@@ -66,6 +66,8 @@ cleanplay_cache = {}
 autolyrics_cache = {}
 _autoupdate_cache = None
 _AUTOUPDATE_KEY = "autoupdate_flag"
+_GLOBAL_AUTO_ID = "__global_auto__"
+_global_auto_cache: Optional[dict] = None
 _autoend_cache: Optional[bool] = None
 _onoff_cache: Dict[int, bool] = {}
 _maint_lock = asyncio.Lock()
@@ -362,6 +364,101 @@ async def autoupdate_off() -> None:
         _db_heal(exc, "autoupdate_off")
 
 
+_AUTO_CHAT_KEYS = (
+    "autoplay",
+    "autolevel",
+    "autotrim",
+    "clean_mode",
+    "clean_player",
+    "welcome_song",
+    "autodj",
+    "autolyrics",
+)
+
+_AUTO_CACHE_MAP = {
+    "autolevel": autolevel_cache,
+    "autotrim": autotrim_cache,
+    "clean_mode": cleanmode_cache,
+    "clean_player": cleanplay_cache,
+    "welcome_song": welcomesong_cache,
+    "autodj": autodj_cache,
+    "autolyrics": autolyrics_cache,
+}
+
+
+async def get_global_auto_prefs() -> dict[str, bool]:
+    """Return global default states for all automatic music & filter features."""
+    global _global_auto_cache
+    defaults = {k: True for k in _AUTO_CHAT_KEYS}
+    defaults["autoplay"] = bool(getattr(config, "AUTOPLAY_DEFAULT", True))
+    if isinstance(_global_auto_cache, dict):
+        return {k: bool(_global_auto_cache.get(k, defaults[k])) for k in _AUTO_CHAT_KEYS}
+    try:
+        doc = await chatprefsdb.find_one({"chat_id": _GLOBAL_AUTO_ID})
+    except Exception as exc:
+        _db_heal(exc, "get_global_auto_prefs")
+        return defaults
+    merged = {
+        k: bool(doc.get(k, defaults[k])) if isinstance(doc, dict) else defaults[k]
+        for k in _AUTO_CHAT_KEYS
+    }
+    _global_auto_cache = dict(merged)
+    return merged
+
+
+async def set_global_auto_pref(field: str, enabled: bool) -> bool:
+    """Update a global auto-feature default and sync existing group caches & docs."""
+    global _global_auto_cache
+    val = bool(enabled)
+    cur = await get_global_auto_prefs()
+    cur[field] = val
+    _global_auto_cache = dict(cur)
+    try:
+        await chatprefsdb.update_one(
+            {"chat_id": _GLOBAL_AUTO_ID}, {"$set": {field: val}}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, f"set_global_{field}")
+    if field == "autoplay":
+        autoplay.clear()
+        try:
+            await autoplaydb.update_many({}, {"$set": {"enabled": val}})
+        except Exception as exc:
+            _db_heal(exc, "sync_global_autoplay")
+    elif field in _AUTO_CACHE_MAP:
+        _AUTO_CACHE_MAP[field].clear()
+        try:
+            await chatprefsdb.update_many(
+                {"chat_id": {"$ne": _GLOBAL_AUTO_ID}}, {"$set": {field: val}}
+            )
+        except Exception as exc:
+            _db_heal(exc, f"sync_global_{field}")
+    return val
+
+
+async def set_all_global_auto(enabled: bool) -> dict[str, bool]:
+    """Enable or disable all auto features globally (defaults + existing groups)."""
+    global _global_auto_cache
+    val = bool(enabled)
+    state = {k: val for k in _AUTO_CHAT_KEYS}
+    _global_auto_cache = dict(state)
+    fields = {k: val for k in _AUTO_CACHE_MAP}
+    autoplay.clear()
+    for cache in _AUTO_CACHE_MAP.values():
+        cache.clear()
+    try:
+        await chatprefsdb.update_one(
+            {"chat_id": _GLOBAL_AUTO_ID}, {"$set": state}, upsert=True
+        )
+        await chatprefsdb.update_many(
+            {"chat_id": {"$ne": _GLOBAL_AUTO_ID}}, {"$set": fields}
+        )
+        await autoplaydb.update_many({}, {"$set": {"enabled": val}})
+    except Exception as exc:
+        _db_heal(exc, "set_all_global_auto")
+    return state
+
+
 async def is_autoplay(chat_id: int) -> bool:
     """Return True if smart radio autoplay is enabled for the group."""
     mode = autoplay.get(chat_id)
@@ -372,7 +469,8 @@ async def is_autoplay(chat_id: int) -> bool:
             _db_heal(exc, "is_autoplay")
             return bool(getattr(config, "AUTOPLAY_DEFAULT", True))
         if doc is None:
-            default_val = bool(getattr(config, "AUTOPLAY_DEFAULT", True))
+            gprefs = await get_global_auto_prefs()
+            default_val = bool(gprefs.get("autoplay", bool(getattr(config, "AUTOPLAY_DEFAULT", True))))
             autoplay[chat_id] = default_val
             return default_val
         enabled = bool(doc.get("enabled", True))
@@ -451,7 +549,13 @@ async def _get_chat_pref(chat_id: int, cache: dict, field: str, default):
     except Exception as exc:
         _db_heal(exc, f"get_{field}")
         return default
-    val = doc.get(field, default) if isinstance(doc, dict) else default
+    if isinstance(doc, dict) and field in doc and doc.get(field) is not None:
+        val = doc.get(field)
+    elif field in _AUTO_CHAT_KEYS:
+        gprefs = await get_global_auto_prefs()
+        val = gprefs.get(field, default)
+    else:
+        val = default
     if val is None:
         val = default
     if len(cache) > 2048:
@@ -644,6 +748,7 @@ async def set_all_chat_auto(chat_id: int, enabled: bool) -> dict[str, bool]:
 
 async def enable_all_existing_chats_auto() -> int:
     """Flip all automatic defaults ON across all existing chat preference documents."""
+    global _global_auto_cache
     fields = {
         "autolevel": True,
         "autotrim": True,
@@ -654,6 +759,7 @@ async def enable_all_existing_chats_auto() -> int:
         "autolyrics": True,
         "vquality": "auto",
     }
+    _global_auto_cache = {k: True for k in _AUTO_CHAT_KEYS}
     for cache in (
         autoplay,
         autolevel_cache,
@@ -670,7 +776,14 @@ async def enable_all_existing_chats_auto() -> int:
     await autoend_on()
     modified = 0
     try:
-        res1 = await chatprefsdb.update_many({}, {"$set": fields})
+        await chatprefsdb.update_one(
+            {"chat_id": _GLOBAL_AUTO_ID},
+            {"$set": {k: True for k in _AUTO_CHAT_KEYS}},
+            upsert=True,
+        )
+        res1 = await chatprefsdb.update_many(
+            {"chat_id": {"$ne": _GLOBAL_AUTO_ID}}, {"$set": fields}
+        )
         modified += int(getattr(res1, "modified_count", 0) or 0)
         res2 = await autoplaydb.update_many({}, {"$set": {"enabled": True}})
         modified += int(getattr(res2, "modified_count", 0) or 0)
