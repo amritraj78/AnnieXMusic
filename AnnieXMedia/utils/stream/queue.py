@@ -68,17 +68,23 @@ async def put_queue(
         "seconds": duration_in_seconds,
         "played": 0,
     }
+    insert_next = False
     if isinstance(extra, dict):
         if extra.get("dedication"):
             put["dedication"] = str(extra["dedication"])[:240]
         if extra.get("thumb"):
             put["thumb"] = str(extra["thumb"])[:300]
+        if extra.get("mystery"):
+            put["mystery"] = True
+        insert_next = bool(extra.get("insert_next"))
     if forceplay:
         check = db.get(chat_id)
         if check:
             check.insert(0, put)
         else:
             db[chat_id] = [put]
+    elif insert_next and chat_id in db and len(db[chat_id]) >= 1:
+        db[chat_id].insert(1, put)
     else:
         if chat_id not in db:
             db[chat_id] = []

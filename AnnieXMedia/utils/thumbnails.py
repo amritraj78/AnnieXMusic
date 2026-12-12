@@ -301,3 +301,107 @@ async def generate_story_card(track: dict, chat_title: str, deep_link: str) -> O
         deep_link,
     )
     return out_path if ok else None
+
+
+def _build_music_dna_card_sync(
+    out_path: str,
+    user_name: str,
+    aura_title: str,
+    aura_subtitle: str,
+    accent_rgb: tuple[int, int, int],
+    metrics: list[tuple[str, str]],
+    top_tracks: list[str],
+    dna_seed: int,
+) -> bool:
+    """Render a 900x520 dark Velvet Aurora Music DNA card with unique acoustic waveform."""
+    import random as _rnd
+    from PIL import Image, ImageDraw, ImageFont
+
+    to_close = []
+    try:
+        w, h = 900, 520
+        canvas = Image.new("RGB", (w, h), (10, 9, 24))
+        to_close.append(canvas)
+        draw = ImageDraw.Draw(canvas)
+
+        ar, ag, ab = accent_rgb
+        # Subtle layered ambient glow panels
+        draw.rounded_rectangle([(20, 20), (w - 20, h - 20)], radius=28, fill=(17, 15, 38), outline=(56, 48, 96), width=2)
+        draw.rounded_rectangle([(36, 36), (w - 36, 126)], radius=20, fill=(28, 22, 58), outline=(ar, ag, ab), width=2)
+
+        try:
+            f_hdr = ImageFont.truetype("AnnieXMedia/assets/thumb/font2.ttf", 30)
+            f_big = ImageFont.truetype("AnnieXMedia/assets/thumb/font2.ttf", 24)
+            f_sub = ImageFont.truetype("AnnieXMedia/assets/thumb/font.ttf", 19)
+            f_sm = ImageFont.truetype("AnnieXMedia/assets/thumb/font.ttf", 16)
+        except OSError:
+            f_hdr = f_big = f_sub = f_sm = ImageFont.load_default()
+
+        draw.text((56, 48), f"MUSIC DNA  |  {trim_to_width(user_name.upper(), f_hdr, 460)}", fill=(255, 255, 255), font=f_hdr)
+        draw.text((56, 88), trim_to_width(f"{aura_title} — {aura_subtitle}", f_sub, 760), fill=(ar, ag, ab), font=f_sub)
+
+        # Left 2x2 stat cards
+        for idx, (lbl, val) in enumerate(metrics[:4]):
+            col = idx % 2
+            row = idx // 2
+            x0 = 40 + col * 215
+            y0 = 148 + row * 94
+            draw.rounded_rectangle([(x0, y0), (x0 + 200, y0 + 80)], radius=16, fill=(25, 22, 52), outline=(66, 56, 110), width=1)
+            draw.text((x0 + 16, y0 + 14), trim_to_width(val, f_big, 170), fill=(0, 245, 212), font=f_big)
+            draw.text((x0 + 16, y0 + 48), trim_to_width(lbl.upper(), f_sm, 170), fill=(185, 178, 218), font=f_sm)
+
+        # Unique DNA acoustic spectrum bars on right panel
+        draw.rounded_rectangle([(476, 148), (860, 322)], radius=18, fill=(22, 19, 46), outline=(ar, ag, ab), width=1)
+        draw.text((494, 160), "UNIQUE SONIC SIGNATURE", fill=(215, 205, 245), font=f_sm)
+        rng = _rnd.Random(dna_seed)
+        bar_base_y = 298
+        for b in range(28):
+            bx = 496 + b * 12
+            bh = rng.randint(18, 96)
+            col_mix = (ar, ag, ab) if b % 2 == 0 else (0, 245, 212)
+            draw.rounded_rectangle([(bx, bar_base_y - bh), (bx + 7, bar_base_y)], radius=3, fill=col_mix)
+
+        # Top sound tracks footer
+        draw.rounded_rectangle([(40, 342), (860, 484)], radius=18, fill=(22, 19, 46), outline=(58, 50, 96), width=1)
+        draw.text((58, 354), "TOP SOUND SIGNATURES", fill=(255, 184, 77), font=f_sm)
+        for ti, tr_name in enumerate((top_tracks or ["No group plays logged yet — jam in VC!"])[:3]):
+            draw.text((58, 384 + ti * 30), trim_to_width(f"{ti + 1}. {tr_name}", f_sub, 770), fill=(240, 238, 255), font=f_sub)
+
+        part = f"{out_path}.part.jpg"
+        canvas.save(part, "JPEG", quality=88, optimize=True)
+        os.replace(part, out_path)
+        return os.path.isfile(out_path)
+    finally:
+        for im in to_close:
+            with contextlib.suppress(Exception):
+                im.close()
+
+
+async def generate_music_dna_card(
+    user_id: int,
+    user_name: str,
+    aura_title: str,
+    aura_subtitle: str,
+    accent_rgb: tuple[int, int, int],
+    metrics: list[tuple[str, str]],
+    top_tracks: list[str],
+    dna_seed: int,
+) -> Optional[str]:
+    """Generate a temporary Music DNA card image for `/musicdna`."""
+    tok = sanitize_id_token(str(user_id), "dna")
+    out_p = safe_path_under(CACHE_DIR, f"dna_{tok}.jpg")
+    if out_p is None:
+        return None
+    out_path = str(out_p)
+    ok = await asyncio.to_thread(
+        _build_music_dna_card_sync,
+        out_path,
+        str(user_name or "Listener"),
+        aura_title,
+        aura_subtitle,
+        accent_rgb,
+        metrics,
+        top_tracks,
+        dna_seed,
+    )
+    return out_path if ok else None

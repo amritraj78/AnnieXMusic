@@ -13,9 +13,17 @@ from youtubesearchpython.aio import VideosSearch
 from AnnieXMedia import YouTube, app
 from AnnieXMedia.core.assistant_helper import ensure_assistant_in_chat
 from AnnieXMedia.misc import SUDOERS, db
-from AnnieXMedia.utils.database import autoplay_on, get_lang, get_playtype, is_active_chat
+from AnnieXMedia.utils.database import (
+    autoplay_on,
+    get_cmode,
+    get_lang,
+    get_playtype,
+    is_active_chat,
+    is_maintenance,
+)
 from AnnieXMedia.utils.decorators.admins import _ensure_adminlist
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
+from AnnieXMedia.utils.formatters import time_to_seconds
 from AnnieXMedia.utils.inline import close_markup
 from AnnieXMedia.utils.stream.stream import stream
 import config
@@ -70,10 +78,12 @@ async def _start_radio_station(
     station_key: str,
     status_msg: Message,
     _,
+    orig_chat_id: int | None = None,
 ) -> None:
     st = _STATIONS.get(station_key)
     if not st:
         return
+    orig_cid = orig_chat_id or chat_id
     query = random.choice(st["queries"])
     try:
         res = await asyncio.wait_for(VideosSearch(query, limit=8).next(), timeout=10.0)
@@ -106,6 +116,9 @@ async def _start_radio_station(
             details, _vid = await YouTube.track(item["id"], videoid=item["id"])
             if not details.get("duration_min"):
                 continue
+            dur_sec = time_to_seconds(details["duration_min"])
+            if dur_sec and dur_sec > config.DURATION_LIMIT:
+                continue
             await stream(
                 _,
                 status_msg,
@@ -113,7 +126,7 @@ async def _start_radio_station(
                 details,
                 chat_id,
                 user_name,
-                chat_id,
+                orig_cid,
                 video=False,
                 streamtype="youtube",
                 extra={"dedication": f"📻 {st['label']}"},
@@ -147,6 +160,14 @@ async def cmd_radio(_, message: Message):
     chat_id = message.chat.id
     lang = await get_lang(chat_id)
     _ = get_string(lang)
+    if await is_maintenance() is False:
+        if not message.from_user or message.from_user.id not in SUDOERS:
+            return await message.reply_text(
+                f"{app.mention} is under maintenance.",
+                parse_mode=ParseMode.HTML,
+            )
+    if message.sender_chat:
+        return await message.reply_text(_["general_3"])
     arg = message.command[1].strip().lower() if len(message.command or []) > 1 else ""
     if arg in ("on", "off", "enable", "disable", "1", "0", "yes", "no"):
         from AnnieXMedia.plugins.tools.autoplay import cmd_autoplay
@@ -165,12 +186,13 @@ async def cmd_radio(_, message: Message):
         if uid not in await _ensure_adminlist(chat_id):
             return await message.reply_text(_["play_4"])
 
+    vc_cid = await get_cmode(chat_id) or chat_id
     st = _STATIONS[arg]
     status_msg = await message.reply_text(
         f"📻 <b>ᴛᴜɴɪɴɢ ɪɴᴛᴏ {st['label']}...</b>", parse_mode=ParseMode.HTML
     )
     uname = (message.from_user.first_name if message.from_user else None) or "Listener"
-    await _start_radio_station(chat_id, uid, uname, arg, status_msg, _)
+    await _start_radio_station(vc_cid, uid, uname, arg, status_msg, _, orig_chat_id=chat_id)
 
 
 @app.on_callback_query(filters.regex(r"^radio_play\|") & ~BANNED_USERS)
@@ -196,6 +218,13 @@ async def cb_radio_play(_, callback: CallbackQuery):
         await callback.edit_message_text(
             f"📻 <b>ᴛᴜɴɪɴɢ ɪɴᴛᴏ {st['label']}...</b>", parse_mode=ParseMode.HTML
         )
+    vc_cid = await get_cmode(chat_id) or chat_id
     await _start_radio_station(
-        chat_id, uid, callback.from_user.first_name or "Listener", station_key, callback.message, _
+        vc_cid,
+        uid,
+        callback.from_user.first_name or "Listener",
+        station_key,
+        callback.message,
+        _,
+        orig_chat_id=chat_id,
     )

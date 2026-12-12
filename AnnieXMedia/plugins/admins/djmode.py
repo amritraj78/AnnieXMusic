@@ -12,6 +12,7 @@ from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMa
 
 import config
 from AnnieXMedia import YouTube, app
+from AnnieXMedia.core.assistant_helper import ensure_assistant_in_chat
 from AnnieXMedia.misc import SUDOERS
 from AnnieXMedia.utils.database import (
     get_cmode,
@@ -21,7 +22,7 @@ from AnnieXMedia.utils.database import (
     set_fairqueue_limit,
     set_request_mode,
 )
-from AnnieXMedia.utils.decorators import AdminRightsCheck
+from AnnieXMedia.utils.decorators import AdminActual
 from AnnieXMedia.utils.decorators.admins import _ensure_adminlist
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.inline import close_markup
@@ -61,7 +62,10 @@ async def maybe_submit_dj_request(
     extra: Optional[dict] = None,
 ) -> Optional[str]:
     """If DJ Request Mode is active and caller is non-admin, queue an admin approval card and return req_id."""
-    if forceplay or not await is_request_mode(original_chat_id):
+    req_mode_on = await is_request_mode(original_chat_id)
+    if not req_mode_on and vc_chat_id != original_chat_id:
+        req_mode_on = await is_request_mode(vc_chat_id)
+    if forceplay or not req_mode_on:
         return None
     if user_id in SUDOERS:
         return None
@@ -84,8 +88,12 @@ async def maybe_submit_dj_request(
         "created_at": time.time(),
     }
 
-    title = html.escape(str((details or {}).get("title") or "Unknown")[:52])
-    dur = html.escape(str((details or {}).get("duration_min") or "0:00"))
+    if isinstance(details, dict):
+        title = html.escape(str(details.get("title") or "Unknown")[:52])
+        dur = html.escape(str(details.get("duration_min") or details.get("dur") or "0:00"))
+    else:
+        title = html.escape(str(details or "Stream URL")[:52])
+        dur = "Live/URL"
     u_mention = f"<a href='tg://user?id={user_id}'>{html.escape(user_name or 'Member')}</a>"
     ded_txt = ""
     if isinstance(extra, dict) and extra.get("dedication"):
@@ -114,9 +122,13 @@ async def maybe_submit_dj_request(
 
 @app.on_message(filters.command(["fairqueue", "cfairqueue"]) & filters.group & ~BANNED_USERS)
 @capture_err
-@AdminRightsCheck
-async def cmd_fairqueue(cli, message: Message, _, chat_id: int):
+@AdminActual
+async def cmd_fairqueue(cli, message: Message, _):
     """Toggle or set per-member upcoming track limit to prevent queue hogging."""
+    cmd = (message.command[0] if message.command else "").lower()
+    chat_id = (await get_cmode(message.chat.id)) if cmd.startswith("c") else message.chat.id
+    if chat_id is None:
+        return await message.reply_text(_["setting_7"], reply_markup=close_markup(_))
     arg = message.command[1].strip().lower() if len(message.command or []) > 1 else ""
     if not arg:
         cur = await get_fairqueue_limit(chat_id)
@@ -157,10 +169,13 @@ async def cmd_fairqueue(cli, message: Message, _, chat_id: int):
 
 @app.on_message(filters.command(["requestmode", "crequestmode", "djmode"]) & filters.group & ~BANNED_USERS)
 @capture_err
-@AdminRightsCheck
-async def cmd_requestmode(cli, message: Message, _, chat_id: int):
+@AdminActual
+async def cmd_requestmode(cli, message: Message, _):
     """Toggle admin approval requirement for non-admin song requests."""
-    orig_cid = message.chat.id
+    cmd = (message.command[0] if message.command else "").lower()
+    orig_cid = (await get_cmode(message.chat.id)) if cmd.startswith("c") else message.chat.id
+    if orig_cid is None:
+        return await message.reply_text(_["setting_7"], reply_markup=close_markup(_))
     arg = message.command[1].strip().lower() if len(message.command or []) > 1 else ""
     if not arg:
         cur = await is_request_mode(orig_cid)
@@ -235,6 +250,9 @@ async def cb_dj_request(client, callback: CallbackQuery):
             parse_mode=ParseMode.HTML,
         )
     try:
+        ok_ass, err_ass = await ensure_assistant_in_chat(req["vc_chat_id"])
+        if not ok_ass:
+            raise RuntimeError(err_ass or "Assistant unavailable for voice chat.")
         details = req["details"]
         await stream(
             _,

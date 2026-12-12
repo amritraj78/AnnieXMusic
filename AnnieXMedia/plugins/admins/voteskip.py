@@ -87,7 +87,7 @@ async def cmd_voteskip(client, message: Message, _):
 
     track = playing[0]
     tok = _track_token(track)
-    needed = max(1, int(await get_upvote_count(chat_id)))
+    needed = max(1, int(await get_upvote_count(message.chat.id)))
     if len(_VOTESKIP_STATE) > 1024:
         _VOTESKIP_STATE.clear()
     st = _VOTESKIP_STATE.get(chat_id)
@@ -101,7 +101,9 @@ async def cmd_voteskip(client, message: Message, _):
 
     title = str(track.get("title") or "Unknown")[:42]
     if len(voters) >= needed:
-        await _trigger_voted_skip(chat_id, message.chat.id, title, len(voters))
+        vote_total = len(voters)
+        clear_voteskip(chat_id)
+        await _trigger_voted_skip(chat_id, message.chat.id, title, vote_total)
         return
 
     note = "ʏᴏᴜ ᴀʟʀᴇᴀᴅʏ ᴠᴏᴛᴇᴅ ғᴏʀ ᴛʜɪs sᴏɴɢ." if already else f"{message.from_user.mention} ᴠᴏᴛᴇᴅ ᴛᴏ sᴋɪᴘ!"
@@ -153,13 +155,15 @@ async def cb_voteskip(client, callback: CallbackQuery):
         voters.add(uid)
         msg = f"Voted ({len(voters)})"
 
-    needed = max(1, int(await get_upvote_count(chat_id)))
+    needed = max(1, int(await get_upvote_count(callback.message.chat.id)))
     if len(voters) >= needed:
+        vote_total = len(voters)
+        clear_voteskip(chat_id)
         title = str(playing[0].get("title") or "Track")[:42]
         await callback.answer("🗳️ Vote skip passed!")
         with contextlib.suppress(Exception):
             await callback.message.delete()
-        await _trigger_voted_skip(chat_id, callback.message.chat.id, title, len(voters))
+        await _trigger_voted_skip(chat_id, callback.message.chat.id, title, vote_total)
         return
 
     await callback.answer(msg)

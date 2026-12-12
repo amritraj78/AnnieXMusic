@@ -2,7 +2,7 @@
 import contextlib
 import html
 from pyrogram import filters
-from pyrogram.enums import ParseMode
+from pyrogram.enums import ChatMemberStatus, ParseMode
 from pyrogram.types import Message
 
 from AnnieXMedia import app
@@ -64,7 +64,18 @@ async def unauthusers(client, message: Message, _):
     deleted = await delete_authuser(message.chat.id, token)
     get = adminlist.get(message.chat.id)
     if get and user.id in get:
-        get.remove(user.id)
+        keep_admin = False
+        with contextlib.suppress(Exception):
+            cmem = await app.get_chat_member(message.chat.id, user.id)
+            keep_admin = bool(
+                cmem
+                and (
+                    cmem.status == ChatMemberStatus.OWNER
+                    or (cmem.privileges and cmem.privileges.can_manage_video_chats)
+                )
+            )
+        if not keep_admin:
+            get.remove(user.id)
     if deleted:
         return await message.reply_text(_["auth_4"].format(user.mention), parse_mode=ParseMode.HTML)
     return await message.reply_text(_["auth_5"].format(user.mention), parse_mode=ParseMode.HTML)

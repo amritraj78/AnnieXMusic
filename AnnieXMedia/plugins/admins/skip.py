@@ -52,6 +52,7 @@ async def _handle_empty_after_skip(
             text=_["admin_6"].format(
                 user_mention, html.escape(message.chat.title or "Chat")
             ),
+            parse_mode=ParseMode.HTML,
             reply_markup=close_markup(_),
         )
     with contextlib.suppress(Exception):
@@ -66,76 +67,62 @@ async def _handle_empty_after_skip(
 @AdminRightsCheck
 async def skip(cli, message: Message, _, chat_id):
     user_mention = message.from_user.mention if message.from_user else "Admin"
-    check = None
-    if not len(message.command) < 2:
-        loop = await get_loop(chat_id)
-        if loop != 0:
-            return await message.reply_text(_["admin_8"])
-        state = message.command[1].strip()
-        if state.isascii() and state.isdigit():
-            state = int(state)
-            check = db.get(chat_id)
-            if check:
-                count = len(check)
-                if count >= 2:
-                    count = int(count - 1)
-                    if 1 <= state <= count:
-                        for _idx in range(state):
-                            popped = None
-                            try:
-                                popped = check.pop(0)
-                            except Exception:
-                                return await message.reply_text(_["admin_12"])
-                            if popped:
-                                await auto_clean(popped)
-                            if not check:
-                                check = await _handle_empty_after_skip(
-                                    message, _, chat_id, user_mention, popped
-                                )
-                                break
-                    else:
-                        return await message.reply_text(_["admin_11"].format(count))
-                else:
-                    return await message.reply_text(_["admin_10"])
-            else:
-                return await message.reply_text(_["queue_2"])
-        else:
-            return await message.reply_text(_["admin_9"])
-    else:
+    popped_items = []
+    last_popped = None
+    has_next = False
+    async with StreamController._lock_for(chat_id):
+        StreamController._mark_transition(chat_id)
         check = db.get(chat_id)
-        popped = None
-        try:
-            if check:
+        if not check:
+            return await message.reply_text(_["queue_2"])
+        if len(message.command) >= 2:
+            loop = await get_loop(chat_id)
+            if loop != 0:
+                return await message.reply_text(_["admin_8"])
+            state = message.command[1].strip()
+            if not (state.isascii() and state.isdigit()):
+                return await message.reply_text(_["admin_9"])
+            count_skip = int(state)
+            queued_ahead = len(check) - 1
+            if queued_ahead < 1:
+                return await message.reply_text(_["admin_10"])
+            if not (1 <= count_skip <= queued_ahead):
+                return await message.reply_text(_["admin_11"].format(queued_ahead))
+            for _idx in range(count_skip):
                 popped = check.pop(0)
-            if popped:
-                await auto_clean(popped)
-            if not check:
-                check = await _handle_empty_after_skip(
-                    message, _, chat_id, user_mention, popped
-                )
-        except Exception:
-            await _handle_empty_after_skip(message, _, chat_id, user_mention, popped)
+                popped_items.append(popped)
+                last_popped = popped
+                if not check:
+                    break
+        else:
+            last_popped = check.pop(0)
+            popped_items.append(last_popped)
+        has_next = bool(check)
+
+    for p in popped_items:
+        if p:
+            await auto_clean(p)
+
+    check = db.get(chat_id)
+    if not has_next or not check:
+        check = await _handle_empty_after_skip(
+            message, _, chat_id, user_mention, last_popped
+        )
+        if not check:
             return
 
-    if not check:
-        return
-
     await set_loop(chat_id, 0)
-    queued = check[0]["file"]
-    title = (check[0]["title"]).title()
+    next_track = check[0]
+    queued = str(next_track.get("file") or "")
+    title = str(next_track.get("title") or "Unknown").title()
     safe_title = html.escape(title)
-    streamtype = check[0]["streamtype"]
-    videoid = check[0]["vidid"]
+    streamtype = next_track.get("streamtype") or "audio"
+    videoid = str(next_track.get("vidid") or "")
     status = True if str(streamtype) == "video" else None
-    db[chat_id][0]["played"] = 0
-    db[chat_id][0]["played_started_at"] = time.time()
-    db[chat_id][0]["_vc_chat_id"] = chat_id
-    record_played_track(chat_id, check[0])
-    schedule_snapshot_save(chat_id, force=True)
-    exis = (check[0]).get("old_dur")
-    if exis:
+    exis = next_track.get("old_dur")
+    if exis and db.get(chat_id):
         db[chat_id][0]["dur"] = exis
-        db[chat_id][0]["seconds"] = check[0]["old_second"]
+        db[chat_id][0]["seconds"] = next_track.get("old_second")
         db[chat_id][0]["speed_path"] = None
         db[chat_id][0]["speed"] = 1.0
 
@@ -150,7 +137,7 @@ async def skip(cli, message: Message, _, chat_id):
         err_msg = _["admin_7"].format(safe_title) if "live_" in queued else _["call_6"]
         if mystic:
             with contextlib.suppress(Exception):
-                await mystic.edit_text(err_msg)
+                await mystic.edit_text(err_msg, parse_mode=ParseMode.HTML)
         else:
             await message.reply_text(err_msg, parse_mode=ParseMode.HTML)
         return
@@ -180,6 +167,9 @@ async def skip(cli, message: Message, _, chat_id):
         db[chat_id][0]["file"] = src
     db[chat_id][0]["played"] = 0
     db[chat_id][0]["played_started_at"] = time.time()
+    db[chat_id][0]["_vc_chat_id"] = chat_id
+    record_played_track(chat_id, db[chat_id][0])
+    schedule_snapshot_save(chat_id, force=True)
     if mystic:
         with contextlib.suppress(Exception):
             await mystic.delete()

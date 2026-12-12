@@ -59,10 +59,12 @@ def _resolve_queue_media(got: list):
     file = cur.get("file", "")
     videoid = cur.get("vidid", "")
     user = cur.get("by", "User")
-    title = html.escape(str(cur.get("title") or "Unknown")[:180].title())
+    title = html.escape("❓ Mystery Song Roulette" if cur.get("mystery") else str(cur.get("title") or "Unknown")[:180].title())
     typo = html.escape(str(cur.get("streamtype") or "Audio").title())
     dur_mode = get_duration(got)
-    if "live_" in file or "vid_" in file:
+    if cur.get("mystery"):
+        image = config.YOUTUBE_IMG_URL
+    elif "live_" in file or "vid_" in file:
         image = get_image(videoid)
     elif "index_" in file:
         image = config.STREAM_IMG_URL
@@ -235,7 +237,8 @@ async def queued_tracks(client, CallbackQuery: CallbackQuery, _):
     slice_items = got[start : start + per_page]
     lines = [f"🎵 <b>ǫᴜᴇᴜᴇ ʟɪsᴛ</b> (<code>{len(got)}</code> ᴛʀᴀᴄᴋs · ᴘᴀɢᴇ <code>{page + 1}/{total_pages}</code>)\n"]
     for idx, x in enumerate(slice_items, start + 1):
-        safe_x_title = html.escape(str(x.get("title") or "ᴜɴᴋɴᴏᴡɴ")[:72])
+        raw_x_title = "❓ Mystery Song Roulette" if x.get("mystery") else str(x.get("title") or "ᴜɴᴋɴᴏᴡɴ")[:72]
+        safe_x_title = html.escape(raw_x_title)
         safe_x_dur = html.escape(str(x.get("dur") or "0:00"))
         safe_x_by = str(x.get("by") or "ᴜsᴇʀ")
         tag = "▶️ ɴᴏᴡ ᴘʟᴀʏɪɴɢ" if idx == 1 else f"#{idx}"

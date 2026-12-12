@@ -13,9 +13,9 @@ from AnnieXMedia.utils.stream.stream import stream
 from config import AYU, BANNED_USERS, lyrical
 
 
-@app.on_callback_query(filters.regex("LiveStream") & ~BANNED_USERS)
-@languageCB
+@app.on_callback_query(filters.regex(r"^LiveStream\s") & ~BANNED_USERS)
 @capture_callback_err
+@languageCB
 async def play_live_stream(client, CallbackQuery, _):
     if not CallbackQuery.data or not CallbackQuery.message:
         return

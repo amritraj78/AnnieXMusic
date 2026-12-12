@@ -13,10 +13,11 @@ import config
 from AnnieXMedia import Spotify, YouTube, app
 from AnnieXMedia.core.mongo import mongodb
 from AnnieXMedia.misc import SUDOERS
-from AnnieXMedia.utils.database import get_authuser_names, get_playtype
+from AnnieXMedia.utils.database import get_authuser_names, get_cmode, get_lang, get_playtype, is_maintenance
 from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.formatters import int_to_alpha
 from config import BANNED_USERS, OWNER_ID
+from strings import get_string
 
 playlistsdb = mongodb.user_playlists
 _MAX_IMPORT_TRACKS = 20
@@ -125,10 +126,16 @@ async def cmd_importplaylist(_, message: Message):
 @capture_err
 async def cmd_playplaylist(_, message: Message):
     """Queue up to 10 tracks from the user's Saved Library straight into group VC."""
+    chat_id = message.chat.id
+    _ = get_string(await get_lang(chat_id))
+    if await is_maintenance() is False:
+        if not message.from_user or message.from_user.id not in SUDOERS:
+            return await message.reply_text(f"{app.mention} is under maintenance.", parse_mode=ParseMode.HTML)
+    if message.sender_chat:
+        return await message.reply_text(_["general_3"])
     if not message.from_user:
         return
     uid = message.from_user.id
-    chat_id = message.chat.id
     allowed = uid == OWNER_ID or uid in SUDOERS or (await get_playtype(chat_id) == "Everyone")
     if not allowed:
         with contextlib.suppress(Exception):
@@ -154,7 +161,10 @@ async def cmd_playplaylist(_, message: Message):
     )
     from AnnieXMedia.core.webapp_api import enqueue_track_batch
 
-    cnt, err = await enqueue_track_batch(chat_id, uid, message.from_user.mention, tracks, max_count=10)
+    vc_cid = await get_cmode(chat_id) or chat_id
+    cnt, err = await enqueue_track_batch(
+        vc_cid, uid, message.from_user.mention, tracks, max_count=10, original_chat_id=chat_id
+    )
     if cnt == 0:
         return await status.edit_text(
             f"❌ <b>ғᴀɪʟᴇᴅ ᴛᴏ ᴘʟᴀʏ ᴘʟᴀʏʟɪsᴛ :</b> <code>{html.escape(str(err or 'ᴜɴᴋɴᴏᴡɴ'))}</code>",

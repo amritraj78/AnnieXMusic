@@ -324,6 +324,9 @@
       <div class="input-row">
         <input id="dedicateInput" placeholder="💝 Optional dedication note (e.g. For @friend — Happy Bday!)">
       </div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:0.74rem;color:var(--muted);margin:-2px 0 8px 2px;cursor:pointer;">
+        <input type="checkbox" id="secretDedicate" style="width:auto;accent-color:var(--accent);"> 🎭 Send as Anonymous Secret Confession
+      </label>
       <div class="sec-title" style="margin-top:8px;">Search Song / YouTube URL</div>
       <div class="input-row">
         <input id="searchInput" placeholder="Type song name (e.g. Tum Hi Ho, Dilbar)...">
@@ -526,6 +529,13 @@
         <div class="stat-box"><div class="stat-val" id="stBotHealth">-</div><div class="stat-lbl">Engine Health</div></div>
       </div>
     </div>
+    <div class="card" id="musicDnaCard" style="display:none;">
+      <div class="sec-head">
+        <div class="sec-title">🧬 Your Music DNA &amp; Aura</div>
+        <button class="q-mini" onclick="loadMusicDNA()">↻ Refresh</button>
+      </div>
+      <div id="dnaBody"><div class="empty">Loading your Music DNA…</div></div>
+    </div>
     <div class="card" id="ownerTelCard" style="display:none;">
       <div class="sec-head">
         <div class="sec-title">🛡️ Owner Health Telemetry</div>
@@ -646,7 +656,10 @@ function switchTab(name) {
   });
   if (name === "games") { loadMiniLB(state.lbGame); if (initData) loadQuests(); }
   else if (name === "search" && initData) { loadLibrary(); loadGroupPlaylist(); }
-  else if (name === "stats" && state.isSudo) loadTelemetry();
+  else if (name === "stats") {
+    if (initData) loadMusicDNA();
+    if (state.isSudo) loadTelemetry();
+  }
 }
 
 async function api(path, opts = {}) {
@@ -797,8 +810,17 @@ function renderOverview(data) {
     </div>
     <div class="util-row">
       <button class="${cur.autoplay ? "on" : ""}" ${dis} onclick="sendControl('autoplay')">📻 Autoplay ${cur.autoplay ? "ON" : "OFF"}</button>
-      <button class="${state.lyricsOpen ? "on" : ""}" onclick="toggleLyrics()">📜 Lyrics</button>
-      <button ${hasVid ? "" : "disabled"} onclick="saveCurrentTrack()">❤️ Save</button>
+      <button class="${state.lyricsOpen ? "on" : ""}" ${t.mystery ? "disabled" : ""} onclick="toggleLyrics()">📜 Lyrics</button>
+      <button ${hasVid && !t.mystery ? "" : "disabled"} onclick="saveCurrentTrack()">❤️ Save</button>
+    </div>
+    <div class="chips" style="margin-top:8px;margin-bottom:2px;justify-content:space-between;align-items:center;">
+      <div class="chips" style="margin-bottom:0;gap:5px;">
+        ${[["fire","🔥"],["dance","💃"],["feels","😭"],["mindblown","🤯"]].map(([rk,em]) => {
+          const cnt = (cur.reactions && cur.reactions[rk]) || 0;
+          return `<span class="chip" id="reactChip-${rk}" onclick="reactCurrent('${rk}')">${em} ${cnt}</span>`;
+        }).join("")}
+      </div>
+      <button class="q-mini cyan" ${dis || t.mystery ? "disabled" : ""} onclick="queueSimilar(this)">✨ Queue Similar</button>
     </div>
     <div class="studio-box">
       <div class="studio-head">
@@ -809,7 +831,7 @@ function renderOverview(data) {
         </div>
       </div>
       <div class="chips" style="margin-bottom:4px;">
-        ${[["normal","Normal"],["bass","🔊 Bass"],["8d","🎧 8D"],["lofi","🎸 Lofi"],["vocal","🎤 Vocal"],["slowed","🌊 Slowed"],["nightcore","⚡ Nightcore"]].map(([k,lbl]) =>
+        ${[["normal","Normal"],["bass","🔊 Bass"],["8d","🎧 8D"],["lofi","🎸 Lofi"],["vocal","🎤 Vocal"],["karaoke","🎙️ Karaoke"],["concert","🏟️ Concert"],["chipmunk","🐿️ Chipmunk"],["vaporwave","🌆 Vaporwave"],["slowed","🌊 Slowed"],["nightcore","⚡ Nightcore"]].map(([k,lbl]) =>
           `<span class="chip ${(cur.fx || "normal") === k ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('fx','${k}')"` : ""}>${lbl}</span>`
         ).join("")}
       </div>
@@ -836,10 +858,18 @@ function renderOverview(data) {
           `<span class="chip ${(cur.vquality || "auto") === vq ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('vquality','${vq}')"` : ""}>${lbl}</span>`
         ).join("")}
       </div>
-      <div class="chips" style="margin-bottom:0;">
+      <div class="chips" style="margin-bottom:4px;">
         <span style="font-size:0.72rem;color:var(--muted);align-self:center;">✨ DSP:</span>
         <span class="chip ${cur.autolevel ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autolevel')"` : ""}>🔊 Auto Level</span>
         <span class="chip ${cur.autotrim ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autotrim')"` : ""}>✂️ Trim Silence</span>
+      </div>
+      <div class="chips" style="margin-bottom:0;">
+        <span style="font-size:0.72rem;color:var(--muted);align-self:center;">🤖 Auto:</span>
+        <span class="chip" ${cur.can_control ? `onclick="sendControl('auto_all', true)"` : ""}>⚡ All Auto ON</span>
+        <span class="chip ${cur.autodj ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autodj')"` : ""}>🎙️ Auto DJ</span>
+        <span class="chip ${cur.autolyrics ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autolyrics')"` : ""}>🎼 Auto Lyrics</span>
+        <span class="chip ${cur.clean_player ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('clean_player')"` : ""}>🃏 Clean Card</span>
+        <span class="chip ${cur.clean_mode ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('clean_mode')"` : ""}>🧹 Filter</span>
       </div>
     </div>
     ${cur.can_control ? "" : '<div class="sub" style="margin-top:8px;">Admin rights required in this group to control playback.</div>'}
@@ -984,6 +1014,7 @@ async function playTrackIdx(idx, video, btn, playNext = false) {
   const target = document.getElementById("manualChatId").value.trim() || document.getElementById("targetSelect").value;
   if (!target) return showToast("Select a group or enter its Chat ID (-100...)");
   const dedication = ((document.getElementById("dedicateInput") || {}).value || "").trim();
+  const secret = !!document.getElementById("secretDedicate")?.checked;
   haptic("medium");
   const orig = btn.textContent;
   btn.disabled = true; btn.textContent = "…";
@@ -999,7 +1030,8 @@ async function playTrackIdx(idx, video, btn, playNext = false) {
         thumb: tr.thumb,
         video: !!video,
         play_next: !!playNext,
-        dedication
+        dedication,
+        secret
       }),
     });
     if (res.status === "requested") {
@@ -1382,6 +1414,70 @@ async function commitVol(val) {
   state.volEditing = false;
   const target = parseInt(val, 10) || 100;
   await sendControl("volume", target);
+}
+
+async function reactCurrent(kind) {
+  if (!state.selectedChatId) return;
+  haptic("light");
+  try {
+    const res = await api("/api/react", {
+      method: "POST",
+      body: JSON.stringify({ chat_id: state.selectedChatId, kind })
+    });
+    if (res.counts) {
+      const emojiMap = { fire: "🔥", dance: "💃", feels: "😭", mindblown: "🤯" };
+      Object.entries(res.counts).forEach(([k, v]) => {
+        const el = document.getElementById("reactChip-" + k);
+        if (el) el.textContent = (emojiMap[k] || "✨") + " " + v;
+      });
+    }
+    showToast(res.active ? "Reacted " + res.active.toUpperCase() : "Reaction removed");
+  } catch (e) { showToast(e.message); }
+}
+
+async function queueSimilar(btn) {
+  if (!state.selectedChatId) return;
+  haptic("medium");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api("/api/similar", {
+      method: "POST",
+      body: JSON.stringify({ chat_id: state.selectedChatId })
+    });
+    showToast("✨ Queued " + (res.queued_count || 0) + " similar tracks!");
+    await refreshOverview();
+  } catch (e) { showToast(e.message); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+async function loadMusicDNA() {
+  const card = document.getElementById("musicDnaCard");
+  const body = document.getElementById("dnaBody");
+  if (!card || !body) return;
+  card.style.display = "block";
+  try {
+    const q = state.selectedChatId ? ("?chat_id=" + encodeURIComponent(state.selectedChatId)) : "";
+    const d = await api("/api/musicdna" + q);
+    const sigs = (d.top_tracks || []).map((t, i) => `<div style="font-size:0.75rem;color:var(--text);padding:2px 0;">${i + 1}. ${esc(t)}</div>`).join("") || '<div style="font-size:0.75rem;color:var(--muted);">Play or save songs to grow your signature!</div>';
+    body.innerHTML = `
+      <div style="margin-bottom:8px;">
+        <span class="badge">${esc(d.aura_title || "Aurora Seeker")}</span>
+        <span class="badge" style="margin-left:4px;background:rgba(0,245,212,.14);color:var(--accent2);">${esc(d.rare_title || "Rhythm Rookie")}</span>
+        <div style="font-size:0.76rem;color:var(--muted);margin-top:5px;">${esc(d.aura_sub || "")}</div>
+      </div>
+      <div class="stats-grid">
+        <div class="stat-box"><div class="stat-val">${d.tracks_played ?? 0}</div><div class="stat-lbl">Group Plays</div></div>
+        <div class="stat-box"><div class="stat-val">${d.listen_min ?? 0}m</div><div class="stat-lbl">Listen Time</div></div>
+        <div class="stat-box"><div class="stat-val">L${d.level ?? 1} · ${d.xp ?? 0}</div><div class="stat-lbl">Arcade XP</div></div>
+        <div class="stat-box"><div class="stat-val">${d.saved_count ?? 0}/50</div><div class="stat-lbl">Saved Favs</div></div>
+      </div>
+      <div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid var(--border);">
+        <div style="font-size:0.7rem;color:var(--gold);font-weight:700;margin-bottom:3px;">🎵 SOUND SIGNATURES</div>
+        ${sigs}
+      </div>`;
+  } catch (e) {
+    body.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
 }
 
 function renderTelemetry(t) {

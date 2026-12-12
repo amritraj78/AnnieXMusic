@@ -5,7 +5,7 @@ from pyrogram.types import Message
 
 from config import BANNED_USERS
 from AnnieXMedia import app
-from AnnieXMedia.core.call import StreamController
+from AnnieXMedia.core.call import StreamController, get_audio_settings, resolve_track_source
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils import AdminRightsCheck
 from AnnieXMedia.utils.database import get_cmode, is_active_chat
@@ -27,7 +27,10 @@ async def playback(cli, message: Message, _, chat_id):
     playing = db.get(chat_id)
     if not playing:
         return await message.reply_text(_["queue_2"])
-    duration_seconds = int(playing[0]["seconds"])
+    try:
+        duration_seconds = int(playing[0].get("seconds") or 0)
+    except (TypeError, ValueError):
+        duration_seconds = 0
     if duration_seconds == 0:
         return await message.reply_text(_["admin_27"])
     file_path = str(playing[0].get("file") or "")
@@ -41,7 +44,7 @@ async def playback(cli, message: Message, _, chat_id):
     )
 
 
-@app.on_callback_query(filters.regex("SpeedUP") & ~BANNED_USERS)
+@app.on_callback_query(filters.regex(r"^SpeedUP\s") & ~BANNED_USERS)
 @capture_callback_err
 @ActualAdminCB
 async def manage_callback(client, CallbackQuery, _):
@@ -66,26 +69,26 @@ async def manage_callback(client, CallbackQuery, _):
     playing = db.get(chat_id)
     if not playing:
         return await CallbackQuery.answer(_["queue_2"], show_alert=True)
-    duration_seconds = int(playing[0]["seconds"])
+    try:
+        duration_seconds = int(playing[0].get("seconds") or 0)
+    except (TypeError, ValueError):
+        duration_seconds = 0
     if duration_seconds == 0:
         return await CallbackQuery.answer(_["admin_27"], show_alert=True)
     file_path = str(playing[0].get("file") or "")
     if "live_" in file_path or "index_" in file_path:
         return await CallbackQuery.answer(_["admin_27"], show_alert=True)
-    checkspeed = (playing[0]).get("speed")
-    if checkspeed:
-        if str(checkspeed) == str(speed):
-            if str(speed) == str("1.0"):
-                return await CallbackQuery.answer(
-                    _["admin_29"],
-                    show_alert=True,
-                )
-    else:
-        if str(speed) == str("1.0"):
-            return await CallbackQuery.answer(
-                _["admin_29"],
-                show_alert=True,
-            )
+    checkspeed = playing[0].get("speed")
+    if checkspeed is None:
+        checkspeed = get_audio_settings(chat_id).get("speed")
+    if checkspeed is not None:
+        try:
+            if abs(float(checkspeed) - float(speed)) < 0.01 and str(speed) == "1.0":
+                return await CallbackQuery.answer(_["admin_29"], show_alert=True)
+        except (TypeError, ValueError):
+            pass
+    elif str(speed) == "1.0":
+        return await CallbackQuery.answer(_["admin_29"], show_alert=True)
     if chat_id in checker:
         return await CallbackQuery.answer(
             _["admin_30"],
@@ -110,9 +113,18 @@ async def manage_callback(client, CallbackQuery, _):
                 if db.get(chat_id) and isinstance(db[chat_id][0], dict):
                     db[chat_id][0]["speed"] = spd_val
             else:
+                src_path = file_path
+                if "vid_" in src_path or "index_" in src_path:
+                    src_path, direct, _is_live = await resolve_track_source(
+                        playing[0], is_video=True, mystic=mystic, prefer_download=True
+                    )
+                    if not src_path:
+                        raise RuntimeError("Missing source for video speedup")
+                    if direct and db.get(chat_id) and isinstance(db[chat_id][0], dict):
+                        db[chat_id][0]["file"] = src_path
                 await StreamController.speedup_stream(
                     chat_id,
-                    file_path,
+                    src_path,
                     spd_val,
                     playing,
                 )

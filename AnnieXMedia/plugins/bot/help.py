@@ -4,12 +4,13 @@ import re
 from typing import Union
 
 from pyrogram import Client, filters, types
-from pyrogram.enums import ParseMode
+from pyrogram.enums import ChatType, ParseMode
 from pyrogram.types import InlineKeyboardMarkup, LinkPreviewOptions, Message
 
 from AnnieXMedia import app
 from AnnieXMedia.utils.database import get_lang
 from AnnieXMedia.utils.decorators.language import LanguageStart, languageCB
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.inline.help import (
     action_sub_menu,
     first_page,
@@ -18,7 +19,7 @@ from AnnieXMedia.utils.inline.help import (
     role_page,
     second_page,
 )
-from AnnieXMedia.utils.inline.start import private_panel
+from AnnieXMedia.utils.inline.start import private_panel, start_panel
 from config import BANNED_USERS, HELP_IMG_URL, SUPPORT_CHAT
 from strings import get_string, helpers
 
@@ -99,11 +100,13 @@ async def helper_private(client: Client, update: Union[Message, types.CallbackQu
 # ────────────────────────────────────────────────  group /help notice ─
 
 @app.on_message(filters.command(["help"]) & filters.group & ~BANNED_USERS)
+@capture_err
 @LanguageStart
 async def help_com_group(client: Client, message: Message, _):
     keyboard = private_help_panel(_)
     await message.reply_text(
         _["help_2"],
+        parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(keyboard),
         link_preview_options=LinkPreviewOptions(is_disabled=True)
     )
@@ -111,6 +114,7 @@ async def help_com_group(client: Client, message: Message, _):
 # ────────────────────────────────────────────────  main help buttons ──
 
 @app.on_callback_query(filters.regex(r"^help_callback hb(\d+)_(p\d+|r(?:members|admins|owner))$") & ~BANNED_USERS)
+@capture_callback_err
 @languageCB
 async def helper_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     match = re.match(r"^help_callback hb(\d+)_(p\d+|r(?:members|admins|owner))$", CallbackQuery.data)
@@ -144,6 +148,7 @@ async def helper_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
 # ─────────────────────────────────────────  pagination callbacks ─────
 
 @app.on_callback_query(filters.regex(r"^help_role:(members|admins|owner)$") & ~BANNED_USERS)
+@capture_callback_err
 @languageCB
 async def help_role_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     role_key = CallbackQuery.data.split(":", 1)[1]
@@ -154,11 +159,12 @@ async def help_role_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     }
     await _safe_help_edit(
         CallbackQuery,
-        role_titles.get(role_key, _["help_1"].format(SUPPORT_CHAT)),
+        role_titles.get(role_key, _["help_1"].format(html.escape(SUPPORT_CHAT))),
         reply_markup=role_page(_, role_key),
     )
 
 @app.on_callback_query(filters.regex(r"^help_next_(\d+)$") & ~BANNED_USERS)
+@capture_callback_err
 @languageCB
 async def help_next_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     if CallbackQuery.data == "help_next_2":
@@ -171,6 +177,7 @@ async def help_next_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
         await CallbackQuery.answer("No more pages.", show_alert=True)
 
 @app.on_callback_query(filters.regex(r"^help_prev_(\d+)$") & ~BANNED_USERS)
+@capture_callback_err
 @languageCB
 async def help_prev_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     if CallbackQuery.data == "help_prev_1":
@@ -183,6 +190,7 @@ async def help_prev_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
         await CallbackQuery.answer("No previous page.", show_alert=True)
 
 @app.on_callback_query(filters.regex(r"^help_back_(.+)$") & ~BANNED_USERS)
+@capture_callback_err
 @languageCB
 async def help_back_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     page = CallbackQuery.data.split("help_back_", 1)[-1]
@@ -212,6 +220,7 @@ async def help_back_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
 # ────────────────────────────────────────  sub-topic buttons (Action) ─
 
 @app.on_callback_query(filters.regex(r"^action_prom_(.+)$") & ~BANNED_USERS)
+@capture_callback_err
 @languageCB
 async def action_prom_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     origin = CallbackQuery.data.split("action_prom_", 1)[-1] or "1"
@@ -222,6 +231,7 @@ async def action_prom_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     )
 
 @app.on_callback_query(filters.regex(r"^action_pun_(.+)$") & ~BANNED_USERS)
+@capture_callback_err
 @languageCB
 async def action_pun_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
     origin = CallbackQuery.data.split("action_pun_", 1)[-1] or "1"
@@ -234,9 +244,11 @@ async def action_pun_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
 # ────────────────────────────────────────────────  back to start panel ─
 
 @app.on_callback_query(filters.regex(r"^back_to_main$") & ~BANNED_USERS)
+@capture_callback_err
 @languageCB
 async def back_to_main_cb(client: Client, CallbackQuery: types.CallbackQuery, _):
-    out = private_panel(_)
+    is_priv = bool(CallbackQuery.message and CallbackQuery.message.chat.type == ChatType.PRIVATE)
+    out = private_panel(_) if is_priv else start_panel(_)
     user_mention = CallbackQuery.from_user.mention if CallbackQuery.from_user else "User"
     await _safe_help_edit(
         CallbackQuery,

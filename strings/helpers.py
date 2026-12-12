@@ -38,26 +38,17 @@ HELP_1_PUNISH = """
 
 # ───────────────────────────────────────────────────────────────────────
 HELP_2 = """
-<b><u>ᴀᴅᴍɪɴ ᴄᴏɴᴛʀᴏʟ &amp; ᴀᴜᴅɪᴏ ꜱᴛᴜᴅɪᴏ :</u></b>
-ᴀᴅᴅ <b>c</b> ʙᴇꜰᴏʀᴇ ᴄᴏᴍᴍᴀɴᴅꜱ ꜰᴏʀ ʟɪɴᴋᴇᴅ ᴄʜᴀɴɴᴇʟ ᴍᴏᴅᴇ.
+<b><u>ᴀᴅᴍɪɴ &amp; ᴀᴜᴅɪᴏ ꜱᴛᴜᴅɪᴏ :</u></b> (ᴘʀᴇꜰɪx <b>c</b> ꜰᴏʀ ᴄʜᴀɴɴᴇʟ)
 
-• /pause | /resume : ᴘᴀᴜꜱᴇ ᴏʀ ʀᴇꜱᴜᴍᴇ ꜱᴛʀᴇᴀᴍ.
-• /skip (/next) | /voteskip : ꜱᴋɪᴘ ᴏʀ ᴍᴇᴍʙᴇʀ ᴠᴏᴛᴇ-ᴛᴏ-ꜱᴋɪᴘ.
-• /stop (/end) : ꜱᴛᴏᴘ ᴘʟᴀʏʙᴀᴄᴋ &amp; ᴄʟᴇᴀʀ ǫᴜᴇᴜᴇ.
-• /player | /queue : ᴠɪᴇᴡ ᴘʟᴀʏᴇʀ &amp; ǫᴜᴇᴜᴇ.
-• /vquality [ᴀᴜᴛᴏ | 480ᴘ | 720ᴘ] : ᴠᴄ ᴠɪᴅᴇᴏ ʀᴇꜱᴏʟᴜᴛɪᴏɴ.
-• /autolevel | /autotrim | /autodj : ʟᴏᴜᴅɴᴇꜱꜱ ʟᴇᴠᴇʟᴇʀ, ꜱɪʟᴇɴᴄᴇ ᴛʀɪᴍ &amp; ᴀɪ ᴅᴊ.
-• /cleanmode | /blockword | /welcomesong : ꜰɪʟᴛᴇʀ &amp; ᴡᴇʟᴄᴏᴍᴇ ɢʀᴇᴇᴛɪɴɢꜱ.
-• /cleanplayer [ᴏɴ | ᴏꜰꜰ] : ᴀᴜᴛᴏ-ᴄʟᴇᴀɴ ᴘʀᴇᴠɪᴏᴜꜱ ɴᴏᴡ-ᴘʟᴀʏɪɴɢ ᴄᴀʀᴅꜱ.
-• /fairqueue [ᴏɴ | ᴏꜰꜰ | 1-10] : ᴘᴇʀ-ᴜꜱᴇʀ ǫᴜᴇᴜᴇ ʟɪᴍɪᴛ.
-• /requestmode [ᴏɴ | ᴏꜰꜰ] : ᴀᴅᴍɪɴ ᴀᴘᴘʀᴏᴠᴀʟ ꜰᴏʀ ʀᴇǫᴜᴇꜱᴛꜱ.
-• /partytime &lt;+15ᴍ&gt; &lt;ꜱᴏɴɢ&gt; · /partylink &lt;ɪᴅ&gt; : ꜱᴄʜᴇᴅᴜʟᴇᴅ &amp; ᴍɪʀʀᴏʀ ᴘᴀʀᴛɪᴇꜱ.
-• /bass, /8d, /lofi, /vocal, /slowed, /nightcore, /normal (/resetfx) : ᴀᴜᴅɪᴏ ꜰx.
-• /volume (/vol) &lt;10-200&gt; : ᴠᴄ ᴠᴏʟᴜᴍᴇ.
-• /sleeptimer (/stimer) &lt;ᴍɪɴꜱ | ᴏꜰꜰ&gt; : ᴀᴜᴛᴏ-ꜱᴛᴏᴘ.
-• /247 [ᴏɴ | ᴏꜰꜰ] : ᴋᴇᴇᴘ ᴠᴄ ᴀʟɪᴠᴇ 24/7.
-• /autoplay [ᴏɴ | ᴏꜰꜰ] · /radio [ᴍᴏᴏᴅ] : ꜱᴍᴀʀᴛ &amp; ᴠɪʙᴇ ʀᴀᴅɪᴏ.
-• /settings | /reload | /reboot : ꜱᴇᴛᴛɪɴɢꜱ, ʀᴇꜰʀᴇꜱʜ &amp; ʀᴇꜱᴇᴛ.
+• /pause | /resume | /skip | /stop | /voteskip
+• /playnext | /remove | /move | /jump | /queue
+• /vquality [ᴀᴜᴛᴏ|480ᴘ|720ᴘ] · /sleeptimer [ᴍɪɴ|ᴏꜰꜰ]
+• /autolevel | /autotrim | /autodj | /cleanplayer
+• /autolyrics | /cleanmode | /blockword | /welcomesong | /247
+• /fairqueue | /requestmode | /partytime | /partylink
+• /bass, /8d, /lofi, /vocal, /slowed, /nightcore, /karaoke, /chipmunk, /concert, /normal
+• /volume &lt;10-200&gt; · /autoplay · /radio [ᴍᴏᴏᴅ]
+• /settings | /reload | /reboot
 """
 
 # ───────────────────────────────────────────────────────────────────────
@@ -275,18 +266,15 @@ HELP_20 = """
 <b><u>ᴘʟᴀʏ &amp; ᴍᴏᴅᴇꜱ :</u></b>
 ᴀᴅᴅ <b>v</b> ꜰᴏʀ ᴠɪᴅᴇᴏ · <b>c</b> ꜰᴏʀ ᴄʜᴀɴɴᴇʟ · <b>force</b> ᴛᴏ ᴘʟᴀʏ ɴᴏᴡ.
 
-• /play | /vplay &lt;ꜱᴏɴɢ/ᴜʀʟ&gt; : ꜱᴛʀᴇᴀᴍ ᴀᴜᴅɪᴏ/ᴠɪᴅᴇᴏ ɪɴ ᴠᴄ.
-• /playforce | /vplayforce : ɪɴᴛᴇʀʀᴜᴘᴛ &amp; ᴘʟᴀʏ ɪᴍᴍᴇᴅɪᴀᴛᴇʟʏ.
+• /play | /vplay | /playforce | /vplayforce : ꜱᴛʀᴇᴀᴍ ɪɴ ᴠᴄ.
 • /cplay | /cvplay | /cplayforce | /cvplayforce : ᴄʜᴀɴɴᴇʟ ᴠᴄ.
-• /dedicate [@ᴜꜱᴇʀ] &lt;ꜱᴏɴɢ&gt; [| &lt;ɴᴏᴛᴇ&gt;] : ᴅᴇᴅɪᴄᴀᴛᴇ ᴀ ᴛʀᴀᴄᴋ ɪɴ ᴠᴄ.
-• /radio [ʟᴏꜰɪ | ʀᴇᴛʀᴏ | ᴘʜᴏɴᴋ | ꜱᴀᴅ | ᴘᴀʀᴛʏ | ᴘᴜɴᴊᴀʙɪ] : ᴠɪʙᴇ ꜱᴛᴀᴛɪᴏɴꜱ.
-• /gadd · /gplaylist · /gplay · /gremove : ɢʀᴏᴜᴘ ꜱʜᴀʀᴇᴅ ᴘʟᴀʏʟɪꜱᴛ.
-• /ambient · /pomodoro · /npcard : ꜰᴏᴄᴜꜱ ꜱᴏᴜɴᴅꜱ, ᴛɪᴍᴇʀ &amp; ꜱᴛᴏʀʏ ᴄᴀʀᴅ.
-• /playmode (/mode) : ᴄᴏɴꜰɪɢᴜʀᴇ ᴅɪʀᴇᴄᴛ/ɪɴʟɪɴᴇ &amp; ᴀᴅᴍɪɴ ʀᴜʟᴇꜱ.
-• /findsong (/voiceplay) [ʀᴇᴘʟʏ|ʜɪɴᴛ] : ɪᴅᴇɴᴛɪꜰʏ ꜰʀᴏᴍ ᴠᴏɪᴄᴇ/ᴀᴜᴅɪᴏ/ʜɪɴᴛꜱ.
-• /lyrics [ꜱᴏɴɢ] · /song &lt;ꜱᴏɴɢ&gt; · /artist &lt;ɴᴀᴍᴇ&gt; : ʟʏʀɪᴄꜱ, ᴅᴏᴡɴʟᴏᴀᴅꜱ &amp; ᴀʀᴛɪꜱᴛ ʜɪᴛꜱ.
-• /vibe (/like) · /toptracks (/charts) · /wrapped : ʟɪᴋᴇꜱ, ɢʀᴏᴜᴘ ʜɪᴛꜱ &amp; ᴍᴜꜱɪᴄ ᴡʀᴀᴘᴘᴇᴅ.
-• /importplaylist &lt;ᴜʀʟ&gt; · /playplaylist : ꜱᴀᴠᴇ &amp; ᴘʟᴀʏ ꜱᴘᴏᴛɪꜰʏ/ʏᴛ ʟɪʙʀᴀʀʏ.
+• /dedicate | /confess [@ᴜꜱᴇʀ] &lt;ꜱᴏɴɢ&gt; [| &lt;ɴᴏᴛᴇ&gt;] : ᴅᴇᴅɪᴄᴀᴛᴇ / ꜱᴇᴄʀᴇᴛ ᴘʟᴀʏ.
+• /roulette [ᴍᴏᴏᴅ] · /similar [1-5] : ᴍʏꜱᴛᴇʀʏ ɢᴜᴇꜱꜱ &amp; ꜱɪᴍɪʟᴀʀ ǫᴜᴇᴜᴇ.
+• /save | /favs · /importplaylist | /playplaylist : ʙᴏᴏᴋᴍᴀʀᴋ &amp; ʟɪʙʀᴀʀʏ.
+• /livecaption [ᴏɴ|ᴏꜰꜰ] · /clip [ᴍᴍ:ꜱꜱ] [ꜱᴇᴄ] : ʟɪᴠᴇ ʟʏʀɪᴄꜱ &amp; ᴍᴘ3 ᴄʟɪᴘ.
+• /radio [ᴍᴏᴏᴅ] · /gadd · /gplaylist · /gplay : ʀᴀᴅɪᴏ &amp; ꜱʜᴀʀᴇᴅ ᴘʟᴀʏʟɪꜱᴛ.
+• /ambient · /pomodoro · /npcard · /musicdna : ꜰᴏᴄᴜꜱ &amp; ᴅɴᴀ ᴄᴀʀᴅ.
+• /playmode · /findsong · /lyrics · /song · /artist · /vibe · /wrapped
 """
 
 # ───────────────────────────────────────────────────────────────────────
@@ -323,8 +311,10 @@ HELP_23 = """
 # ───────────────────────────────────────────────────────────────────────
 HELP_24 = """
 <b><u>ꜱʜᴜꜰꜰʟᴇ &amp; ǫᴜᴇᴜᴇ :</u></b>
-ʀᴀɴᴅᴏᴍɪᴢᴇ ᴀɴᴅ ɪɴꜱᴘᴇᴄᴛ ᴜᴘᴄᴏᴍɪɴɢ ᴛʀᴀᴄᴋꜱ.
+ᴍᴀɴᴀɢᴇ, ʀᴇᴏʀᴅᴇʀ &amp; ᴊᴜᴍᴘ ᴛᴏ ᴜᴘᴄᴏᴍɪɴɢ ᴛʀᴀᴄᴋꜱ.
 
+• /playnext &lt;ꜱᴏɴɢ&gt; : ɪɴꜱᴇʀᴛ ᴀᴛ #1 ᴜᴘ ɴᴇxᴛ (ᴀʟꜱᴏ /vplaynext, /cplaynext).
+• /remove &lt;# | last&gt; · /move &lt;ꜰʀᴏᴍ&gt; &lt;ᴛᴏ&gt; · /jump &lt;#&gt; : ᴇᴅɪᴛ ǫᴜᴇᴜᴇ.
 • /shuffle | /cshuffle : ꜱʜᴜꜰꜰʟᴇ ᴛʜᴇ ǫᴜᴇᴜᴇ.
 • /queue | /cqueue : ᴠɪᴇᴡ ɴᴏᴡ ᴘʟᴀʏɪɴɢ &amp; ǫᴜᴇᴜᴇ.
 • /player | /cplayer : ᴏᴘᴇɴ ɪɴᴛᴇʀᴀᴄᴛɪᴠᴇ ᴘʟᴀʏᴇʀ.

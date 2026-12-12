@@ -278,7 +278,11 @@ async def stream(
                 extra=merged_extra,
             )
             schedule_quest_action(user_id, "play", user_name)
-            position = max(len(db.get(chat_id) or []) - 1, 0)
+            position = (
+                1
+                if (isinstance(extra, dict) and extra.get("insert_next") and len(db.get(chat_id) or []) > 1)
+                else max(len(db.get(chat_id) or []) - 1, 0)
+            )
             button = aq_markup(_, chat_id)
             await _safe_send_queued(
                 original_chat_id,

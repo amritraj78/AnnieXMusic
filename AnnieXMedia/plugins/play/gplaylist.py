@@ -17,7 +17,7 @@ from AnnieXMedia.core.party_sync import (
 )
 from AnnieXMedia.core.webapp_api import enqueue_track_batch
 from AnnieXMedia.misc import SUDOERS, db
-from AnnieXMedia.utils.database import get_cmode, get_lang, get_playtype
+from AnnieXMedia.utils.database import get_cmode, get_lang, get_playtype, is_maintenance
 from AnnieXMedia.utils.decorators.admins import _ensure_adminlist
 from AnnieXMedia.utils.decorators.language import language
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
@@ -107,6 +107,11 @@ async def cmd_gplaylist(_, message: Message, _lang):
     chat_id = message.chat.id
     tracks = await get_group_playlist(chat_id)
     if message.command[0].lower() == "gplay":
+        if await is_maintenance() is False:
+            if not message.from_user or message.from_user.id not in SUDOERS:
+                return await message.reply_text(f"{app.mention} is under maintenance.", parse_mode=ParseMode.HTML)
+        if message.sender_chat:
+            return await message.reply_text(_lang["general_3"])
         if not tracks:
             return await message.reply_text("ℹ️ <b>ɢʀᴏᴜᴘ ᴘʟᴀʏʟɪsᴛ ɪs ᴇᴍᴘᴛʏ!</b> ᴜsᴇ <code>/gadd &lt;song&gt;</code>.", parse_mode=ParseMode.HTML)
         uid = message.from_user.id if message.from_user else 0
@@ -118,7 +123,7 @@ async def cmd_gplaylist(_, message: Message, _lang):
             return await message.reply_text(f"❌ <code>{html.escape(err_ass or 'Assistant unavailable')}</code>", parse_mode=ParseMode.HTML)
         status = await message.reply_text("⏳ <b>ǫᴜᴇᴜɪɴɢ ɢʀᴏᴜᴘ sʜᴀʀᴇᴅ ᴘʟᴀʏʟɪsᴛ...</b>", parse_mode=ParseMode.HTML)
         u_mention = message.from_user.mention if message.from_user else "Member"
-        cnt, err = await enqueue_track_batch(vc_cid, uid, u_mention, tracks, max_count=10)
+        cnt, err = await enqueue_track_batch(vc_cid, uid, u_mention, tracks, max_count=10, original_chat_id=chat_id)
         if cnt == 0:
             return await status.edit_text(f"❌ <code>{html.escape(err or 'Failed')}</code>", parse_mode=ParseMode.HTML)
         return await status.edit_text(f"🤝 <b>ǫᴜᴇᴜᴇᴅ <code>{cnt}</code> ᴛʀᴀᴄᴋs ғʀᴏᴍ ɢʀᴏᴜᴘ sʜᴀʀᴇᴅ ᴘʟᴀʏʟɪsᴛ!</b>", parse_mode=ParseMode.HTML)
@@ -174,7 +179,9 @@ async def cb_gplaylist(_, callback: CallbackQuery):
     ok_ass, err_ass = await ensure_assistant_in_chat(vc_cid)
     if not ok_ass:
         return await callback.message.reply_text(f"❌ <code>{html.escape(err_ass or 'Assistant unavailable')}</code>", parse_mode=ParseMode.HTML)
-    cnt, err = await enqueue_track_batch(vc_cid, uid, callback.from_user.mention, play_list, max_count=10)
+    cnt, err = await enqueue_track_batch(
+        vc_cid, uid, callback.from_user.mention, play_list, max_count=10, original_chat_id=chat_id
+    )
     if cnt > 0:
         await callback.message.reply_text(f"🤝 <b>ǫᴜᴇᴜᴇᴅ <code>{cnt}</code> ᴛʀᴀᴄᴋs ғʀᴏᴍ ɢʀᴏᴜᴘ ᴘʟᴀʏʟɪsᴛ!</b>", parse_mode=ParseMode.HTML)
     else:

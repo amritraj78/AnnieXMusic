@@ -8,7 +8,7 @@ from AnnieXMedia.utils.database import is_on_off
 from config import LOGGER_ID
 
 
-async def play_logs(message, streamtype, query: str = None):
+async def play_logs(message, streamtype, query: str = None, actor=None):
     if await is_on_off(2):
         if query is None:
             try:
@@ -16,19 +16,20 @@ async def play_logs(message, streamtype, query: str = None):
             except Exception:
                 query = "—"
 
+        sender = actor or message.from_user
         user_id = (
-            message.from_user.id
-            if message.from_user
+            sender.id
+            if sender
             else (message.sender_chat.id if message.sender_chat else 0)
         )
         user_mention = (
-            message.from_user.mention
-            if message.from_user
+            sender.mention
+            if sender
             else (html.escape(message.sender_chat.title or "Anonymous") if message.sender_chat else "Anonymous")
         )
         user_username = (
-            f"@{html.escape(message.from_user.username)}"
-            if message.from_user and message.from_user.username
+            f"@{html.escape(sender.username)}"
+            if sender and sender.username
             else "N/A"
         )
         chat_title = html.escape(message.chat.title or "Private")

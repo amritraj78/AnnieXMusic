@@ -54,20 +54,29 @@ from AnnieXMedia.utils.database import (
     group_assistant,
     is_247,
     is_active_chat,
+    is_autodj,
     is_autolevel,
+    is_autolyrics,
     is_autoplay,
     is_autotrim,
     is_banned_user,
     is_clean_mode,
+    is_clean_player,
     is_gbanned_user,
     is_maintenance,
     is_music_playing,
     is_nonadmin_chat,
     is_request_mode,
-    is_autodj,
+    is_welcome_song,
     music_off,
     music_on,
+    set_all_chat_auto,
+    set_autodj,
+    set_autolyrics,
+    set_clean_mode,
+    set_clean_player,
     set_loop,
+    set_welcome_song,
 )
 from AnnieXMedia.utils.downloader import get_yt_bot_cooldown_sec, waterfall_stats
 from AnnieXMedia.utils.formatters import int_to_alpha, seconds_to_min
@@ -287,16 +296,18 @@ def _serialize_track(item: Dict[str, Any]) -> Dict[str, Any]:
         total_sec = max(int(float(item.get("seconds") or 0)), 0)
     except (TypeError, ValueError):
         total_sec = 0
+    is_mystery = bool(item.get("mystery"))
     return {
-        "title": str(item.get("title") or "Unknown"),
+        "title": "❓ Mystery Song Roulette" if is_mystery else str(item.get("title") or "Unknown"),
         "duration": str(item.get("dur") or "0:00"),
         "played": seconds_to_min(played_sec),
         "played_sec": played_sec,
         "total_sec": total_sec,
         "by": raw_by or "User",
-        "vidid": str(item.get("vidid") or ""),
+        "vidid": "" if is_mystery else str(item.get("vidid") or ""),
         "streamtype": str(item.get("streamtype") or "audio"),
         "dedication": str(item.get("dedication") or ""),
+        "mystery": is_mystery,
     }
 
 
@@ -344,6 +355,8 @@ async def _build_overview_payload_for(
                 for t in q_items[1:]
                 if isinstance(t, dict)
             )
+            from AnnieXMedia.core.reactions import get_reaction_counts
+
             sessions.append(
                 {
                     "chat_id": cid,
@@ -362,9 +375,13 @@ async def _build_overview_payload_for(
                     "autotrim": await is_autotrim(cid),
                     "autodj": await is_autodj(cid),
                     "clean_mode": await is_clean_mode(cid),
+                    "clean_player": await is_clean_player(cid),
+                    "welcome_song": await is_welcome_song(cid),
+                    "autolyrics": await is_autolyrics(cid),
                     "is_247": await is_247(cid),
                     "sleep_sec": get_sleep_remaining(cid),
                     "current": _serialize_track(q_items[0]) if q_items else None,
+                    "reactions": get_reaction_counts(cid, q_items[0]) if q_items else {},
                     "queue": [_serialize_track(t) for t in q_items[1:25]] if len(q_items) > 1 else [],
                     "queue_count": len(q_items),
                     "queue_total_sec": q_total_sec,
@@ -584,8 +601,16 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
     query = str(body.get("query") or "").strip()
     is_video = bool(body.get("video", False))
     play_next = bool(body.get("play_next", False))
+    is_secret = bool(body.get("secret", False))
     raw_ded = str(body.get("dedication") or "").strip()[:120]
-    dedication_html = html.escape(raw_ded) if raw_ded else ""
+    if is_secret:
+        dedication_html = (
+            f"🎭 Secret Admirer — <i>“{html.escape(raw_ded)}”</i>"
+            if raw_ded
+            else "🎭 Secret Confession"
+        )
+    else:
+        dedication_html = html.escape(raw_ded) if raw_ded else ""
     hint_vidid = str(body.get("vidid") or "").strip()
     hint_title = str(body.get("title") or "").strip()
 
@@ -621,7 +646,7 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
             vc_chat_id=chat_id,
             original_chat_id=chat_id,
             user_id=uid,
-            user_name=_display_name(user),
+            user_name="🎭 Secret Admirer" if is_secret else _display_name(user),
             details=details,
             streamtype="youtube",
             video=is_video,
@@ -654,7 +679,7 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
             return 502, {"error": "Failed to fetch track audio/video."}
 
         user_name = html.escape(_display_name(user))
-        user_mention = f"<a href='tg://user?id={uid}'>{user_name}</a>"
+        user_mention = "🎭 Secret Admirer" if is_secret else f"<a href='tg://user?id={uid}'>{user_name}</a>"
         language = await get_lang(chat_id)
         _ = get_string(language)
         stream_label = "video" if is_video else "audio"
@@ -783,6 +808,43 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
         target = _parse_toggle_target(body.get("value"), cur)
         cfg = await StreamController.apply_audio_settings(chat_id, trim=target)
         return 200, {"ok": True, "action": "autotrim", "enabled": bool(cfg.get("trim"))}
+
+    if action == "autolyrics":
+        cur = await is_autolyrics(chat_id)
+        target = _parse_toggle_target(body.get("value"), cur)
+        saved = await set_autolyrics(chat_id, target)
+        return 200, {"ok": True, "action": "autolyrics", "enabled": saved}
+
+    if action == "autodj":
+        cur = await is_autodj(chat_id)
+        target = _parse_toggle_target(body.get("value"), cur)
+        saved = await set_autodj(chat_id, target)
+        return 200, {"ok": True, "action": "autodj", "enabled": saved}
+
+    if action == "clean_player":
+        cur = await is_clean_player(chat_id)
+        target = _parse_toggle_target(body.get("value"), cur)
+        saved = await set_clean_player(chat_id, target)
+        return 200, {"ok": True, "action": "clean_player", "enabled": saved}
+
+    if action == "clean_mode":
+        cur = await is_clean_mode(chat_id)
+        target = _parse_toggle_target(body.get("value"), cur)
+        saved = await set_clean_mode(chat_id, target)
+        return 200, {"ok": True, "action": "clean_mode", "enabled": saved}
+
+    if action == "welcome_song":
+        cur = await is_welcome_song(chat_id)
+        target = _parse_toggle_target(body.get("value"), cur)
+        saved = await set_welcome_song(chat_id, target)
+        return 200, {"ok": True, "action": "welcome_song", "enabled": saved}
+
+    if action == "auto_all":
+        target = _parse_toggle_target(body.get("value"), False)
+        res = await set_all_chat_auto(chat_id, target)
+        if await is_active_chat(chat_id):
+            await StreamController.apply_audio_settings(chat_id, autolevel=target, trim=target)
+        return 200, {"ok": True, "action": "auto_all", "states": res}
 
     if not await is_active_chat(chat_id):
         return 404, {"error": "No active voice chat stream in that group."}
@@ -1144,9 +1206,11 @@ async def enqueue_track_batch(
     tracks: List[Dict[str, Any]],
     *,
     max_count: int = 10,
+    original_chat_id: Optional[int] = None,
 ) -> Tuple[int, Optional[str]]:
     """Shared VC batch-queuing helper for Mini App, /toptracks, and /playplaylist."""
-    _ = get_string(await get_lang(chat_id))
+    orig_cid = original_chat_id or chat_id
+    _ = get_string(await get_lang(orig_cid))
     queued_count = 0
 
     async with _play_lock_for(chat_id):
@@ -1178,7 +1242,7 @@ async def enqueue_track_batch(
             if t_dur_sec and t_dur_sec > config.DURATION_LIMIT:
                 continue
             if await is_active_chat(chat_id):
-                await put_queue(chat_id, chat_id, f"vid_{vid}", t_title, t_dur, user_mention, vid, uid, "audio")
+                await put_queue(chat_id, orig_cid, f"vid_{vid}", t_title, t_dur, user_mention, vid, uid, "audio")
                 queued_count += 1
             else:
                 try:
@@ -1189,7 +1253,7 @@ async def enqueue_track_batch(
                     continue
                 db[chat_id] = []
                 try:
-                    await StreamController.join_call(chat_id, chat_id, file_path, video=False)
+                    await StreamController.join_call(chat_id, orig_cid, file_path, video=False)
                 except Exception as exc:
                     if type(exc).__name__ != "AssistantErr":
                         report_and_heal_error(exc, source="batch_join", chat_id=chat_id)
@@ -1197,7 +1261,7 @@ async def enqueue_track_batch(
                 try:
                     await put_queue(
                         chat_id,
-                        chat_id,
+                        orig_cid,
                         file_path if direct else f"vid_{vid}",
                         t_title,
                         t_dur,
@@ -1452,6 +1516,131 @@ async def _handle_quests_get(headers: Dict[str, str]) -> Tuple[int, Dict[str, An
     return 200, {"ok": True, **(await get_user_quests(uid))}
 
 
+async def _handle_react(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    from AnnieXMedia.core.party_sync import schedule_quest_action
+    from AnnieXMedia.core.reactions import toggle_reaction
+
+    auth = _auth_user(headers)
+    if not auth:
+        return 401, {"error": "Telegram authentication required."}
+    uid = int(auth["user"]["id"])
+    if uid in BANNED_USERS or await is_banned_user(uid) or await is_gbanned_user(uid):
+        return 403, {"error": "Account banned."}
+    if not _check_rate_limit(uid, "react", 40, 60.0):
+        return 429, {"error": "Slow down reactions."}
+
+    chat_id = await _parse_target_chat(body.get("chat_id"))
+    kind = str(body.get("kind") or "").strip().lower()
+    if not chat_id or chat_id >= 0:
+        return 400, {"error": "Valid group chat ID required."}
+    is_member, _can_ctrl, _title = await _is_chat_admin(chat_id, uid)
+    if not is_member:
+        return 403, {"error": "Must be a group member to react."}
+    playing = db.get(chat_id)
+    if not playing or not isinstance(playing[0], dict) or not await is_active_chat(chat_id):
+        return 400, {"error": "No track currently playing in Voice Chat."}
+
+    res = toggle_reaction(chat_id, playing[0], uid, kind)
+    if not res.get("ok"):
+        return 400, {"error": "Invalid mood reaction."}
+    if res.get("active"):
+        schedule_quest_action(uid, "vibe", _display_name(auth["user"]))
+    return 200, res
+
+
+async def _handle_similar(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
+    from AnnieXMedia.core.party_sync import is_track_blocked_for_chat
+    from AnnieXMedia.core.prefetch import clean_song_title
+
+    ctx, err_resp = await _verify_play_access(headers, body.get("chat_id"))
+    if err_resp:
+        return err_resp
+    user, uid, chat_id = ctx
+    if not _check_rate_limit(uid, "similar", 10, 60.0):
+        return 429, {"error": "Please wait before queueing more similar tracks."}
+    playing = db.get(chat_id)
+    if not playing or not isinstance(playing[0], dict) or not await is_active_chat(chat_id):
+        return 400, {"error": "Start a song first before queueing similar vibes."}
+    if playing[0].get("mystery"):
+        return 400, {"error": "Mystery Song Roulette is active — guess first!"}
+
+    seed_title = clean_song_title(str(playing[0].get("title") or ""))
+    existing_vids = {str(it.get("vidid") or "") for it in playing if isinstance(it, dict)}
+    candidates: List[Dict[str, Any]] = []
+    try:
+        res = await asyncio.wait_for(VideosSearch(f"{seed_title} similar songs mix", limit=10).next(), timeout=10.0)
+        for item in (res or {}).get("result") or []:
+            if not isinstance(item, dict):
+                continue
+            vid = str(item.get("id") or "")
+            dur = str(item.get("duration") or "")
+            t_title = str(item.get("title") or "")
+            if not vid or not dur or vid in existing_vids:
+                continue
+            dur_s = time_to_seconds(dur)
+            if dur_s and dur_s > config.DURATION_LIMIT:
+                continue
+            if await is_track_blocked_for_chat(chat_id, t_title, dur_s):
+                continue
+            existing_vids.add(vid)
+            candidates.append({"vidid": vid, "title": t_title, "duration": dur})
+            if len(candidates) >= 3:
+                break
+    except Exception:
+        candidates = []
+
+    if not candidates:
+        return 404, {"error": "Could not find fresh similar tracks right now."}
+
+    user_mention = f"<a href='tg://user?id={uid}'>{html.escape(_display_name(user))}</a>"
+    cnt, err = await enqueue_track_batch(chat_id, uid, user_mention, candidates, max_count=3)
+    if cnt == 0:
+        return 400, {"error": err or "Could not queue similar tracks."}
+    return 200, {"ok": True, "queued_count": cnt}
+
+
+async def _handle_musicdna(query_str: str, headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
+    from AnnieXMedia.core.charts import arcade_profilesdb, group_chartsdb, user_statsdb
+    from AnnieXMedia.core.party_sync import rare_title_for_xp
+    from AnnieXMedia.plugins.tools.social_extra import classify_music_aura
+
+    auth = _auth_user(headers)
+    if not auth:
+        return 401, {"error": "Telegram authentication required."}
+    uid = int(auth["user"]["id"])
+    params = parse_qs(query_str)
+    chat_id = await _parse_target_chat((params.get("chat_id") or [""])[0])
+
+    stat_q: Dict[str, Any] = {"user_id": uid}
+    if chat_id and chat_id < 0:
+        stat_q["chat_id"] = chat_id
+    u_stat = await user_statsdb.find_one(stat_q) or {}
+    arc = await arcade_profilesdb.find_one({"user_id": uid}) or {}
+    pl_doc = await playlistsdb.find_one({"user_id": uid}) or {}
+    chart_q = {"chat_id": chat_id} if (chat_id and chat_id < 0) else {}
+    top_docs = await group_chartsdb.find(chart_q).sort("plays", -1).limit(5).to_list(length=5)
+
+    saved_titles = [str(t.get("title") or "")[:64] for t in (pl_doc.get("tracks") or []) if isinstance(t, dict)]
+    chart_titles = [str(d.get("title") or "")[:64] for d in top_docs if isinstance(d, dict)]
+    tracks_played = int(u_stat.get("tracks_played") or 0)
+    listen_min = round(float(u_stat.get("listen_sec") or 0) / 60.0, 1)
+    xp = int(arc.get("xp") or 0)
+    lvl = int(arc.get("level") or 1)
+    aura_title, aura_sub, _rgb = classify_music_aura(saved_titles[:8] + chart_titles[:5], tracks_played, xp)
+    return 200, {
+        "ok": True,
+        "aura_title": aura_title,
+        "aura_sub": aura_sub,
+        "rare_title": rare_title_for_xp(xp),
+        "level": lvl,
+        "xp": xp,
+        "tracks_played": tracks_played,
+        "listen_min": listen_min,
+        "saved_count": len(saved_titles),
+        "top_tracks": (saved_titles[:3] or chart_titles[:3]),
+    }
+
+
 async def handle_api_request(
     method: str,
     path: str,
@@ -1497,6 +1686,12 @@ async def handle_api_request(
         return await _handle_gplaylist_play(headers, body)
     if path == "/api/quests" and method == "GET":
         return await _handle_quests_get(headers)
+    if path == "/api/react" and method == "POST":
+        return await _handle_react(headers, body)
+    if path == "/api/similar" and method == "POST":
+        return await _handle_similar(headers, body)
+    if path == "/api/musicdna" and method == "GET":
+        return await _handle_musicdna(query_str, headers)
     if path == "/api/telemetry" and method == "GET":
         return await _handle_telemetry(headers)
     if path == "/api/telemetry/action" and method == "POST":

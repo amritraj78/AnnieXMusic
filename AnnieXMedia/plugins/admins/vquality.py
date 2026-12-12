@@ -8,7 +8,7 @@ from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMa
 from AnnieXMedia import app
 from AnnieXMedia.core.call import StreamController
 from AnnieXMedia.utils.database import get_cmode, get_video_quality
-from AnnieXMedia.utils.decorators import AdminRightsCheck
+from AnnieXMedia.utils.decorators import AdminActual
 from AnnieXMedia.utils.decorators.admins import ActualAdminCB
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.inline import close_markup
@@ -37,9 +37,13 @@ def _vquality_markup(chat_id: int, current: str, _) -> InlineKeyboardMarkup:
 
 @app.on_message(filters.command(["vquality", "cvquality"]) & filters.group & ~BANNED_USERS)
 @capture_err
-@AdminRightsCheck
-async def cmd_vquality(cli, message: Message, _, chat_id: int):
+@AdminActual
+async def cmd_vquality(cli, message: Message, _):
     """View or update per-group VC video resolution preset."""
+    cmd = (message.command[0] if message.command else "").lower()
+    chat_id = (await get_cmode(message.chat.id)) if cmd.startswith("c") else message.chat.id
+    if chat_id is None:
+        return await message.reply_text(_["setting_7"], reply_markup=close_markup(_))
     arg = message.command[1].strip().lower() if len(message.command or []) > 1 else ""
     if arg in ("auto", "480p", "480", "sd", "720p", "720", "hd"):
         norm = "480p" if arg in ("480p", "480", "sd") else ("720p" if arg in ("720p", "720", "hd") else "auto")

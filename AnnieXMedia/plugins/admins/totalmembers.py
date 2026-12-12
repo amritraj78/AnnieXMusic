@@ -92,19 +92,32 @@ async def members_format_callback(_, callback_query):
     chat_id = callback_query.message.chat.id
     tmp_path = None
     try:
-        tmp_path, _ = await _export_members_to_tempfile(chat_id, processing_msg, format_choice)
+        tmp_path, count = await _export_members_to_tempfile(chat_id, processing_msg, format_choice)
+        if count == 0:
+            with contextlib.suppress(Exception):
+                await processing_msg.edit_text("⚠️ Could not fetch any chat members to export.")
+            return
         file_name = "members.csv" if format_choice == "csv" else "members.txt"
         caption_text = (
             "Here is the list of chat members in CSV format."
             if format_choice == "csv"
             else "Here is the list of chat members in TXT format."
         )
-        await app.send_document(
-            chat_id,
-            document=tmp_path,
-            caption=caption_text,
-            file_name=file_name,
-        )
+        try:
+            await app.send_document(
+                chat_id,
+                document=tmp_path,
+                caption=caption_text,
+                file_name=file_name,
+            )
+        except FloodWait as fw:
+            await asyncio.sleep(min(int(getattr(fw, "value", 2) or 2), 10))
+            await app.send_document(
+                chat_id,
+                document=tmp_path,
+                caption=caption_text,
+                file_name=file_name,
+            )
     finally:
         if tmp_path and os.path.exists(tmp_path):
             with contextlib.suppress(OSError):

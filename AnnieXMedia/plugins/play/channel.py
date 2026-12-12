@@ -38,7 +38,8 @@ async def playmode_(client, message: Message, _):
             return await message.reply_text(_["cplay_2"], parse_mode=ParseMode.HTML)
     else:
         try:
-            chat = await app.get_chat(query)
+            peer_ref = int(query) if query.lstrip("-").isdigit() else query
+            chat = await app.get_chat(peer_ref)
         except Exception:
             return await message.reply_text(_["cplay_4"], parse_mode=ParseMode.HTML)
         if chat.type != ChatType.CHANNEL:

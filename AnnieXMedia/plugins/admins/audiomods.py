@@ -11,20 +11,24 @@ from AnnieXMedia import app
 from AnnieXMedia.core.call import StreamController
 from AnnieXMedia.utils.database import (
     get_blocked_words,
+    get_cmode,
     is_autodj,
     is_autolevel,
+    is_autolyrics,
     is_autotrim,
     is_clean_mode,
     is_clean_player,
     is_welcome_song,
     set_autodj,
+    set_autolyrics,
     set_blocked_words,
     set_clean_mode,
     set_clean_player,
     set_welcome_song,
 )
-from AnnieXMedia.utils.decorators import AdminRightsCheck
+from AnnieXMedia.utils.decorators import AdminActual
 from AnnieXMedia.utils.errors import capture_err
+from AnnieXMedia.utils.exceptions import AssistantErr
 from AnnieXMedia.utils.inline import close_markup
 from config import BANNED_USERS
 
@@ -71,14 +75,23 @@ async def _toggle_setting(
     )
 
 
-@app.on_message(filters.command(["autolevel", "normalize"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["autolevel", "normalize", "cautolevel"]) & filters.group & ~BANNED_USERS)
 @capture_err
-@AdminRightsCheck
-async def cmd_autolevel(cli, message: Message, _, chat_id: int):
+@AdminActual
+async def cmd_autolevel(cli, message: Message, _):
     """Toggle dynamic loudness normalization (dynaudnorm) in Voice Chat."""
+    cmd = (message.command[0] if message.command else "").lower()
+    chat_id = (await get_cmode(message.chat.id)) if cmd.startswith("c") else message.chat.id
+    if chat_id is None:
+        return await message.reply_text(_["setting_7"], reply_markup=close_markup(_))
+
     async def _set_al(cid: int, val: bool) -> bool:
-        cfg = await StreamController.apply_audio_settings(cid, autolevel=val)
-        return bool(cfg.get("autolevel"))
+        try:
+            cfg = await StreamController.apply_audio_settings(cid, autolevel=val)
+            return bool(cfg.get("autolevel"))
+        except AssistantErr as exc:
+            await message.reply_text(f"⚠️ <code>{html.escape(str(exc))}</code>", parse_mode=ParseMode.HTML)
+            return await is_autolevel(cid)
 
     await _toggle_setting(
         message,
@@ -91,14 +104,23 @@ async def cmd_autolevel(cli, message: Message, _, chat_id: int):
     )
 
 
-@app.on_message(filters.command(["autotrim", "silencetrim"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["autotrim", "silencetrim", "cautotrim"]) & filters.group & ~BANNED_USERS)
 @capture_err
-@AdminRightsCheck
-async def cmd_autotrim(cli, message: Message, _, chat_id: int):
+@AdminActual
+async def cmd_autotrim(cli, message: Message, _):
     """Toggle leading silence trimming in Voice Chat playback."""
+    cmd = (message.command[0] if message.command else "").lower()
+    chat_id = (await get_cmode(message.chat.id)) if cmd.startswith("c") else message.chat.id
+    if chat_id is None:
+        return await message.reply_text(_["setting_7"], reply_markup=close_markup(_))
+
     async def _set_tr(cid: int, val: bool) -> bool:
-        cfg = await StreamController.apply_audio_settings(cid, trim=val)
-        return bool(cfg.get("trim"))
+        try:
+            cfg = await StreamController.apply_audio_settings(cid, trim=val)
+            return bool(cfg.get("trim"))
+        except AssistantErr as exc:
+            await message.reply_text(f"⚠️ <code>{html.escape(str(exc))}</code>", parse_mode=ParseMode.HTML)
+            return await is_autotrim(cid)
 
     await _toggle_setting(
         message,
@@ -113,15 +135,15 @@ async def cmd_autotrim(cli, message: Message, _, chat_id: int):
 
 @app.on_message(filters.command(["autodj", "djvoice"]) & filters.group & ~BANNED_USERS)
 @capture_err
-@AdminRightsCheck
-async def cmd_autodj(cli, message: Message, _, chat_id: int):
+@AdminActual
+async def cmd_autodj(cli, message: Message, _):
     """Toggle AI DJ voice intro transitions every 3 tracks."""
     await _toggle_setting(
         message,
         message.chat.id,
         _,
         title="ᴀɪ ᴅᴊ ᴠᴏɪᴄᴇ ʜᴏsᴛ",
-        desc="ᴀɴɴᴏᴜɴᴄᴇs ᴜᴘᴄᴏᴍɪɴɢ ʜɪᴛs ᴡɪᴛʜ ᴅᴊ ᴠᴏɪᴄᴇ ᴄʟɪᴘs.",
+        desc="ᴀɴɴᴏᴜɴᴄᴇs ᴜᴘᴄᴏᴍɪɢ ʜɪᴛs ᴡɪᴛʜ ᴅᴊ ᴠᴏɪᴄᴇ ᴄʟɪᴘs.",
         getter=is_autodj,
         setter=set_autodj,
     )
@@ -129,8 +151,8 @@ async def cmd_autodj(cli, message: Message, _, chat_id: int):
 
 @app.on_message(filters.command(["cleanmode", "cleanfilter"]) & filters.group & ~BANNED_USERS)
 @capture_err
-@AdminRightsCheck
-async def cmd_cleanmode(cli, message: Message, _, chat_id: int):
+@AdminActual
+async def cmd_cleanmode(cli, message: Message, _):
     """Toggle spam/earrape/long-loop song filtering."""
     await _toggle_setting(
         message,
@@ -145,8 +167,8 @@ async def cmd_cleanmode(cli, message: Message, _, chat_id: int):
 
 @app.on_message(filters.command(["welcomesong", "welcomevc"]) & filters.group & ~BANNED_USERS)
 @capture_err
-@AdminRightsCheck
-async def cmd_welcomesong(cli, message: Message, _, chat_id: int):
+@AdminActual
+async def cmd_welcomesong(cli, message: Message, _):
     """Toggle VC lounge welcome shoutout when new members join."""
     await _toggle_setting(
         message,
@@ -161,8 +183,8 @@ async def cmd_welcomesong(cli, message: Message, _, chat_id: int):
 
 @app.on_message(filters.command(["cleanplayer", "singlecard"]) & filters.group & ~BANNED_USERS)
 @capture_err
-@AdminRightsCheck
-async def cmd_cleanplayer(cli, message: Message, _, chat_id: int):
+@AdminActual
+async def cmd_cleanplayer(cli, message: Message, _):
     """Toggle auto-deleting previous Now Playing cards to keep group chat clean."""
     await _toggle_setting(
         message,
@@ -175,10 +197,30 @@ async def cmd_cleanplayer(cli, message: Message, _, chat_id: int):
     )
 
 
+@app.on_message(filters.command(["autolyrics", "cautolyrics"]) & filters.group & ~BANNED_USERS)
+@capture_err
+@AdminActual
+async def cmd_autolyrics(cli, message: Message, _):
+    """Toggle automatic synced live lyrics ticker when tracks play in VC."""
+    cmd = (message.command[0] if message.command else "").lower()
+    target_cid = (await get_cmode(message.chat.id)) if cmd.startswith("c") else message.chat.id
+    if target_cid is None:
+        return await message.reply_text(_["setting_7"], reply_markup=close_markup(_))
+    await _toggle_setting(
+        message,
+        target_cid,
+        _,
+        title="ᴀᴜᴛᴏ ʟɪᴠᴇ sʏɴᴄᴇᴅ ʟʏʀɪᴄs",
+        desc="ᴀᴜᴛᴏᴍᴀᴛɪᴄᴀʟʟʏ sʜᴏᴡs ᴛɪᴍᴇ-sʏɴᴄᴇᴅ ʟʏʀɪᴄs ᴡʜᴇɴ ᴠᴄ sᴏɴɢs sᴛᴀʀᴛ.",
+        getter=is_autolyrics,
+        setter=set_autolyrics,
+    )
+
+
 @app.on_message(filters.command(["blockword", "blockartist", "unblockword"]) & filters.group & ~BANNED_USERS)
 @capture_err
-@AdminRightsCheck
-async def cmd_blockword(cli, message: Message, _, chat_id: int):
+@AdminActual
+async def cmd_blockword(cli, message: Message, _):
     """Manage per-group blocked song keywords or artist names."""
     orig_cid = message.chat.id
     cmd = message.command[0].lower()

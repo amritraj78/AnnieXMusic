@@ -3,6 +3,8 @@ import hashlib
 import time
 from pyrogram.types import InlineKeyboardButton
 import config
+from AnnieXMedia.core.reactions import REACTION_SPECS, get_reaction_counts
+from AnnieXMedia.misc import db
 from AnnieXMedia.utils.formatters import time_to_seconds
 
 LAST_UPDATE_TIME = {}
@@ -81,6 +83,19 @@ def generate_progress_bar(played_sec, duration_sec):
     return "▰" * filled + "▱" * (bar_length - filled)
 
 
+def _reaction_row(chat_id: int) -> list:
+    cur_list = db.get(chat_id) or []
+    cur_track = cur_list[0] if cur_list and isinstance(cur_list[0], dict) else None
+    counts = get_reaction_counts(chat_id, cur_track)
+    return [
+        InlineKeyboardButton(
+            text=f"{emoji} {counts.get(kind, 0)}" if counts.get(kind, 0) > 0 else emoji,
+            callback_data=f"track_react|{chat_id}|{kind}",
+        )
+        for kind, emoji, _label in REACTION_SPECS
+    ]
+
+
 def control_buttons(_, chat_id):
     return [
         [
@@ -100,6 +115,7 @@ def control_buttons(_, chat_id):
             InlineKeyboardButton(text="❤️ ᴠɪʙᴇ", callback_data=f"track_vibe|{chat_id}"),
             InlineKeyboardButton(text="📊 ᴛᴏᴘ ʜɪᴛs", callback_data=f"track_top|{chat_id}"),
         ],
+        _reaction_row(chat_id),
     ]
 
 

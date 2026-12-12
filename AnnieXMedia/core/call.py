@@ -110,6 +110,10 @@ AUDIO_FX_FILTERS = {
     "8d": "apulsator=hz=0.125",
     "lofi": "lowpass=f=3400,aecho=0.8:0.75:35:0.25",
     "vocal": "highpass=f=120,equalizer=f=2800:t=q:w=1.2:g=5,acompressor=threshold=-14dB:ratio=2.5",
+    "karaoke": "pan=stereo|c0=c0-c1|c1=c1-c0",
+    "concert": "aecho=0.8:0.88:60:0.4,equalizer=f=90:t=q:w=1:g=4,equalizer=f=12000:t=q:w=1:g=3",
+    "chipmunk": "asetrate=44100*1.35,aresample=44100,atempo=0.92",
+    "vaporwave": "asetrate=44100*0.75,aresample=44100,lowpass=f=3200",
     "slowed": "asetrate=44100*0.85,aresample=44100,aecho=0.8:0.88:55:0.35",
     "nightcore": "asetrate=44100*1.18,aresample=44100",
 }
@@ -254,7 +258,7 @@ async def send_now_playing_card(
     if not isinstance(track, dict):
         return None
     bot_user = bot_username or getattr(app, "username", None) or config.BOT_USERNAME
-    raw_title = str(track.get("title") or "Unknown").title()
+    raw_title = "❓ Mystery Song Roulette" if track.get("mystery") else str(track.get("title") or "Unknown").title()
     safe_title = html.escape(raw_title[:23] if short_title else raw_title[:60])
     user = sanitize_telegram_user_html(track.get("by"))
     queued = str(track.get("file") or "")
@@ -316,6 +320,13 @@ async def send_now_playing_card(
             from AnnieXMedia.core.party_sync import register_and_clean_previous_card
 
             spawn_task(register_and_clean_previous_card(target_chat_id, run), name=f"clean_np_{target_chat_id}")
+        with contextlib.suppress(Exception):
+            from AnnieXMedia.plugins.tools.livecaption import start_auto_live_caption_if_enabled
+
+            spawn_task(
+                start_auto_live_caption_if_enabled(target_chat_id, chat_key, track),
+                name=f"autolrc_{chat_key}",
+            )
     return run
 
 
@@ -375,6 +386,14 @@ async def _clear_(chat_id: int) -> None:
     mute.pop(chat_id, None)
     chat_audio_fx.pop(chat_id, None)
     clear_sleep_timer(chat_id)
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.core.reactions import clear_chat_reactions
+
+        clear_chat_reactions(chat_id)
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.plugins.tools.livecaption import stop_live_caption
+
+        stop_live_caption(chat_id)
     await music_off(chat_id)
     await remove_active_video_chat(chat_id)
     await remove_active_chat(chat_id)
@@ -694,6 +713,10 @@ class Call:
             assistant = await group_assistant(self, chat_id)
             if assistant is None:
                 return
+            if chat_id not in chat_video_quality:
+                await sync_chat_video_quality(chat_id)
+            if chat_id not in chat_audio_flags:
+                await sync_chat_audio_flags(chat_id)
             self._mark_transition(chat_id)
             stream = dynamic_media_stream(path=link, video=bool(video), chat_id=chat_id)
             await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)

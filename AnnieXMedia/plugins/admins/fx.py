@@ -19,6 +19,7 @@ from AnnieXMedia.utils.database import (
 )
 from AnnieXMedia.utils.decorators.language import language
 from AnnieXMedia.utils.errors import capture_err
+from AnnieXMedia.utils.exceptions import AssistantErr
 from AnnieXMedia.utils.inline import close_markup
 from config import BANNED_USERS
 
@@ -28,6 +29,10 @@ _FX_LABELS = {
     "8d": "🎧 8D Spatial Surround",
     "lofi": "🎸 Lofi Warm Vinyl",
     "vocal": "🎤 Crystal Vocal Boost",
+    "karaoke": "🎙️ Karaoke (Instrumental)",
+    "concert": "🏟️ Concert Hall 3D",
+    "chipmunk": "🐿️ Chipmunk Pitch",
+    "vaporwave": "🌆 Vaporwave Chill",
     "slowed": "🌙 Slowed + Reverb",
     "nightcore": "⚡ Nightcore Energy",
 }
@@ -40,6 +45,11 @@ _FX_LABELS = {
             "8d",
             "lofi",
             "vocal",
+            "karaoke",
+            "vocaloff",
+            "concert",
+            "chipmunk",
+            "vaporwave",
             "slowed",
             "nightcore",
             "normal",
@@ -48,6 +58,10 @@ _FX_LABELS = {
             "c8d",
             "clofi",
             "cvocal",
+            "ckaraoke",
+            "cconcert",
+            "cchipmunk",
+            "cvaporwave",
             "cslowed",
             "cnightcore",
             "cnormal",
@@ -61,9 +75,14 @@ _FX_LABELS = {
 async def cmd_audio_fx(_, message: Message, _lang, chat_id: int):
     """Apply real-time FFmpeg DSP audio filter presets on the active Voice Chat."""
     cmd = (message.command[0] if message.command else "normal").lower()
-    if cmd.startswith("c") and cmd[1:] in AUDIO_FX_FILTERS:
+    if cmd.startswith("c") and cmd != "concert" and cmd != "chipmunk" and cmd[1:] in AUDIO_FX_FILTERS:
         cmd = cmd[1:]
-    preset = "normal" if cmd == "resetfx" else cmd
+    if cmd == "vocaloff":
+        preset = "karaoke"
+    elif cmd == "resetfx":
+        preset = "normal"
+    else:
+        preset = cmd
     if preset not in AUDIO_FX_FILTERS:
         preset = "normal"
 
@@ -84,6 +103,11 @@ async def cmd_audio_fx(_, message: Message, _lang, chat_id: int):
             f"• <b>By:</b> {who}",
             parse_mode=ParseMode.HTML,
             reply_markup=close_markup(_lang),
+        )
+    except AssistantErr as exc:
+        await status.edit_text(
+            f"⚠️ <code>{html.escape(str(exc))}</code>",
+            parse_mode=ParseMode.HTML,
         )
     except Exception as exc:
         await status.edit_text(
@@ -136,6 +160,11 @@ async def cmd_volume(_, message: Message, _lang, chat_id: int):
             parse_mode=ParseMode.HTML,
             reply_markup=close_markup(_lang),
         )
+    except AssistantErr as exc:
+        await message.reply_text(
+            f"⚠️ <code>{html.escape(str(exc))}</code>",
+            parse_mode=ParseMode.HTML,
+        )
     except Exception as exc:
         await message.reply_text(
             f"❌ Volume update failed: <code>{type(exc).__name__}</code>",
@@ -144,7 +173,7 @@ async def cmd_volume(_, message: Message, _lang, chat_id: int):
 
 
 @app.on_message(
-    filters.command(["sleeptimer", "stimer", "autostop"])
+    filters.command(["sleeptimer", "stimer", "autostop", "csleeptimer", "cstimer", "cautostop"])
     & filters.group
     & ~BANNED_USERS
 )

@@ -13,7 +13,7 @@ from AnnieXMedia.core.call import (
 )
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils import AdminRightsCheck, seconds_to_min
-from AnnieXMedia.utils.database import is_music_playing
+from AnnieXMedia.utils.database import is_music_playing, music_on
 from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.inline import close_markup
 from config import BANNED_USERS
@@ -67,7 +67,7 @@ async def seek_comm(cli, message: Message, _, chat_id):
         file_path = check
     elif "vid_" in file_path:
         is_vid = str(playing[0].get("streamtype") or "") == "video"
-        file_path, direct, _ = await resolve_track_source(
+        file_path, direct, _is_live = await resolve_track_source(
             playing[0], is_video=is_vid, prefer_download=True
         )
         if not file_path:
@@ -84,6 +84,8 @@ async def seek_comm(cli, message: Message, _, chat_id):
         )
     except Exception:
         return await mystic.edit_text(_["admin_26"], reply_markup=close_markup(_))
+    if not await is_music_playing(chat_id):
+        await music_on(chat_id)
     if db.get(chat_id) and isinstance(db[chat_id][0], dict):
         if message.command[0].lower().endswith("back"):
             db[chat_id][0]["played"] = max(0, duration_played - duration_to_skip)

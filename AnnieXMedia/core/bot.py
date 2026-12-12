@@ -31,6 +31,14 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("voteskip", "Vote to skip active VC track"),
     BotCommand("stop", "Stop playback and leave voice chat"),
     BotCommand("dedicate", "Dedicate a song to a group member"),
+    BotCommand("confess", "Send an anonymous song confession"),
+    BotCommand("roulette", "Play Mystery Song Roulette for XP"),
+    BotCommand("save", "Bookmark current VC track to library"),
+    BotCommand("favs", "Browse your bookmarked songs"),
+    BotCommand("similar", "Queue songs similar to active track"),
+    BotCommand("musicdna", "Generate visual Music DNA & Aura card"),
+    BotCommand("livecaption", "Live synced lyrics ticker in chat"),
+    BotCommand("clip", "Cut 5-30s MP3 ringtone clip from VC"),
     BotCommand("radio", "Start a curated Vibe Radio station"),
     BotCommand("gadd", "Add song to group shared playlist"),
     BotCommand("gplaylist", "Browse group shared playlist"),
@@ -62,6 +70,10 @@ _DEFAULT_BOT_COMMANDS = [
     BotCommand("8d", "Enable 8D surround audio FX"),
     BotCommand("lofi", "Enable warm Lofi vinyl audio FX"),
     BotCommand("vocal", "Enable crystal vocal boost audio FX"),
+    BotCommand("karaoke", "Instrumental vocal-remover karaoke FX"),
+    BotCommand("concert", "Enable 3D concert hall reverb FX"),
+    BotCommand("chipmunk", "Enable playful chipmunk pitch FX"),
+    BotCommand("vaporwave", "Enable chilled vaporwave FX"),
     BotCommand("slowed", "Enable slowed and reverb audio FX"),
     BotCommand("nightcore", "Enable nightcore audio FX"),
     BotCommand("sleeptimer", "Auto stop VC after set minutes"),
@@ -91,6 +103,10 @@ _ADMIN_BOT_COMMANDS = [
     c for c in _DEFAULT_BOT_COMMANDS
 ] + [
     BotCommand("vquality", "Set VC video resolution 480p or 720p"),
+    BotCommand("playnext", "Insert a song at #1 Up Next in queue"),
+    BotCommand("remove", "Remove an upcoming track from queue"),
+    BotCommand("move", "Reorder queued tracks in VC"),
+    BotCommand("jump", "Jump straight to queued track #N"),
     BotCommand("fairqueue", "Limit upcoming tracks per member"),
     BotCommand("requestmode", "Require admin approval for song requests"),
     BotCommand("autolevel", "Balance VC loudness automatically"),
@@ -103,6 +119,7 @@ _ADMIN_BOT_COMMANDS = [
 ]
 
 _OWNER_BOT_COMMANDS = _DEFAULT_BOT_COMMANDS + [
+    BotCommand("auto", "Owner Auto-Pilot panel & complete command list"),
     BotCommand("storage", "View RAM, Disk, MongoDB & backup status"),
     BotCommand("backup", "Export MongoDB & offload tracks to group"),
     BotCommand("restore", "Verify or restore Telegram group backup"),

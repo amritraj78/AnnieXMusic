@@ -159,7 +159,7 @@ def PlayWrapper(command):
             else:
                 video = True if len(cmd_name) > 1 and cmd_name[1] == "v" else None
 
-        if cmd_name[-1] == "e":
+        if cmd_name.endswith("force"):
             if not await is_active_chat(chat_id):
                 return await message.reply_text(_["play_16"])
             fplay = True

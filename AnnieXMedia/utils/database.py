@@ -63,6 +63,7 @@ blockedwords_cache = {}
 autodj_cache = {}
 welcomesong_cache = {}
 cleanplay_cache = {}
+autolyrics_cache = {}
 _autoupdate_cache = None
 _AUTOUPDATE_KEY = "autoupdate_flag"
 _autoend_cache: Optional[bool] = None
@@ -285,15 +286,17 @@ async def set_upvotes(chat_id: int, mode: int):
 
 
 async def is_autoend() -> bool:
+    """Return True if automatic idle empty-VC termination is enabled (defaults ON)."""
     global _autoend_cache
     if _autoend_cache is not None:
         return bool(_autoend_cache)
     try:
-        user = await autoenddb.find_one({"chat_id": 1234})
-        _autoend_cache = bool(user)
+        doc = await autoenddb.find_one({"chat_id": 1234})
+        val = True if doc is None else bool(doc.get("enabled", True))
+        _autoend_cache = val
     except Exception as exc:
         _db_heal(exc, "is_autoend")
-        return False
+        return True
     return bool(_autoend_cache)
 
 
@@ -302,7 +305,7 @@ async def autoend_on():
     _autoend_cache = True
     try:
         await autoenddb.update_one(
-            {"chat_id": 1234}, {"$set": {"chat_id": 1234}}, upsert=True
+            {"chat_id": 1234}, {"$set": {"chat_id": 1234, "enabled": True}}, upsert=True
         )
     except Exception as exc:
         _db_heal(exc, "autoend_on")
@@ -312,7 +315,9 @@ async def autoend_off():
     global _autoend_cache
     _autoend_cache = False
     try:
-        await autoenddb.delete_many({"chat_id": 1234})
+        await autoenddb.update_one(
+            {"chat_id": 1234}, {"$set": {"chat_id": 1234, "enabled": False}}, upsert=True
+        )
     except Exception as exc:
         _db_heal(exc, "autoend_off")
 
@@ -512,7 +517,7 @@ async def set_request_mode(chat_id: int, enabled: bool) -> bool:
 
 async def is_autolevel(chat_id: int) -> bool:
     """Return True if dynamic audio loudness normalization (dynaudnorm) is enabled."""
-    return bool(await _get_chat_pref(chat_id, autolevel_cache, "autolevel", False))
+    return bool(await _get_chat_pref(chat_id, autolevel_cache, "autolevel", True))
 
 
 async def set_autolevel(chat_id: int, enabled: bool) -> bool:
@@ -523,7 +528,7 @@ async def set_autolevel(chat_id: int, enabled: bool) -> bool:
 
 async def is_autotrim(chat_id: int) -> bool:
     """Return True if leading silence trimming (silenceremove) is enabled."""
-    return bool(await _get_chat_pref(chat_id, autotrim_cache, "autotrim", False))
+    return bool(await _get_chat_pref(chat_id, autotrim_cache, "autotrim", True))
 
 
 async def set_autotrim(chat_id: int, enabled: bool) -> bool:
@@ -534,7 +539,7 @@ async def set_autotrim(chat_id: int, enabled: bool) -> bool:
 
 async def is_clean_mode(chat_id: int) -> bool:
     """Return True if clean content/spam track filter is enabled."""
-    return bool(await _get_chat_pref(chat_id, cleanmode_cache, "clean_mode", False))
+    return bool(await _get_chat_pref(chat_id, cleanmode_cache, "clean_mode", True))
 
 
 async def set_clean_mode(chat_id: int, enabled: bool) -> bool:
@@ -558,7 +563,7 @@ async def set_blocked_words(chat_id: int, words: list[str]) -> list[str]:
 
 async def is_autodj(chat_id: int) -> bool:
     """Return True if AI DJ voice intro transitions are enabled."""
-    return bool(await _get_chat_pref(chat_id, autodj_cache, "autodj", False))
+    return bool(await _get_chat_pref(chat_id, autodj_cache, "autodj", True))
 
 
 async def set_autodj(chat_id: int, enabled: bool) -> bool:
@@ -569,7 +574,7 @@ async def set_autodj(chat_id: int, enabled: bool) -> bool:
 
 async def is_welcome_song(chat_id: int) -> bool:
     """Return True if member join VC welcome audio shoutout is enabled."""
-    return bool(await _get_chat_pref(chat_id, welcomesong_cache, "welcome_song", False))
+    return bool(await _get_chat_pref(chat_id, welcomesong_cache, "welcome_song", True))
 
 
 async def set_welcome_song(chat_id: int, enabled: bool) -> bool:
@@ -580,13 +585,98 @@ async def set_welcome_song(chat_id: int, enabled: bool) -> bool:
 
 async def is_clean_player(chat_id: int) -> bool:
     """Return True if old Now Playing cards are automatically cleaned when tracks change."""
-    return bool(await _get_chat_pref(chat_id, cleanplay_cache, "clean_player", False))
+    return bool(await _get_chat_pref(chat_id, cleanplay_cache, "clean_player", True))
 
 
 async def set_clean_player(chat_id: int, enabled: bool) -> bool:
     val = bool(enabled)
     await _set_chat_pref(chat_id, cleanplay_cache, "clean_player", val)
     return val
+
+
+async def is_autolyrics(chat_id: int) -> bool:
+    """Return True if synced live lyrics ticker starts automatically on VC songs."""
+    return bool(await _get_chat_pref(chat_id, autolyrics_cache, "autolyrics", True))
+
+
+async def set_autolyrics(chat_id: int, enabled: bool) -> bool:
+    val = bool(enabled)
+    await _set_chat_pref(chat_id, autolyrics_cache, "autolyrics", val)
+    return val
+
+
+async def set_all_chat_auto(chat_id: int, enabled: bool) -> dict[str, bool]:
+    """Enable or disable all per-chat automatic features in one atomic update."""
+    val = bool(enabled)
+    fields = {
+        "autolevel": val,
+        "autotrim": val,
+        "clean_mode": val,
+        "clean_player": val,
+        "welcome_song": val,
+        "autodj": val,
+        "autolyrics": val,
+    }
+    if val:
+        await autoplay_on(chat_id)
+    else:
+        await autoplay_off(chat_id)
+    for cache, key in (
+        (autolevel_cache, "autolevel"),
+        (autotrim_cache, "autotrim"),
+        (cleanmode_cache, "clean_mode"),
+        (cleanplay_cache, "clean_player"),
+        (welcomesong_cache, "welcome_song"),
+        (autodj_cache, "autodj"),
+        (autolyrics_cache, "autolyrics"),
+    ):
+        if len(cache) > 2048:
+            cache.clear()
+        cache[chat_id] = val
+    try:
+        await chatprefsdb.update_one(
+            {"chat_id": chat_id}, {"$set": fields}, upsert=True
+        )
+    except Exception as exc:
+        _db_heal(exc, "set_all_chat_auto")
+    return {"autoplay": val, **fields}
+
+
+async def enable_all_existing_chats_auto() -> int:
+    """Flip all automatic defaults ON across all existing chat preference documents."""
+    fields = {
+        "autolevel": True,
+        "autotrim": True,
+        "clean_mode": True,
+        "clean_player": True,
+        "welcome_song": True,
+        "autodj": True,
+        "autolyrics": True,
+        "vquality": "auto",
+    }
+    for cache in (
+        autoplay,
+        autolevel_cache,
+        autotrim_cache,
+        cleanmode_cache,
+        cleanplay_cache,
+        welcomesong_cache,
+        autodj_cache,
+        autolyrics_cache,
+    ):
+        for k in list(cache.keys()):
+            cache[k] = True
+    vquality_cache.clear()
+    await autoend_on()
+    modified = 0
+    try:
+        res1 = await chatprefsdb.update_many({}, {"$set": fields})
+        modified += int(getattr(res1, "modified_count", 0) or 0)
+        res2 = await autoplaydb.update_many({}, {"$set": {"enabled": True}})
+        modified += int(getattr(res2, "modified_count", 0) or 0)
+    except Exception as exc:
+        _db_heal(exc, "enable_all_existing_chats_auto")
+    return modified
 
 
 async def get_loop(chat_id: int) -> int:

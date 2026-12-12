@@ -4,7 +4,7 @@ import html
 import random
 import time
 from urllib.parse import quote
-from pyrogram import StopPropagation, filters
+from pyrogram import filters
 from pyrogram.enums import ChatType, ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Message, WebAppInfo
 from youtubesearchpython.aio import VideosSearch
@@ -28,6 +28,7 @@ from AnnieXMedia.utils.database import (
     is_on_off,
 )
 from AnnieXMedia.utils.decorators.language import LanguageStart
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.formatters import get_readable_time
 from AnnieXMedia.utils.inline.start import private_panel, start_panel
 from AnnieXMedia.utils.inline.help import first_page
@@ -44,6 +45,7 @@ async def delete_sticker_after_delay(message: Message, delay: int) -> None:
 
 
 @app.on_message(filters.command(["start"]) & filters.private & ~BANNED_USERS)
+@capture_err
 @LanguageStart
 async def start_pm(client, message: Message, _):
     if message.from_user:
@@ -64,7 +66,8 @@ async def start_pm(client, message: Message, _):
                 return await message.reply_text("ᴍɪɴɪ ᴀᴘᴘ ᴜʀʟ ɪs ɴᴏᴛ ᴄᴏɴғɪɢᴜʀᴇᴅ ᴏᴠᴇʀ ʜᴛᴛᴘs.")
             from AnnieXMedia.plugins.tools.webapp import build_private_webapp_markup
             return await message.reply_text(
-                "🎵 **ᴀɴɴɪᴇxᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ**\n\nᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴏᴘᴇɴ ᴛʜᴇ ᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ & ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ!",
+                "🎵 <b>ᴀɴɴɪᴇxᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ</b>\n\nᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴏᴘᴇɴ ᴛʜᴇ ᴍᴜsɪᴄ ᴍɪɴɪ ᴀᴘᴘ &amp; ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ!",
+                parse_mode=ParseMode.HTML,
                 reply_markup=build_private_webapp_markup(),
             )
 
@@ -73,7 +76,8 @@ async def start_pm(client, message: Message, _):
                 return await message.reply_text("ᴍɪɴɪ ᴀᴘᴘ ᴜʀʟ ɪs ɴᴏᴛ ᴄᴏɴғɪɢᴜʀᴇᴅ ᴏᴠᴇʀ ʜᴛᴛᴘs.")
             from AnnieXMedia.plugins.tools.webapp import build_private_arcade_markup
             return await message.reply_text(
-                "🕹️ **ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ (13 ɢᴀᴍᴇs)**\n\nᴄʜᴏᴏsᴇ ᴀ ɢᴀᴍᴇ ʙᴇʟᴏᴡ ᴛᴏ ᴘʟᴀʏ ᴀɴᴅ sᴇᴛ ʜɪɢʜ sᴄᴏʀᴇs!",
+                "🕹️ <b>ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ (13 ɢᴀᴍᴇs)</b>\n\nᴄʜᴏᴏsᴇ ᴀ ɢᴀᴍᴇ ʙᴇʟᴏᴡ ᴛᴏ ᴘʟᴀʏ ᴀɴᴅ sᴇᴛ ʜɪɢʜ sᴄᴏʀᴇs!",
+                parse_mode=ParseMode.HTML,
                 reply_markup=build_private_arcade_markup(),
             )
 
@@ -130,7 +134,7 @@ async def start_pm(client, message: Message, _):
         if name.startswith("sud"):
             await sudoers_list(client=client, message=message)
             if await is_on_off(2) and message.from_user:
-                username = f"@{message.from_user.username}" if message.from_user.username else "(none)"
+                username = f"@{html.escape(message.from_user.username)}" if message.from_user.username else "(none)"
                 try:
                     await app.send_message(
                         chat_id=config.LOGGER_ID,
@@ -139,6 +143,7 @@ async def start_pm(client, message: Message, _):
                             f"<b>ᴜsᴇʀ ɪᴅ :</b> <code>{message.from_user.id}</code>\n"
                             f"<b>ᴜsᴇʀɴᴀᴍᴇ :</b> {username}"
                         ),
+                        parse_mode=ParseMode.HTML,
                     )
                 except Exception:
                     pass
@@ -176,11 +181,6 @@ async def start_pm(client, message: Message, _):
                 )
 
                 try:
-                    await m.delete()
-                except Exception:
-                    pass
-
-                try:
                     await app.send_photo(
                         chat_id=message.chat.id,
                         photo=thumbnail or HELP_IMG_URL,
@@ -197,8 +197,13 @@ async def start_pm(client, message: Message, _):
                         link_preview_options=LinkPreviewOptions(is_disabled=True),
                     )
 
+                try:
+                    await m.delete()
+                except Exception:
+                    pass
+
                 if await is_on_off(2) and message.from_user:
-                    username = f"@{message.from_user.username}" if message.from_user.username else "(none)"
+                    username = f"@{html.escape(message.from_user.username)}" if message.from_user.username else "(none)"
                     try:
                         await app.send_message(
                             chat_id=config.LOGGER_ID,
@@ -207,11 +212,16 @@ async def start_pm(client, message: Message, _):
                                 f"<b>ᴜsᴇʀ ɪᴅ :</b> <code>{message.from_user.id}</code>\n"
                                 f"<b>ᴜsᴇʀɴᴀᴍᴇ :</b> {username}"
                             ),
+                            parse_mode=ParseMode.HTML,
                         )
                     except Exception:
                         pass
             except Exception as e:
-                await m.edit_text(f"Error: {html.escape(str(e))}")
+                err_txt = f"Error: {html.escape(str(e))}"
+                try:
+                    await m.edit_text(err_txt, parse_mode=ParseMode.HTML)
+                except Exception:
+                    await message.reply_text(err_txt, parse_mode=ParseMode.HTML)
             return
 
     out = private_panel(_)
@@ -269,6 +279,7 @@ async def start_pm(client, message: Message, _):
 
 
 @app.on_message(filters.command(["start"]) & filters.group & ~BANNED_USERS)
+@capture_err
 @LanguageStart
 async def start_gp(client, message: Message, _):
     out = start_panel(_)
@@ -347,7 +358,6 @@ async def welcome(client, message: Message):
                     except Exception:
                         pass
                 await add_served_chat(message.chat.id)
-                await message.stop_propagation()
             elif not getattr(member, "is_bot", False):
                 from AnnieXMedia.core.party_sync import trigger_welcome_shoutout
 
@@ -356,7 +366,5 @@ async def welcome(client, message: Message):
                     name=f"welsong_{message.chat.id}",
                 )
 
-        except StopPropagation:
-            raise
         except Exception as ex:
             LOGGER(__name__).debug(f"welcome error: {ex}")

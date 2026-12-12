@@ -124,6 +124,20 @@ async def play_command(
 
             try:
                 internal_type = "telegram"
+                if not fplay:
+                    req_id = await maybe_submit_dj_request(
+                        vc_chat_id=chat_id,
+                        original_chat_id=message.chat.id,
+                        user_id=user_id,
+                        user_name=user_name,
+                        details=details,
+                        streamtype=internal_type,
+                    )
+                    if req_id:
+                        return await mystic.edit_text(
+                            "🎛️ <b>ᴅᴊ ʀᴇǫᴜᴇsᴛ sᴜʙᴍɪᴛᴛᴇᴅ!</b>\n<i>ᴡᴀɪᴛɪɴɢ ғᴏʀ ᴀɴ ᴀᴅᴍɪɴ ᴛᴏ ✅ ᴀᴘᴘʀᴏᴠᴇ ɪɴ ᴄʜᴀᴛ.</i>",
+                            parse_mode=ParseMode.HTML,
+                        )
                 await stream(
                     _,
                     mystic,
@@ -196,6 +210,21 @@ async def play_command(
 
             try:
                 internal_type = "telegram"
+                if not fplay:
+                    req_id = await maybe_submit_dj_request(
+                        vc_chat_id=chat_id,
+                        original_chat_id=message.chat.id,
+                        user_id=user_id,
+                        user_name=user_name,
+                        details=details,
+                        streamtype=internal_type,
+                        video=(not doc_is_audio),
+                    )
+                    if req_id:
+                        return await mystic.edit_text(
+                            "🎛️ <b>ᴅᴊ ʀᴇǫᴜᴇsᴛ sᴜʙᴍɪᴛᴛᴇᴅ!</b>\n<i>ᴡᴀɪᴛɪɴɢ ғᴏʀ ᴀɴ ᴀᴅᴍɪɴ ᴛᴏ ✅ ᴀᴘᴘʀᴏᴠᴇ ɪɴ ᴄʜᴀᴛ.</i>",
+                            parse_mode=ParseMode.HTML,
+                        )
                 await stream(
                     _,
                     mystic,
@@ -381,11 +410,26 @@ async def play_command(
 
             if details["duration_sec"] > config.DURATION_LIMIT:
                 return await mystic.edit_text(
-                    _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention)
+                    _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention),
+                    parse_mode=ParseMode.HTML,
                 )
 
             try:
                 internal_type = "soundcloud"
+                if not fplay:
+                    req_id = await maybe_submit_dj_request(
+                        vc_chat_id=chat_id,
+                        original_chat_id=message.chat.id,
+                        user_id=user_id,
+                        user_name=user_name,
+                        details=details,
+                        streamtype=internal_type,
+                    )
+                    if req_id:
+                        return await mystic.edit_text(
+                            "🎛️ <b>ᴅᴊ ʀᴇǫᴜᴇsᴛ sᴜʙᴍɪᴛᴛᴇᴅ!</b>\n<i>ᴡᴀɪᴛɪɴɢ ғᴏʀ ᴀɴ ᴀᴅᴍɪɴ ᴛᴏ ✅ ᴀᴘᴘʀᴏᴠᴇ ɪɴ ᴄʜᴀᴛ.</i>",
+                            parse_mode=ParseMode.HTML,
+                        )
                 await stream(
                     _,
                     mystic,
@@ -403,7 +447,7 @@ async def play_command(
                     if type(e).__name__ == "AssistantErr"
                     else _["general_2"].format(type(e).__name__)
                 )
-                return await mystic.edit_text(err)
+                return await mystic.edit_text(err, parse_mode=ParseMode.HTML)
 
             await play_logs(message, streamtype="Soundcloud")
             return await mystic.delete()
@@ -415,6 +459,21 @@ async def play_command(
             await mystic.edit_text(_["str_2"])
             try:
                 internal_type = "index"
+                if not fplay:
+                    req_id = await maybe_submit_dj_request(
+                        vc_chat_id=chat_id,
+                        original_chat_id=message.chat.id,
+                        user_id=user_id,
+                        user_name=user_name,
+                        details=url,
+                        streamtype=internal_type,
+                        video=bool(video),
+                    )
+                    if req_id:
+                        return await mystic.edit_text(
+                            "🎛️ <b>ᴅᴊ ʀᴇǫᴜᴇsᴛ sᴜʙᴍɪᴛᴛᴇᴅ!</b>\n<i>ᴡᴀɪᴛɪɴɢ ғᴏʀ ᴀɴ ᴀᴅᴍɪɴ ᴛᴏ ✅ ᴀᴘᴘʀᴏᴠᴇ ɪɴ ᴄʜᴀᴛ.</i>",
+                            parse_mode=ParseMode.HTML,
+                        )
                 await stream(
                     _,
                     mystic,
@@ -450,6 +509,13 @@ async def play_command(
         raw_parts = (message.text or message.caption or "").split(None, 1)
         query = raw_parts[1] if len(raw_parts) > 1 else ""
         query = re.sub(r"(?:^|\s)-v(?:\s|$)", " ", query).strip()
+        if not query:
+            buttons = botplaylist_markup(_)
+            return await mystic.edit_text(
+                _["play_18"],
+                reply_markup=InlineKeyboardMarkup(buttons),
+                parse_mode=ParseMode.HTML,
+            )
 
         try:
             details, track_id = await YouTube.track(query)
@@ -520,7 +586,7 @@ async def play_command(
                 else _["general_2"].format(type(e).__name__)
             )
             with contextlib.suppress(Exception):
-                await mystic.edit_text(err)
+                await mystic.edit_text(err, parse_mode=ParseMode.HTML)
             return
 
         with contextlib.suppress(Exception):
@@ -616,9 +682,9 @@ async def play_command(
             return await play_logs(message, streamtype=log_stream)
 
 
-@app.on_callback_query(filters.regex("MusicStream") & ~BANNED_USERS)
-@languageCB
+@app.on_callback_query(filters.regex(r"^MusicStream\s") & ~BANNED_USERS)
 @capture_callback_err
+@languageCB
 async def play_music(client, CallbackQuery, _):
     orig_chat_id = CallbackQuery.message.chat.id if CallbackQuery.message else 0
     try:
@@ -655,7 +721,8 @@ async def play_music(client, CallbackQuery, _):
             duration_sec = time_to_seconds(details["duration_min"])
             if duration_sec and duration_sec > config.DURATION_LIMIT:
                 return await mystic.edit_text(
-                    _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention)
+                    _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention),
+                    parse_mode=ParseMode.HTML,
                 )
         else:
             buttons = livestream_markup(
@@ -673,6 +740,22 @@ async def play_music(client, CallbackQuery, _):
         video = mode == "v"
         forceplay = fplay == "f"
 
+        if not forceplay:
+            req_id = await maybe_submit_dj_request(
+                vc_chat_id=chat_id,
+                original_chat_id=orig_chat_id,
+                user_id=CallbackQuery.from_user.id,
+                user_name=user_name,
+                details=details,
+                streamtype="youtube",
+                video=bool(video),
+            )
+            if req_id:
+                return await mystic.edit_text(
+                    "🎛️ <b>ᴅᴊ ʀᴇǫᴜᴇsᴛ sᴜʙᴍɪᴛᴛᴇᴅ!</b>\n<i>ᴡᴀɪᴛɪɴɢ ғᴏʀ ᴀɴ ᴀᴅᴍɪɴ ᴛᴏ ✅ ᴀᴘᴘʀᴏᴠᴇ ɪɴ ᴄʜᴀᴛ.</i>",
+                    parse_mode=ParseMode.HTML,
+                )
+
         await stream(
             _,
             mystic,
@@ -686,6 +769,12 @@ async def play_music(client, CallbackQuery, _):
             forceplay=bool(forceplay),
         )
 
+        await play_logs(
+            CallbackQuery.message,
+            streamtype="Youtube Inline Track",
+            query=str(details.get("title") or vidid),
+            actor=CallbackQuery.from_user,
+        )
         with contextlib.suppress(Exception):
             await mystic.delete()
 
@@ -700,7 +789,7 @@ async def play_music(client, CallbackQuery, _):
                 return await app.send_message(orig_chat_id, err, parse_mode=ParseMode.HTML)
 
 
-@app.on_callback_query(filters.regex("AnonymousAdmin") & ~BANNED_USERS)
+@app.on_callback_query(filters.regex(r"^AnonymousAdmin$") & ~BANNED_USERS)
 @capture_callback_err
 async def anonymous_check(client, CallbackQuery):
     try:
@@ -715,9 +804,9 @@ async def anonymous_check(client, CallbackQuery):
         pass
 
 
-@app.on_callback_query(filters.regex("AnniePlaylists") & ~BANNED_USERS)
-@languageCB
+@app.on_callback_query(filters.regex(r"^AnniePlaylists\s") & ~BANNED_USERS)
 @capture_callback_err
+@languageCB
 async def play_playlists_command(client, CallbackQuery, _):
     orig_chat_id = CallbackQuery.message.chat.id if CallbackQuery.message else 0
     try:
@@ -798,7 +887,12 @@ async def play_playlists_command(client, CallbackQuery, _):
             forceplay=bool(forceplay),
         )
 
-        await play_logs(CallbackQuery.message, streamtype=log_label)
+        await play_logs(
+            CallbackQuery.message,
+            streamtype=log_label,
+            query=str(videoid or "Playlist"),
+            actor=CallbackQuery.from_user,
+        )
         with contextlib.suppress(Exception):
             await mystic.delete()
 
@@ -813,9 +907,9 @@ async def play_playlists_command(client, CallbackQuery, _):
                 return await app.send_message(orig_chat_id, err, parse_mode=ParseMode.HTML)
 
 
-@app.on_callback_query(filters.regex("slider") & ~BANNED_USERS)
-@languageCB
+@app.on_callback_query(filters.regex(r"^slider\s") & ~BANNED_USERS)
 @capture_callback_err
+@languageCB
 async def slider_queries(client, CallbackQuery, _):
     try:
         if not CallbackQuery.from_user or not CallbackQuery.data:

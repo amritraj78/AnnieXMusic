@@ -22,9 +22,14 @@ def _parse_dedication(message: Message) -> tuple[str, str]:
     """Extract (recipient_html, song_query_and_note) cleanly from reply or @mention."""
     raw_args = (message.text or "").split(None, 1)
     body = raw_args[1].strip() if len(raw_args) > 1 else ""
+    body = re.sub(r"(?:^|\s)-v(?:\s|$)", " ", body).strip()
     recipient_html = ""
 
-    if message.reply_to_message and message.reply_to_message.from_user:
+    if (
+        message.reply_to_message
+        and not getattr(message.reply_to_message, "forum_topic_created", None)
+        and message.reply_to_message.from_user
+    ):
         u = message.reply_to_message.from_user
         recipient_html = u.mention or html.escape(u.first_name or "Someone Special")
         # Strip leading @mention if also typed while replying
@@ -85,7 +90,10 @@ async def cmd_dedicate(
         return await mystic.edit_text("⚠️ <b>ʟɪᴠᴇ sᴛʀᴇᴀᴍs ᴄᴀɴɴᴏᴛ ʙᴇ ᴅᴇᴅɪᴄᴀᴛᴇᴅ.</b>", parse_mode=ParseMode.HTML)
     dur_sec = time_to_seconds(details["duration_min"])
     if dur_sec and dur_sec > config.DURATION_LIMIT:
-        return await mystic.edit_text(_["play_6"].format(config.DURATION_LIMIT_MIN, app.mention))
+        return await mystic.edit_text(
+            _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention),
+            parse_mode=ParseMode.HTML,
+        )
 
     uid = message.from_user.id if message.from_user else message.chat.id
     uname = (message.from_user.first_name if message.from_user else None) or "Member"

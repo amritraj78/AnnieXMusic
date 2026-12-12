@@ -26,7 +26,7 @@ async def inline_query_handler(client, query):
             await client.answer_inline_query(query.id, results=answer, cache_time=10)
         except Exception:
             return
-    elif text.startswith("challenge"):
+    elif text == "challenge" or text.startswith("challenge "):
         from AnnieXMedia.core.webapp_api import GAME_LABELS
         from AnnieXMedia.plugins.tools.webapp import _GAME_KEY_ALIASES
 
@@ -50,7 +50,7 @@ async def inline_query_handler(client, query):
             return await client.answer_inline_query(query.id, results=[art], cache_time=15)
         except Exception:
             return
-    elif text.startswith("radio"):
+    elif text == "radio" or text.startswith("radio "):
         from AnnieXMedia.plugins.play.radio import _STATIONS
 
         bot_u = getattr(app, "username", None) or config.BOT_USERNAME
