@@ -21,7 +21,7 @@ def _get_mention(message):
     return message.from_user.mention if message.from_user else "ᴘʟᴀʏᴇʀ"
 
 
-@app.on_message(filters.command(list(_GAME_EMOJIS)) & ~BANNED_USERS)
+@app.on_message(filters.command(list(_GAME_EMOJIS)) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def play_emoji_game(bot, message):
     """Send a Telegram animated dice/game emoji, let animation finish, and reply with score."""

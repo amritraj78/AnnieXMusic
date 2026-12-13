@@ -1888,6 +1888,11 @@ async def _run_git_cmd(*args: str, timeout: float = 25.0, env: Optional[Dict[str
             proc.kill()
             await proc.wait()
         return -1, "", "git command timed out"
+    except asyncio.CancelledError:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+            await proc.wait()
+        raise
     return (
         -1 if proc.returncode is None else int(proc.returncode),
         stdout.decode("utf-8", errors="replace").strip(),
@@ -1997,6 +2002,11 @@ async def _check_and_run_auto_update(
             await proc.wait()
         await _run_git_cmd("reset", "--hard", "ORIG_HEAD")
         return "❌ Aborted update after syntax check timed out."
+    except asyncio.CancelledError:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+            await proc.wait()
+        raise
     if proc.returncode != 0:
         await _run_git_cmd("reset", "--hard", "ORIG_HEAD")
         return f"❌ Aborted update after syntax check failed: `{redact_secrets(comp_err.decode('utf-8', 'replace'))[:160]}`"

@@ -464,7 +464,7 @@ async def start_web_server(port: int = None):
 
 
 async def stop_web_server():
-    global _server
+    global _server, _CONN_SEM
     if _server is not None:
         try:
             _server.close()
@@ -474,3 +474,4 @@ async def stop_web_server():
             log.warning(f"Error closing web server: {e}")
         finally:
             _server = None
+            _CONN_SEM = None

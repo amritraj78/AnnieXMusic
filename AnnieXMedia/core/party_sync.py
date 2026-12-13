@@ -82,15 +82,15 @@ async def synth_dj_voice(text: str, voice: str = "en-IN-NeerjaExpressiveNeural")
     try:
         import edge_tts
 
-        os.makedirs(CACHE_DIR, exist_ok=True)
+        await asyncio.to_thread(os.makedirs, CACHE_DIR, exist_ok=True)
         part_path = f"{out_path}.{uuid.uuid4().hex[:8]}.part.mp3"
         comm = edge_tts.Communicate(text=clean, voice=voice)
         await asyncio.wait_for(comm.save(part_path), timeout=20.0)
-        if os.path.isfile(part_path) and os.path.getsize(part_path) > 512:
-            os.replace(part_path, out_path)
+        if os.path.isfile(part_path) and await asyncio.to_thread(os.path.getsize, part_path) > 512:
+            await asyncio.to_thread(os.replace, part_path, out_path)
             return out_path
         with contextlib.suppress(OSError):
-            os.remove(part_path)
+            await asyncio.to_thread(os.remove, part_path)
     except Exception as exc:
         log.debug(f"DJ voice synthesis skipped: {exc}")
     return None

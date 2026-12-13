@@ -66,7 +66,7 @@ async def web_download(client: Client, message: Message):
             return await status_msg.edit_text("⚠️ Website returned an empty response body.")
         return
 
-    os.makedirs("cache", exist_ok=True)
+    await asyncio.to_thread(os.makedirs, "cache", exist_ok=True)
     file_path = f"cache/webdl_{message.chat.id}_{message.id}.txt"
     try:
         async with aiofiles.open(file_path, "w", encoding="utf-8") as file:

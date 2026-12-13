@@ -13,7 +13,7 @@ from config import BANNED_USERS
 BORED_API_URL = "https://apis.scrimba.com/bored/api/activity"
 
 
-@app.on_message(filters.command("bored") & ~BANNED_USERS)
+@app.on_message(filters.command("bored") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def bored_command(client: Client, message: Message):
     try:

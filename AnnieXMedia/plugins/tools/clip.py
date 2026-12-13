@@ -15,7 +15,8 @@ from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 
 from AnnieXMedia import app
-from AnnieXMedia.core.call import get_track_elapsed_seconds, resolve_track_source
+import config
+from AnnieXMedia.core.call import StreamController, get_track_elapsed_seconds, resolve_track_source
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils.database import get_cmode, is_active_chat, is_music_playing
 from AnnieXMedia.utils.decorators.language import language
@@ -26,6 +27,7 @@ from config import BANNED_USERS
 
 _CLIP_COOLDOWNS: Dict[int, float] = {}
 _CLIP_COOLDOWN_SEC = 20.0
+_CLIP_SEM = asyncio.Semaphore(2)
 
 
 def parse_timestamp_seconds(raw: str) -> int | None:
@@ -41,7 +43,7 @@ def parse_timestamp_seconds(raw: str) -> int | None:
     return parts[0] * 3600 + parts[1] * 60 + parts[2]
 
 
-@app.on_message(filters.command(["clip", "ringtone", "cclip"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["clip", "ringtone", "cclip"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_clip_audio(_, message: Message, _lang):
@@ -122,11 +124,20 @@ async def cmd_clip_audio(_, message: Message, _lang):
         f"✂️ <b>ᴄᴜᴛᴛɪɴɢ <code>{clip_dur}s</code> ᴄʟɪᴘ ғʀᴏᴍ <code>{seconds_to_min(start_sec)}</code>...</b>",
         parse_mode=ParseMode.HTML,
     )
-    src, direct, _is_live = await resolve_track_source(cur, is_video=False, prefer_download=True)
-    if not src:
-        return await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ʟᴏᴀᴅ sᴏᴜʀᴄᴇ ᴀᴜᴅɪᴏ ғᴏʀ ᴄʟɪᴘᴘɪɴɢ.</b>", parse_mode=ParseMode.HTML)
-    if direct and db.get(vc_cid):
-        db[vc_cid][0]["file"] = src
+    old_file = str(cur.get("file") or "")
+    src, direct, _is_live = await resolve_track_source(dict(cur), is_video=False, prefer_download=True)
+    if not src or str(src).startswith("-"):
+        with contextlib.suppress(Exception):
+            await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ʟᴏᴀᴅ sᴏᴜʀᴄᴇ ᴀᴜᴅɪᴏ ғᴏʀ ᴄʟɪᴘᴘɪɴɢ.</b>", parse_mode=ParseMode.HTML)
+        return
+    if direct:
+        async with StreamController._lock_for(vc_cid):
+            cur_q = db.get(vc_cid)
+            if cur_q and cur_q[0] is cur:
+                if old_file in config.autoclean:
+                    with contextlib.suppress(ValueError):
+                        config.autoclean.remove(old_file)
+                cur_q[0]["file"] = src
 
     fd, tmp_path = tempfile.mkstemp(prefix="clip_", suffix=".mp3")
     os.close(fd)
@@ -150,22 +161,32 @@ async def cmd_clip_audio(_, message: Message, _lang):
             "192k",
             tmp_path,
         ]
-        proc = await asyncio.create_subprocess_exec(
-            *cmd_args,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            await asyncio.wait_for(proc.communicate(), timeout=45.0)
-        except asyncio.TimeoutError:
-            with contextlib.suppress(Exception):
-                proc.kill()
-                await proc.communicate()
-            return await status.edit_text("⏰ <b>ᴄʟɪᴘ ᴄᴜᴛᴛɪɴɢ ᴛɪᴍᴇᴅ ᴏᴜᴛ.</b>", parse_mode=ParseMode.HTML)
+        async with _CLIP_SEM:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd_args,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                await asyncio.wait_for(proc.communicate(), timeout=45.0)
+            except asyncio.TimeoutError:
+                with contextlib.suppress(Exception):
+                    proc.kill()
+                    await proc.communicate()
+                with contextlib.suppress(Exception):
+                    await status.edit_text("⏰ <b>ᴄʟɪᴘ ᴄᴜᴛᴛɪɴɢ ᴛɪᴍᴇᴅ ᴏᴜᴛ.</b>", parse_mode=ParseMode.HTML)
+                return
+            except asyncio.CancelledError:
+                with contextlib.suppress(Exception):
+                    proc.kill()
+                    await proc.wait()
+                raise
 
-        if proc.returncode != 0 or not os.path.isfile(tmp_path) or os.path.getsize(tmp_path) < 1024:
-            return await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ᴇxᴛʀᴀᴄᴛ ᴀᴜᴅɪᴏ ᴄʟɪᴘ.</b>", parse_mode=ParseMode.HTML)
+        if proc.returncode != 0 or not os.path.isfile(tmp_path) or await asyncio.to_thread(os.path.getsize, tmp_path) < 1024:
+            with contextlib.suppress(Exception):
+                await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ᴇxᴛʀᴀᴄᴛ ᴀᴜᴅɪᴏ ᴄʟɪᴘ.</b>", parse_mode=ParseMode.HTML)
+            return
 
         raw_title = str(cur.get("title") or "VC Clip")[:48]
         await message.reply_audio(
@@ -185,4 +206,4 @@ async def cmd_clip_audio(_, message: Message, _lang):
     finally:
         if os.path.isfile(tmp_path):
             with contextlib.suppress(OSError):
-                os.remove(tmp_path)
+                await asyncio.to_thread(os.remove, tmp_path)

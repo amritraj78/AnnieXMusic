@@ -11,7 +11,7 @@ from AnnieXMedia.utils.errors import capture_err
 from config import BANNED_USERS, BOT_USERNAME
 
 
-@app.on_message(filters.command("meme") & ~BANNED_USERS)
+@app.on_message(filters.command("meme") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def meme_command(client, message):
     args = (message.text or message.caption or "").split()
@@ -41,7 +41,7 @@ async def meme_command(client, message):
             return await message.reply_text("❌ Couldn't find a meme image. Please try again.")
 
         user_mention = message.from_user.mention if message.from_user else "User"
-        bot_user = html.escape(app.username or BOT_USERNAME or "")
+        bot_user = html.escape(getattr(app, "username", None) or BOT_USERNAME or "")
 
         caption = (
             f"<b>{title}</b>\n\n"

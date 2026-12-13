@@ -24,9 +24,9 @@ async def check_phone(_, message: Message):
 
     if len(message.command) < 2:
         return await message.reply_text(
-            "📱 **ᴘʟᴇᴀꜱᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ᴘʜᴏɴᴇ ɴᴜᴍʙᴇʀ.**\n"
-            "**ᴜꜱᴀɢᴇ:** `/phone <number>`",
-            parse_mode=ParseMode.MARKDOWN
+            "📱 <b>ᴘʟᴇᴀꜱᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ᴘʜᴏɴᴇ ɴᴜᴍʙᴇʀ.</b>\n"
+            "<b>ᴜꜱᴀɢᴇ:</b> <code>/phone &lt;number&gt;</code>",
+            parse_mode=ParseMode.HTML,
         )
 
     api_key = os.getenv("NUMVERIFY_API_KEY", API_KEY).strip()
@@ -39,8 +39,8 @@ async def check_phone(_, message: Message):
     number = " ".join(message.command[1:]).strip()
     if not re.match(r"^\+?[0-9\-\s()]{4,24}$", number):
         return await message.reply_text(
-            "❌ **ɪɴᴠᴀʟɪᴅ ᴘʜᴏɴᴇ ɴᴜᴍʙᴇʀ ꜰᴏʀᴍᴀᴛ.**",
-            parse_mode=ParseMode.MARKDOWN
+            "❌ <b>ɪɴᴠᴀʟɪᴅ ᴘʜᴏɴᴇ ɴᴜᴍʙᴇʀ ꜰᴏʀᴍᴀᴛ.</b>",
+            parse_mode=ParseMode.HTML,
         )
 
     params = {
@@ -57,22 +57,22 @@ async def check_phone(_, message: Message):
         ) as response:
             if response.status != 200:
                 return await message.reply_text(
-                    "❌ **ɴᴇᴛᴡᴏʀᴋ ᴇʀʀᴏʀ. ᴀᴘɪ ɴᴏᴛ ʀᴇᴀᴄʜᴀʙʟᴇ.**",
-                    parse_mode=ParseMode.MARKDOWN
+                    "❌ <b>ɴᴇᴛᴡᴏʀᴋ ᴇʀʀᴏʀ. ᴀᴘɪ ɴᴏᴛ ʀᴇᴀᴄʜᴀʙʟᴇ.</b>",
+                    parse_mode=ParseMode.HTML,
                 )
 
             try:
                 data = await response.json(content_type=None)
             except Exception:
                 return await message.reply_text(
-                    "❌ **Invalid response from API service.**",
-                    parse_mode=ParseMode.MARKDOWN
+                    "❌ <b>Invalid response from API service.</b>",
+                    parse_mode=ParseMode.HTML,
                 )
 
             if not isinstance(data, dict) or not data.get("valid"):
                 return await message.reply_text(
-                    "❌ **ɪɴᴠᴀʟɪᴅ ᴘʜᴏɴᴇ ɴᴜᴍʙᴇʀ.**",
-                    parse_mode=ParseMode.MARKDOWN
+                    "❌ <b>ɪɴᴠᴀʟɪᴅ ᴘʜᴏɴᴇ ɴᴜᴍʙᴇʀ.</b>",
+                    parse_mode=ParseMode.HTML,
                 )
 
             result = (

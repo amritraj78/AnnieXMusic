@@ -6,6 +6,7 @@ from pyrogram import Client, filters
 from pyrogram.types import Message
 from pyrogram.enums import ParseMode
 from AnnieXMedia import app
+from AnnieXMedia.core.security import redact_secrets
 from AnnieXMedia.utils.downloader import get_http_session
 from AnnieXMedia.utils.errors import capture_err
 from config import BANNED_USERS
@@ -49,7 +50,7 @@ async def get_anime_info(anime_name):
 
         return (data.get('data') or {}).get('Media'), None
     except Exception as e:
-        return None, f"❌ Error: {e}"
+        return None, f"❌ Error: {redact_secrets(str(e))[:200]}"
 
 
 def clean_description(desc, max_len: int = 500):
@@ -61,7 +62,7 @@ def clean_description(desc, max_len: int = 500):
     return desc[:max_len] + "..." if len(desc) > max_len else desc
 
 
-@app.on_message(filters.command("anime") & ~BANNED_USERS)
+@app.on_message(filters.command("anime") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def anime_info(client: Client, message: Message):
     if len(message.command) < 2:

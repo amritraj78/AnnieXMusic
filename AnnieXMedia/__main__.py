@@ -12,6 +12,7 @@ from AnnieXMedia import Carbon, LOGGER, app, userbot
 from AnnieXMedia.core.call import StreamController
 from AnnieXMedia.core.dir import prune_storage_cache, purge_stale_playback_dir, snapshot_protected_paths
 from AnnieXMedia.core.mongo import ensure_indexes
+from AnnieXMedia.core.security import close_security_httpx
 from AnnieXMedia.core.self_heal import (
     _release_memory_async,
     acquire_instance_lease,
@@ -144,6 +145,7 @@ async def init():
             app.stop,
             Carbon.close,
             close_http_session,
+            close_security_httpx,
             stop_web_server,
         ):
             with contextlib.suppress(Exception):

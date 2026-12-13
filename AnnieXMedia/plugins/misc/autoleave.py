@@ -52,9 +52,13 @@ async def auto_leave():
                             if chat.id not in (config.LOGGER_ID, -1004478038866):
                                 if left >= 20:
                                     break
-                                if await is_247(chat.id):
+                                flag_247, flag_active = await asyncio.gather(
+                                    is_247(chat.id),
+                                    is_active_chat(chat.id),
+                                )
+                                if flag_247 or flag_active:
                                     continue
-                                if not await is_active_chat(chat.id):
+                                if True:
                                     try:
                                         await client.leave_chat(chat.id)
                                         left += 1
@@ -89,7 +93,11 @@ async def auto_end():
                     continue
                 if now > timer:
                     autoend.pop(chat_id, None)
-                    if not await is_active_chat(chat_id) or await is_247(chat_id):
+                    flag_active, flag_247 = await asyncio.gather(
+                        is_active_chat(chat_id),
+                        is_247(chat_id),
+                    )
+                    if not flag_active or flag_247:
                         continue
                     try:
                         assistant = await group_assistant(StreamController, chat_id)

@@ -12,7 +12,7 @@ from AnnieXMedia.utils.inline import close_markup
 from config import BANNED_USERS
 
 
-@app.on_message(filters.command(["resume", "cresume"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["resume", "cresume"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @AdminRightsCheck
 async def resume_com(cli, message: Message, _, chat_id):

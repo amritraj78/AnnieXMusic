@@ -12,7 +12,7 @@ from AnnieXMedia.utils.errors import capture_err
 from config import BANNED_USERS
 
 
-@app.on_message(filters.command(["channelplay"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["channelplay"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @AdminActual
 async def playmode_(client, message: Message, _):

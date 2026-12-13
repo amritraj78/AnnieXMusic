@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 from datetime import datetime
+import contextlib
 import html
 import io
 import aiohttp
@@ -11,10 +12,15 @@ from AnnieXMedia.core.http_pool import get_http_session
 from AnnieXMedia.utils.errors import capture_err
 
 
-@app.on_message(filters.command("write") & ~BANNED_USERS)
+@app.on_message(filters.command("write") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def handwrite(_, message: Message):
-    replied_txt = (message.reply_to_message.text or message.reply_to_message.caption) if message.reply_to_message else None
+    replied = (
+        message.reply_to_message
+        if message.reply_to_message and not getattr(message.reply_to_message, "forum_topic_created", None)
+        else None
+    )
+    replied_txt = (replied.text or replied.caption) if replied else None
     if replied_txt:
         text = replied_txt
     elif len(message.command) > 1:
@@ -44,19 +50,23 @@ async def handwrite(_, message: Message):
                 raise Exception(f"API Error {response.status}")
             ctype = (response.headers.get("Content-Type") or "").lower()
             image_url = str(response.url)
-            if "image/" in ctype:
-                raw = await response.content.read(5 * 1024 * 1024 + 1)
-                if len(raw) <= 5 * 1024 * 1024 and raw:
-                    img_buf = io.BytesIO(raw)
-                    img_buf.name = "write.jpg"
+            if "image/" not in ctype:
+                raise ValueError("API did not return an image")
+            raw = await response.content.read(5 * 1024 * 1024 + 1)
+            if len(raw) > 5 * 1024 * 1024 or not raw:
+                raise ValueError("Invalid or oversized image")
+            img_buf = io.BytesIO(raw)
+            img_buf.name = "write.jpg"
     except Exception:
-        return await msg.edit(
-            "❌ Failed to generate handwritten text. Try again later.",
-            parse_mode=enums.ParseMode.HTML,
-        )
+        with contextlib.suppress(Exception):
+            await msg.edit(
+                "❌ Failed to generate handwritten text. Try again later.",
+                parse_mode=enums.ParseMode.HTML,
+            )
+        return
 
     user_mention = message.from_user.mention if message.from_user else "User"
-    bot_user = html.escape(app.username or BOT_USERNAME or "")
+    bot_user = html.escape(getattr(app, "username", None) or BOT_USERNAME or "")
     caption = (
         f"📝 𝒮𝓊𝒸𝒸𝑒𝓈𝓈!\n\n"
         f"✨ 𝒲𝓇𝒾𝓉𝓉𝑒𝓃 𝒷𝓎: <a href=\"https://t.me/{bot_user}\">𝐀𝐍𝐍𝐈𝐄</a>\n"
@@ -84,7 +94,7 @@ async def handwrite(_, message: Message):
             img_buf.close()
 
 
-@app.on_message(filters.command("day") & ~BANNED_USERS)
+@app.on_message(filters.command("day") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def date_to_day_command(client: Client, message: Message):
     if len(message.command) < 2:

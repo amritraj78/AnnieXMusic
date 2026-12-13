@@ -798,32 +798,44 @@ class Call:
         if len(chat_video_quality) > 2048:
             chat_video_quality.clear()
         chat_video_quality[chat_id] = clean
+        track_ref = None
+        track_snap = None
         async with self._lock_for(chat_id):
             playing = db.get(chat_id) or []
-            if not (playing and isinstance(playing[0], dict) and str(playing[0].get("streamtype") or "") == "video"):
+            if playing and isinstance(playing[0], dict) and str(playing[0].get("streamtype") or "") == "video":
+                track_ref = playing[0]
+                track_snap = dict(track_ref)
+        if track_ref is None or track_snap is None:
+            return clean
+
+        old_file = str(track_snap.get("file") or "")
+        src, direct, _is_live = await resolve_track_source(track_snap, is_video=True, prefer_download=True)
+        if not src:
+            return clean
+
+        async with self._lock_for(chat_id):
+            playing = db.get(chat_id) or []
+            if not (playing and playing[0] is track_ref):
                 return clean
             assistant = await group_assistant(self, chat_id)
-            if assistant is not None:
-                track = playing[0]
-                old_file = str(track.get("file") or "")
-                src, direct, _is_live = await resolve_track_source(track, is_video=True, prefer_download=True)
-                if src and db.get(chat_id) and db[chat_id][0] is track:
-                    if direct and "vid_" in old_file:
-                        if old_file in config.autoclean:
-                            with contextlib.suppress(ValueError):
-                                config.autoclean.remove(old_file)
-                        track["file"] = src
-                        if not str(src).startswith(("http://", "https://")) and src not in config.autoclean:
-                            config.autoclean.append(src)
-                    is_playing_now = await is_music_playing(chat_id)
-                    elapsed = get_track_elapsed_seconds(track, is_playing=is_playing_now)
-                    dur_sec = max(0, int(track.get("seconds") or 0))
-                    base_p = f"-ss {seconds_to_min(elapsed)}" if (2 < elapsed < max(dur_sec - 4, 0)) else None
-                    stream = dynamic_media_stream(path=src, video=True, ffmpeg_params=base_p, chat_id=chat_id)
-                    self._mark_transition(chat_id)
-                    await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
-                    self._mark_transition(chat_id)
-                    track["played_started_at"] = time.time()
+            if assistant is None:
+                return clean
+            if direct and "vid_" in old_file:
+                if old_file in config.autoclean:
+                    with contextlib.suppress(ValueError):
+                        config.autoclean.remove(old_file)
+                track_ref["file"] = src
+                if not str(src).startswith(("http://", "https://")) and src not in config.autoclean:
+                    config.autoclean.append(src)
+            is_playing_now = await is_music_playing(chat_id)
+            elapsed = get_track_elapsed_seconds(track_ref, is_playing=is_playing_now)
+            dur_sec = max(0, int(track_ref.get("seconds") or 0))
+            base_p = f"-ss {seconds_to_min(elapsed)}" if (2 < elapsed < max(dur_sec - 4, 0)) else None
+            stream = dynamic_media_stream(path=src, video=True, ffmpeg_params=base_p, chat_id=chat_id)
+            self._mark_transition(chat_id)
+            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+            self._mark_transition(chat_id)
+            track_ref["played_started_at"] = time.time()
         return clean
 
     @capture_internal_err
@@ -836,6 +848,26 @@ class Call:
         autolevel: Optional[bool] = None,
         trim: Optional[bool] = None,
     ) -> dict[str, Union[str, int, float, bool]]:
+        playing_pre = db.get(chat_id) or []
+        track_pre = playing_pre[0] if playing_pre and isinstance(playing_pre[0], dict) else None
+        resolved_src: Optional[tuple[str, dict, str]] = None
+        if track_pre is not None:
+            fp_pre = str(track_pre.get("file") or track_pre.get("speed_path") or "")
+            vid_pre = str(track_pre.get("vidid") or "")
+            is_vid_pre = str(track_pre.get("streamtype") or "audio") == "video"
+            if "live_" in fp_pre and vid_pre:
+                n, live_link = await YouTube.video(vid_pre, True)
+                if n == 0 or not live_link:
+                    raise AssistantErr("Could not reload live stream for audio settings.")
+                resolved_src = ("live", track_pre, live_link)
+            elif "vid_" in fp_pre and is_valid_vidid(vid_pre):
+                dl_path, _ = await YouTube.download(
+                    vid_pre, None, video=is_vid_pre, videoid=vid_pre, title=str(track_pre.get("title") or "")
+                )
+                if not dl_path:
+                    raise AssistantErr("Could not reload stream for audio settings.")
+                resolved_src = ("vid", track_pre, dl_path)
+
         async with self._lock_for(chat_id):
             cur = get_audio_settings(chat_id)
             prev_cfg = dict(cur)
@@ -876,7 +908,20 @@ class Call:
             file_path = str(track.get("file") or track.get("speed_path") or "")
             vidid = str(track.get("vidid") or "")
             is_video = str(track.get("streamtype") or "audio") == "video"
-            if "live_" in file_path and vidid:
+            if resolved_src and resolved_src[1] is track:
+                if resolved_src[0] == "live":
+                    file_path = resolved_src[2]
+                else:
+                    dl_path = resolved_src[2]
+                    file_path = dl_path
+                    if not str(dl_path).startswith(("http://", "https://")):
+                        if track.get("file") in config.autoclean:
+                            with contextlib.suppress(ValueError):
+                                config.autoclean.remove(track.get("file"))
+                        track["file"] = dl_path
+                        if dl_path not in config.autoclean:
+                            config.autoclean.append(dl_path)
+            elif "live_" in file_path and vidid:
                 n, live_link = await YouTube.video(vidid, True)
                 if n == 0 or not live_link:
                     chat_audio_fx[chat_id] = prev_cfg
@@ -966,62 +1011,76 @@ class Call:
         if file_path.startswith(("http://", "https://")) and not await is_safe_http_url(file_path):
             raise AssistantErr("Unsafe or unsupported stream URL.")
 
+        raw_base = os.path.basename(file_path.split("?", 1)[0])
+        stem_b, ext_b = os.path.splitext(raw_base)
+        if file_path.startswith(("http://", "https://")) or len(raw_base) > 80 or not stem_b:
+            safe_ext = ext_b if (ext_b and len(ext_b) <= 10 and ext_b[1:].isalnum()) else ".mp3"
+            base = f"{hashlib.sha256(file_path.encode('utf-8', 'ignore')).hexdigest()[:24]}{safe_ext}"
+        else:
+            base = raw_base
+        chatdir = os.path.join("playback", str(spd))
+        await asyncio.to_thread(os.makedirs, chatdir, exist_ok=True)
+        out = os.path.join(chatdir, base)
+        head_snap = playing[0]
+        is_video = head_snap.get("streamtype") == "video"
+
+        if not os.path.exists(out):
+            stem, ext = os.path.splitext(out)
+            part_out = f"{stem}.part.{uuid.uuid4().hex[:8]}{ext or '.mp3'}"
+            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", file_path]
+            if is_video:
+                cmd.extend(["-filter:v", f"setpts={1.0 / spd:.4f}*PTS"])
+            cmd.extend(["-filter:a", f"atempo={spd}", part_out])
+
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                _, stderr = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+            except asyncio.TimeoutError:
+                with contextlib.suppress(Exception):
+                    proc.kill()
+                    await proc.communicate()
+                if os.path.exists(part_out):
+                    with contextlib.suppress(OSError):
+                        await asyncio.to_thread(os.remove, part_out)
+                raise AssistantErr("Audio speed processing timed out.")
+            except asyncio.CancelledError:
+                with contextlib.suppress(Exception):
+                    proc.kill()
+                    await proc.wait()
+                if os.path.exists(part_out):
+                    with contextlib.suppress(OSError):
+                        await asyncio.to_thread(os.remove, part_out)
+                raise
+
+            if proc.returncode != 0 or not os.path.exists(part_out):
+                if os.path.exists(part_out):
+                    with contextlib.suppress(OSError):
+                        await asyncio.to_thread(os.remove, part_out)
+                err_txt = stderr.decode("utf-8", errors="ignore")[:200] if stderr else "Unknown ffmpeg error"
+                raise AssistantErr(f"Speed conversion failed: {err_txt}")
+            await asyncio.to_thread(os.replace, part_out, out)
+
+        dur_res = await asyncio.to_thread(check_duration, out)
+        try:
+            dur = int(float(dur_res))
+        except (ValueError, TypeError):
+            dur = 0
+
         async with self._lock_for(chat_id):
             assistant = await group_assistant(self, chat_id)
             if assistant is None:
                 raise AssistantErr("No assistant connected.")
-            raw_base = os.path.basename(file_path.split("?", 1)[0])
-            stem_b, ext_b = os.path.splitext(raw_base)
-            if file_path.startswith(("http://", "https://")) or len(raw_base) > 80 or not stem_b:
-                safe_ext = ext_b if (ext_b and len(ext_b) <= 10 and ext_b[1:].isalnum()) else ".mp3"
-                base = f"{hashlib.sha256(file_path.encode('utf-8', 'ignore')).hexdigest()[:24]}{safe_ext}"
-            else:
-                base = raw_base
-            chatdir = os.path.join("playback", str(spd))
-            await asyncio.to_thread(os.makedirs, chatdir, exist_ok=True)
-            out = os.path.join(chatdir, base)
-            is_video = playing[0].get("streamtype") == "video"
-
-            if not os.path.exists(out):
-                stem, ext = os.path.splitext(out)
-                part_out = f"{stem}.part.{uuid.uuid4().hex[:8]}{ext or '.mp3'}"
-                cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", file_path]
-                if is_video:
-                    cmd.extend(["-filter:v", f"setpts={1.0 / spd:.4f}*PTS"])
-                cmd.extend(["-filter:a", f"atempo={spd}", part_out])
-
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdin=asyncio.subprocess.DEVNULL,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                try:
-                    _, stderr = await asyncio.wait_for(proc.communicate(), timeout=120.0)
-                except asyncio.TimeoutError:
-                    with contextlib.suppress(Exception):
-                        proc.kill()
-                        await proc.communicate()
-                    if os.path.exists(part_out):
-                        with contextlib.suppress(OSError):
-                            os.remove(part_out)
-                    raise AssistantErr("Audio speed processing timed out.")
-
-                if proc.returncode != 0 or not os.path.exists(part_out):
-                    if os.path.exists(part_out):
-                        with contextlib.suppress(OSError):
-                            os.remove(part_out)
-                    err_txt = stderr.decode("utf-8", errors="ignore")[:200] if stderr else "Unknown ffmpeg error"
-                    raise AssistantErr(f"Speed conversion failed: {err_txt}")
-                await asyncio.to_thread(os.replace, part_out, out)
-
-            dur_res = await asyncio.to_thread(check_duration, out)
-            try:
-                dur = int(float(dur_res))
-            except (ValueError, TypeError):
-                dur = 0
-            cur_speed = float(playing[0].get("speed") or 1.0)
-            base_played = int(float(playing[0].get("played") or 0) * cur_speed)
+            cur_list = db.get(chat_id)
+            if not cur_list or cur_list[0].get("file") != file_path:
+                raise AssistantErr("Stream mismatch during speedup.")
+            cur_head = cur_list[0]
+            cur_speed = float(cur_head.get("speed") or 1.0)
+            base_played = int(float(cur_head.get("played") or 0) * cur_speed)
             played, con_seconds = speed_converter(base_played, spd)
             duration_min = seconds_to_min(dur)
             ffmpeg_params = (
@@ -1030,25 +1089,21 @@ class Call:
                 else None
             )
             stream = dynamic_media_stream(path=out, video=is_video, ffmpeg_params=ffmpeg_params, chat_id=chat_id)
-
-            if chat_id in db and db[chat_id] and db[chat_id][0].get("file") == file_path:
-                self._mark_transition(chat_id)
-                await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
-                self._mark_transition(chat_id)
-                db[chat_id][0].setdefault("old_dur", db[chat_id][0].get("dur"))
-                db[chat_id][0].setdefault("old_second", db[chat_id][0].get("seconds"))
-                db[chat_id][0].update({
-                    "played": con_seconds,
-                    "played_started_at": time.time(),
-                    "dur": duration_min,
-                    "seconds": dur,
-                    "speed_path": out,
-                    "speed": spd,
-                })
-                if out not in config.autoclean:
-                    config.autoclean.append(out)
-            else:
-                raise AssistantErr("Stream mismatch during speedup.")
+            self._mark_transition(chat_id)
+            await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+            self._mark_transition(chat_id)
+            cur_head.setdefault("old_dur", cur_head.get("dur"))
+            cur_head.setdefault("old_second", cur_head.get("seconds"))
+            cur_head.update({
+                "played": con_seconds,
+                "played_started_at": time.time(),
+                "dur": duration_min,
+                "seconds": dur,
+                "speed_path": out,
+                "speed": spd,
+            })
+            if out not in config.autoclean:
+                config.autoclean.append(out)
 
 
     async def stream_call(self, link: str) -> None:
@@ -1057,7 +1112,7 @@ class Call:
             return
         try:
             await asyncio.wait_for(assistant.play(config.LOGGER_ID, MediaStream(link)), timeout=15.0)
-            await asyncio.sleep(8)
+            await asyncio.sleep(2)
         finally:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(assistant.leave_call(config.LOGGER_ID), timeout=5.0)

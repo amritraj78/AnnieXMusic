@@ -1104,14 +1104,15 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
             return 200, {"ok": True, "action": "shuffled"}
 
         if action == "clear_queue":
+            removed_items = []
             async with StreamController._lock_for(chat_id):
                 q_list = db.get(chat_id) or []
                 if len(q_list) > 1:
                     removed_items = q_list[1:]
                     db[chat_id] = [q_list[0]]
-                    for item in removed_items:
-                        await auto_clean(item)
                     schedule_snapshot_save(chat_id, force=True)
+            for item in removed_items:
+                await auto_clean(item)
             return 200, {"ok": True, "action": "cleared"}
 
         if action in ("remove", "move_top", "move_up", "move_down"):

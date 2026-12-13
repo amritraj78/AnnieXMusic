@@ -69,7 +69,7 @@ def _require_bot_priv(flag: str, friendly: str):
         async def inner(client: Client, message: Message, *a, **kw):
             if message.chat.type == ChatType.PRIVATE:
                 return await message.reply_text("Use this command in groups only.")
-            bot_id = getattr(client, "id", None) or (await client.get_me()).id
+            bot_id = getattr(getattr(client, "me", None), "id", None) or getattr(client, "id", None) or (await client.get_me()).id
             try:
                 me = await client.get_chat_member(message.chat.id, bot_id)
             except Exception:

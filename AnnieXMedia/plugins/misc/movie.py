@@ -24,8 +24,8 @@ TMDB_BASE = "https://api.themoviedb.org/3"
 async def movie_command(client: Client, message: Message):
     if len(message.command) < 2:
         return await message.reply_text(
-            "❌ Please provide a movie name.\n\nExample: `/movie Inception`",
-            parse_mode=ParseMode.MARKDOWN
+            "❌ Please provide a movie name.\n\nExample: <code>/movie Inception</code>",
+            parse_mode=ParseMode.HTML,
         )
 
     movie_name = " ".join(message.command[1:]).strip()

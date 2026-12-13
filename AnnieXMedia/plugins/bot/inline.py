@@ -34,7 +34,14 @@ async def inline_query_handler(client, query):
         g_key = _GAME_KEY_ALIASES.get(arg, "beats")
         raw_lbl = GAME_LABELS.get(g_key, "Beat Tiles")
         g_lbl = html.escape(raw_lbl)
-        bot_u = getattr(app, "username", None) or config.BOT_USERNAME
+        bot_u = (getattr(app, "username", None) or config.BOT_USERNAME or "").strip()
+        rm = (
+            InlineKeyboardMarkup(
+                [[InlineKeyboardButton(f"🕹️ ᴘʟᴀʏ {raw_lbl}", url=f"https://t.me/{bot_u}?start=game_{g_key}")]]
+            )
+            if bot_u
+            else None
+        )
         art = InlineQueryResultArticle(
             id=f"chg_{g_key}",
             title=f"⚔️ Challenge: {raw_lbl}",
@@ -43,9 +50,7 @@ async def inline_query_handler(client, query):
                 f"⚔️ <b>ɴᴇᴏɴ ᴀʀᴄᴀᴅᴇ ᴄʜᴀʟʟᴇɴɢᴇ!</b>\n\n• <b>ɢᴀᴍᴇ :</b> <code>{g_lbl}</code>\nᴛᴀᴘ ʙᴇʟᴏᴡ ᴛᴏ ᴀᴄᴄᴇᴘᴛ &amp; ꜱᴇᴛ ᴀ ɴᴇᴡ #1 ꜱᴄᴏʀᴇ!",
                 parse_mode=ParseMode.HTML,
             ),
-            reply_markup=InlineKeyboardMarkup(
-                [[InlineKeyboardButton(f"🕹️ ᴘʟᴀʏ {raw_lbl}", url=f"https://t.me/{bot_u}?start=game_{g_key}")]]
-            ),
+            reply_markup=rm,
         )
         try:
             return await client.answer_inline_query(query.id, results=[art], cache_time=15)
@@ -54,7 +59,14 @@ async def inline_query_handler(client, query):
     elif text == "radio" or text.startswith("radio "):
         from AnnieXMedia.plugins.play.radio import _STATIONS
 
-        bot_u = getattr(app, "username", None) or config.BOT_USERNAME
+        bot_u = (getattr(app, "username", None) or config.BOT_USERNAME or "").strip()
+        rm_rad = (
+            InlineKeyboardMarkup(
+                [[InlineKeyboardButton("🎵 ᴏᴘᴇɴ ᴍɪɴɪ ᴀᴘᴘ", url=f"https://t.me/{bot_u}?start=webapp")]]
+            )
+            if bot_u
+            else None
+        )
         arts = []
         for skey, sdata in _STATIONS.items():
             arts.append(
@@ -66,9 +78,7 @@ async def inline_query_handler(client, query):
                         f"📻 <b>{sdata['label']}</b>\n\n<i>ʀᴜɴ <code>/radio {skey}</code> ɪɴ ᴀɴʏ ɢʀᴏᴜᴘ ᴠᴄ ᴛᴏ sᴛᴀʀᴛ ᴛʜɪs ᴠɪʙᴇ!</i>",
                         parse_mode=ParseMode.HTML,
                     ),
-                    reply_markup=InlineKeyboardMarkup(
-                        [[InlineKeyboardButton("🎵 ᴏᴘᴇɴ ᴍɪɴɪ ᴀᴘᴘ", url=f"https://t.me/{bot_u}?start=webapp")]]
-                    ),
+                    reply_markup=rm_rad,
                 )
             )
         try:
@@ -77,7 +87,7 @@ async def inline_query_handler(client, query):
             return
     else:
         try:
-            a = VideosSearch(text, limit=20)
+            a = VideosSearch(text, limit=15)
             data = await asyncio.wait_for(a.next(), timeout=10.0)
             result = (data or {}).get("result", []) if isinstance(data, dict) else []
         except Exception:
@@ -94,7 +104,7 @@ async def inline_query_handler(client, query):
             item = result[x]
             if not isinstance(item, dict):
                 continue
-            title = (item.get("title") or "Unknown").title()
+            title = (item.get("title") or "Unknown").title()[:120]
             duration = item.get("duration") or "Unknown"
             views_obj = item.get("viewCount")
             views = views_obj.get("short", "Unknown") if isinstance(views_obj, dict) else "Unknown"
@@ -107,7 +117,7 @@ async def inline_query_handler(client, query):
             channellink = str(channel_info.get("link") or "https://youtube.com")
             if not channellink.startswith(("http://", "https://")):
                 channellink = "https://youtube.com"
-            channel = channel_info.get("name") or "YouTube"
+            channel = str(channel_info.get("name") or "YouTube")[:80]
             link = str(item.get("link") or "https://youtube.com")
             if not link.startswith(("http://", "https://")):
                 link = "https://youtube.com"
@@ -115,22 +125,21 @@ async def inline_query_handler(client, query):
                 thumbnail = "https://telegra.ph/file/58afe55fee5ae99d6901b.jpg"
             published = item.get("publishedTime") or "Unknown"
             description = f"{views} | {duration} ᴍɪɴᴜᴛᴇs | {channel}  | {published}"
-            bot_u = getattr(app, "username", None) or config.BOT_USERNAME
+            bot_u = (getattr(app, "username", None) or config.BOT_USERNAME or "").strip()
             vid = str(item.get("id") or "")
             row_btns = [InlineKeyboardButton(text="ʏᴏᴜᴛᴜʙᴇ 🎄", url=link)]
-            if vid:
+            if vid and bot_u:
                 row_btns.insert(0, InlineKeyboardButton(text="▶ ᴘʟᴀʏ ɪɴ ʙᴏᴛ", url=f"https://t.me/{bot_u}?start=play_{vid}"))
             buttons = InlineKeyboardMarkup([row_btns])
-            searched_text = f"""
-❄ <b>ᴛɪᴛʟᴇ :</b> <a href="{html.escape(link)}">{html.escape(title)}</a>
-
-⏳ <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> {html.escape(str(duration))} ᴍɪɴᴜᴛᴇs
-👀 <b>ᴠɪᴇᴡs :</b> <code>{html.escape(str(views))}</code>
-🎥 <b>ᴄʜᴀɴɴᴇʟ :</b> <a href="{html.escape(channellink)}">{html.escape(channel)}</a>
-⏰ <b>ᴘᴜʙʟɪsʜᴇᴅ ᴏɴ :</b> {html.escape(str(published))}
-
-
-<u><b>➻ ɪɴʟɪɴᴇ sᴇᴀʀᴄʜ ᴍᴏᴅᴇ ʙʏ {html.escape(app.name or 'AnnieXMusic')}</b></u>"""
+            app_name = html.escape(getattr(app, "name", None) or "AnnieXMusic")
+            searched_text = (
+                f"\n❄ <b>ᴛɪᴛʟᴇ :</b> <a href=\"{html.escape(link)}\">{html.escape(title)}</a>\n\n"
+                f"⏳ <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> {html.escape(str(duration))} ᴍɪɴᴜᴛᴇs\n"
+                f"👀 <b>ᴠɪᴇᴡs :</b> <code>{html.escape(str(views))}</code>\n"
+                f"🎥 <b>ᴄʜᴀɴɴᴇʟ :</b> <a href=\"{html.escape(channellink)}\">{html.escape(channel)}</a>\n"
+                f"⏰ <b>ᴘᴜʙʟɪsʜᴇᴅ ᴏɴ :</b> {html.escape(str(published))}\n\n\n"
+                f"<u><b>➻ ɪɴʟɪɴᴇ sᴇᴀʀᴄʜ ᴍᴏᴅᴇ ʙʏ {app_name}</b></u>"
+            )[:1024]
             answers.append(
                 InlineQueryResultPhoto(
                     photo_url=thumbnail,

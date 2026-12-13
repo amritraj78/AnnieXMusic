@@ -36,11 +36,11 @@ async def show_repo(_, msg):
     row3 = [InlineKeyboardButton("🛠️ ꜱᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ", url=_norm_tg_or_http(SUPPORT_CHAT, "https://t.me/Telegram"))]
     if str(UPSTREAM_REPO or "").startswith(("http://", "https://")):
         row3.append(InlineKeyboardButton("🎵 ɢɪᴛʜᴜʙ", url=UPSTREAM_REPO))
-    buttons = [
-        [InlineKeyboardButton("➕ ᴀᴅᴅ ᴍᴇ ʙᴀʙʏ ✨", url=f"https://t.me/{app.username or BOT_USERNAME}?startgroup=true")],
-        row2,
-        row3,
-    ]
+    bot_u = (getattr(app, "username", None) or BOT_USERNAME or "").strip()
+    buttons = []
+    if bot_u:
+        buttons.append([InlineKeyboardButton("➕ ᴀᴅᴅ ᴍᴇ ʙᴀʙʏ ✨", url=f"https://t.me/{bot_u}?startgroup=true")])
+    buttons.extend([row2, row3])
 
     reply_markup = InlineKeyboardMarkup(buttons)
 

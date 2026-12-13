@@ -18,7 +18,7 @@ SUPPORT_BTN = InlineKeyboardMarkup(
 CUTE_VIDEO = "https://telegra.ph/file/528d0563175669e123a75.mp4"
 
 
-@app.on_message(filters.command("wish") & ~BANNED_USERS)
+@app.on_message(filters.command("wish") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def wish(_, m):
     if len(m.command) < 2:
@@ -64,7 +64,7 @@ async def wish(_, m):
         )
 
 
-@app.on_message(filters.command("cute") & ~BANNED_USERS)
+@app.on_message(filters.command("cute") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cute(_, message):
     replied = (

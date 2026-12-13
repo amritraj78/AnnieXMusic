@@ -9,7 +9,16 @@ from AnnieXMedia import app
 from AnnieXMedia.utils.errors import capture_err
 from config import BANNED_USERS, SUPPORT_CHAT
 
-BUTTON = InlineKeyboardMarkup([[InlineKeyboardButton("ꜱᴜᴘᴘᴏʀᴛ", url=SUPPORT_CHAT)]])
+def _support_url(raw: str) -> str:
+    val = str(raw or "").strip()
+    if val.startswith(("http://", "https://")):
+        return val
+    if val.startswith("@"):
+        return f"https://t.me/{val.lstrip('@')}"
+    return "https://t.me/Telegram"
+
+
+BUTTON = InlineKeyboardMarkup([[InlineKeyboardButton("ꜱᴜᴘᴘᴏʀᴛ", url=_support_url(SUPPORT_CHAT))]])
 
 MEDIA = {
     "cutie": "https://graph.org/file/24375c6e54609c0e4621c.mp4",
@@ -91,4 +100,4 @@ async def handle_percentage_command(_, message: Message):
 
 
 for cmd in ["cutie", "horny", "hot", "sexy", "gay", "lesbian", "boob", "cock"]:
-    app.on_message(filters.command(cmd) & ~BANNED_USERS)(handle_percentage_command)
+    app.on_message(filters.command(cmd) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)(handle_percentage_command)

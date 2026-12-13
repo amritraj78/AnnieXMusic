@@ -162,22 +162,26 @@ async def cmd_npcard(_, message: Message, _lang):
         return await message.reply_text(_lang["queue_2"])
     track = q[0]
     status = await message.reply_text("🎨 <b>ʀᴇɴᴅᴇʀɪɴɢ 9:16 ᴠɪɴʏʟ sᴛᴏʀʏ ᴄᴀʀᴅ...</b>", parse_mode=ParseMode.HTML)
-    bot_u = getattr(app, "username", None) or config.BOT_USERNAME
-    deep_link = f"https://t.me/{bot_u}?start=info_{track.get('vidid') or 'webapp'}"
+    bot_u = (getattr(app, "username", None) or getattr(config, "BOT_USERNAME", "") or "").lstrip("@")
+    deep_link = f"https://t.me/{bot_u}?start=info_{track.get('vidid') or 'webapp'}" if bot_u else ""
     card = await generate_story_card(track, message.chat.title or "Voice Chat", deep_link)
-    if not card or not os.path.isfile(card):
-        return await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ɢᴇɴᴇʀᴀᴛᴇ sᴛᴏʀʏ ᴄᴀʀᴅ.</b>", parse_mode=ParseMode.HTML)
-    with contextlib.suppress(Exception):
-        await message.reply_photo(
-            photo=card,
-            caption=f"💿 <b>ɴᴏᴡ ᴘʟᴀʏɪɴɢ ɪɴ {html.escape(message.chat.title or 'ɢʀᴏᴜᴘ')}</b>\n<code>{html.escape(str(track.get('title') or '')[:60])}</code>",
-            parse_mode=ParseMode.HTML,
-            reply_markup=close_markup(_lang),
-        )
-    with contextlib.suppress(Exception):
-        await status.delete()
-    with contextlib.suppress(OSError):
-        os.remove(card)
+    if not card or not await asyncio.to_thread(os.path.isfile, card):
+        with contextlib.suppress(Exception):
+            await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ɢᴇɴᴇʀᴀᴛᴇ sᴛᴏʀʏ ᴄᴀʀᴅ.</b>", parse_mode=ParseMode.HTML)
+        return
+    try:
+        with contextlib.suppress(Exception):
+            await message.reply_photo(
+                photo=card,
+                caption=f"💿 <b>ɴᴏᴡ ᴘʟᴀʏɪɴɢ ɪɴ {html.escape(message.chat.title or 'ɢʀᴏᴜᴘ')}</b>\n<code>{html.escape(str(track.get('title') or '')[:60])}</code>",
+                parse_mode=ParseMode.HTML,
+                reply_markup=close_markup(_lang),
+            )
+        with contextlib.suppress(Exception):
+            await status.delete()
+    finally:
+        with contextlib.suppress(OSError):
+            await asyncio.to_thread(os.remove, card)
 
 
 @app.on_message(filters.command(["quests", "dailyquests"]) & ~BANNED_USERS)

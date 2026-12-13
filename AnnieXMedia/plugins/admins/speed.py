@@ -1,8 +1,10 @@
 # Authored By Certified Coders © 2025
+import contextlib
 from pyrogram import filters
 from pyrogram.enums import ParseMode
 from pyrogram.types import Message
 
+import config
 from config import BANNED_USERS
 from AnnieXMedia import app
 from AnnieXMedia.core.call import StreamController, get_audio_settings, resolve_track_source
@@ -13,13 +15,15 @@ from AnnieXMedia.utils.decorators.admins import ActualAdminCB
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.inline import close_markup, speed_markup
 
-checker = []
+checker: set[int] = set()
 
 
 @app.on_message(
     filters.command(["cspeed", "speed", "cslow", "slow", "playback", "cplayback"])
     & filters.group
     & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 @AdminRightsCheck
@@ -94,7 +98,7 @@ async def manage_callback(client, CallbackQuery, _):
             _["admin_30"],
             show_alert=True,
         )
-    checker.append(chat_id)
+    checker.add(chat_id)
     try:
         try:
             await CallbackQuery.answer(_["admin_31"])
@@ -105,23 +109,33 @@ async def manage_callback(client, CallbackQuery, _):
             text=_["admin_32"].format(user_mention),
             parse_mode=ParseMode.HTML,
         )
+        head_track = playing[0]
         try:
             spd_val = float(speed)
-            is_video = str(playing[0].get("streamtype") or "audio") == "video"
+            is_video = str(head_track.get("streamtype") or "audio") == "video"
             if not is_video:
                 await StreamController.apply_audio_settings(chat_id, speed=spd_val)
-                if db.get(chat_id) and isinstance(db[chat_id][0], dict):
-                    db[chat_id][0]["speed"] = spd_val
+                async with StreamController._lock_for(chat_id):
+                    q_chk = db.get(chat_id)
+                    if q_chk and q_chk[0] is head_track and isinstance(q_chk[0], dict):
+                        q_chk[0]["speed"] = spd_val
             else:
                 src_path = file_path
                 if "vid_" in src_path or "index_" in src_path:
+                    old_f = str(head_track.get("file") or "")
                     src_path, direct, _is_live = await resolve_track_source(
-                        playing[0], is_video=True, mystic=mystic, prefer_download=True
+                        dict(head_track), is_video=True, mystic=mystic, prefer_download=True
                     )
                     if not src_path:
                         raise RuntimeError("Missing source for video speedup")
-                    if direct and db.get(chat_id) and isinstance(db[chat_id][0], dict):
-                        db[chat_id][0]["file"] = src_path
+                    if direct:
+                        async with StreamController._lock_for(chat_id):
+                            q_chk = db.get(chat_id)
+                            if q_chk and q_chk[0] is head_track and isinstance(q_chk[0], dict):
+                                if old_f in config.autoclean:
+                                    with contextlib.suppress(ValueError):
+                                        config.autoclean.remove(old_f)
+                                q_chk[0]["file"] = src_path
                 await StreamController.speedup_stream(
                     chat_id,
                     src_path,
@@ -129,12 +143,14 @@ async def manage_callback(client, CallbackQuery, _):
                     playing,
                 )
         except Exception:
-            return await mystic.edit_text(_["admin_33"], reply_markup=close_markup(_))
-        await mystic.edit_text(
-            text=_["admin_34"].format(speed, user_mention),
-            parse_mode=ParseMode.HTML,
-            reply_markup=close_markup(_),
-        )
+            with contextlib.suppress(Exception):
+                await mystic.edit_text(_["admin_33"], reply_markup=close_markup(_))
+            return
+        with contextlib.suppress(Exception):
+            await mystic.edit_text(
+                text=_["admin_34"].format(speed, user_mention),
+                parse_mode=ParseMode.HTML,
+                reply_markup=close_markup(_),
+            )
     finally:
-        if chat_id in checker:
-            checker.remove(chat_id)
+        checker.discard(chat_id)

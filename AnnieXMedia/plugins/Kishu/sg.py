@@ -16,7 +16,7 @@ from config import BANNED_USERS
 _sg_lock = asyncio.Lock()
 
 
-@app.on_message(filters.command("sg") & ~BANNED_USERS)
+@app.on_message(filters.command("sg") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def sg(client: Client, message: Message):
     if not assistants or 1 not in assistants or not getattr(us, "one", None):

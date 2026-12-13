@@ -27,7 +27,7 @@ def _chunk_blocks(blocks: list[str], limit: int = 4000) -> list[str]:
     return chunks
 
 
-@app.on_message(filters.command("allrepo") & ~BANNED_USERS)
+@app.on_message(filters.command("allrepo") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def all_repo_command(client: Client, message: Message):
     if len(message.command) < 2:

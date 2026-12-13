@@ -24,13 +24,18 @@ from config import BANNED_USERS
 @capture_err
 @language
 async def useradd(client, message: Message, _):
-    if not message.reply_to_message:
-        if len(message.command) != 2:
-            return await message.reply_text(_["general_1"])
+    replied = (
+        message.reply_to_message
+        if message.reply_to_message and not getattr(message.reply_to_message, "forum_topic_created", None)
+        else None
+    )
+    if not replied and len(message.command) != 2:
+        return await message.reply_text(_["general_1"])
     user = await extract_user(message)
     if not user:
         return await message.reply_text(_["general_1"])
-    if user.id in SUDOERS or user.id == app.id:
+    bot_id = getattr(getattr(app, "me", None), "id", None) or getattr(app, "id", None)
+    if user.id in SUDOERS or (bot_id and user.id == bot_id):
         return await message.reply_text("🚫 Cannot block a sudoer or the bot itself.")
     if await is_banned_user(user.id) or user.id in BANNED_USERS:
         return await message.reply_text(_["block_1"].format(user.mention), parse_mode=ParseMode.HTML)
@@ -44,9 +49,13 @@ async def useradd(client, message: Message, _):
 @capture_err
 @language
 async def userdel(client, message: Message, _):
-    if not message.reply_to_message:
-        if len(message.command) != 2:
-            return await message.reply_text(_["general_1"])
+    replied = (
+        message.reply_to_message
+        if message.reply_to_message and not getattr(message.reply_to_message, "forum_topic_created", None)
+        else None
+    )
+    if not replied and len(message.command) != 2:
+        return await message.reply_text(_["general_1"])
     user = await extract_user(message)
     if not user:
         return await message.reply_text(_["general_1"])

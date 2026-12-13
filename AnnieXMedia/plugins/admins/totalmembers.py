@@ -2,10 +2,11 @@
 import asyncio
 import contextlib
 import csv
+import io
 import os
 import tempfile
 from pyrogram import filters
-from pyrogram.errors import FloodWait
+from pyrogram.errors import FloodWait, RPCError
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 from AnnieXMedia import app
@@ -25,42 +26,53 @@ def _csv_safe(value: str) -> str:
     return s
 
 
-async def _export_members_to_tempfile(chat_id: int, processing_msg, fmt: str) -> tuple[str, int]:
+async def _export_members_to_tempfile(chat_id: int, processing_msg, fmt: str) -> tuple[str | None, int]:
     suffix = ".csv" if fmt == "csv" else ".txt"
-    fd, tmp_path = tempfile.mkstemp(prefix="members_", suffix=suffix)
+    buf = io.StringIO()
     count = 0
-    fh = os.fdopen(fd, "w", encoding="utf-8", newline="")
+    writer = csv.DictWriter(buf, fieldnames=["username", "userid"]) if fmt == "csv" else None
+    if writer:
+        writer.writeheader()
     try:
-        writer = csv.DictWriter(fh, fieldnames=["username", "userid"]) if fmt == "csv" else None
-        if writer:
-            writer.writeheader()
-        try:
-            async for member in app.get_chat_members(chat_id):
-                if not member.user:
-                    continue
-                uname = member.user.username or member.user.first_name or "Unknown"
-                if writer:
-                    writer.writerow({"username": _csv_safe(uname), "userid": member.user.id})
-                else:
-                    fh.write(f"{uname} - {member.user.id}\n")
-                count += 1
-                if count >= _MAX_EXPORT_MEMBERS:
-                    break
-                if count % 250 == 0:
-                    try:
-                        await processing_msg.edit_text(f"Collected {count} members so far...")
-                    except FloodWait as e:
-                        await asyncio.sleep(min(int(getattr(e, "value", 2) or 2), 8))
-                    except Exception:
-                        pass
-        except FloodWait as fw:
-            await asyncio.sleep(min(int(getattr(fw, "value", 2) or 2), 10))
-    finally:
-        fh.close()
+        async for member in app.get_chat_members(chat_id):
+            if not member.user:
+                continue
+            uname = member.user.username or member.user.first_name or "Unknown"
+            if writer:
+                writer.writerow({"username": _csv_safe(uname), "userid": member.user.id})
+            else:
+                buf.write(f"{uname} - {member.user.id}\n")
+            count += 1
+            if count >= _MAX_EXPORT_MEMBERS:
+                break
+            if count % 250 == 0:
+                try:
+                    await processing_msg.edit_text(f"Collected {count} members so far...")
+                except FloodWait as e:
+                    await asyncio.sleep(min(int(getattr(e, "value", 2) or 2), 8))
+                except Exception:
+                    pass
+    except FloodWait as fw:
+        await asyncio.sleep(min(int(getattr(fw, "value", 2) or 2), 10))
+    except RPCError:
+        pass
+
+    if count == 0:
+        return None, 0
+
+    payload = buf.getvalue()
+
+    def _write_tmp() -> str:
+        fd, p = tempfile.mkstemp(prefix="members_", suffix=suffix)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(payload)
+        return p
+
+    tmp_path = await asyncio.to_thread(_write_tmp)
     return tmp_path, count
 
 
-@app.on_message(filters.command("user") & filters.group & admin_filter & ~BANNED_USERS)
+@app.on_message(filters.command("user") & filters.group & admin_filter & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def user_command(_, message):
     keyboard = InlineKeyboardMarkup(
@@ -121,7 +133,7 @@ async def members_format_callback(_, callback_query):
     finally:
         if tmp_path and os.path.exists(tmp_path):
             with contextlib.suppress(OSError):
-                os.remove(tmp_path)
+                await asyncio.to_thread(os.remove, tmp_path)
     with contextlib.suppress(Exception):
         await processing_msg.delete()
     with contextlib.suppress(Exception):

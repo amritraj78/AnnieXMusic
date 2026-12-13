@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import asyncio
 import contextlib
 import html
 import os
@@ -168,7 +169,7 @@ async def set_photo(_, message: Message):
     finally:
         if tmp_path and os.path.exists(tmp_path):
             with contextlib.suppress(OSError):
-                os.remove(tmp_path)
+                await asyncio.to_thread(os.remove, tmp_path)
 
 @app.on_message(filters.command("removephoto") & admin_filter & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err

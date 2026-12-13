@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import contextlib
 import html
 import secrets
 from pyrogram import filters, enums
@@ -8,7 +9,7 @@ from AnnieXMedia.utils.errors import capture_err
 from config import BANNED_USERS, BOT_USERNAME
 
 
-@app.on_message(filters.command(["genpassword", "genpw"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["genpassword", "genpw"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def password(bot, message):
     processing = await message.reply_text("Pʀᴏᴄᴇꜱꜱɪɴɢ...")
@@ -23,9 +24,13 @@ async def password(bot, message):
     try:
         length = int(input_length)
         if length < 1 or length > 128:
-            return await processing.edit_text("Password length must be between 1 and 128.")
+            with contextlib.suppress(Exception):
+                await processing.edit_text("Password length must be between 1 and 128.")
+            return
     except ValueError:
-        return await processing.edit_text("Please enter a valid positive number for the password length (1-128).")
+        with contextlib.suppress(Exception):
+            await processing.edit_text("Please enter a valid positive number for the password length (1-128).")
+        return
 
     generated_password = "".join(secrets.choice(characters) for _ in range(length))
 
@@ -34,8 +39,12 @@ async def password(bot, message):
         f"<b>Pᴀꜱꜱᴡᴏʀᴅ:</b> <code>{html.escape(generated_password)}</code>"
     )
 
-    buttons = InlineKeyboardMarkup([
-        [InlineKeyboardButton("𝗔𝗗𝗗 𝗠𝗘", url=f"https://t.me/{app.username or BOT_USERNAME}?startgroup=true")]
-    ])
+    bot_u = (getattr(app, "username", None) or BOT_USERNAME or "").strip()
+    buttons = (
+        InlineKeyboardMarkup([[InlineKeyboardButton("𝗔𝗗𝗗 𝗠𝗘", url=f"https://t.me/{bot_u}?startgroup=true")]])
+        if bot_u
+        else None
+    )
 
-    await processing.edit_text(reply_text, reply_markup=buttons, parse_mode=enums.ParseMode.HTML)
+    with contextlib.suppress(Exception):
+        await processing.edit_text(reply_text, reply_markup=buttons, parse_mode=enums.ParseMode.HTML)

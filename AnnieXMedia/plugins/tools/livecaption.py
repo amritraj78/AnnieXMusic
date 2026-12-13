@@ -94,8 +94,11 @@ async def start_auto_live_caption_if_enabled(orig_chat_id: int, vc_cid: int, tra
         _LAST_AUTO_CAPTION_MSG.clear()
     _LAST_AUTO_CAPTION_MSG[vc_cid] = (orig_chat_id, msg.id)
     if len(_ACTIVE_CAPTIONS) > 256:
-        for k in list(_ACTIVE_CAPTIONS.keys())[:64]:
-            stop_live_caption(k)
+        for k in [key for key, t in _ACTIVE_CAPTIONS.items() if t.done()]:
+            _ACTIVE_CAPTIONS.pop(k, None)
+        if len(_ACTIVE_CAPTIONS) > 256:
+            for k in list(_ACTIVE_CAPTIONS.keys())[:64]:
+                stop_live_caption(k)
     _ACTIVE_CAPTIONS[vc_cid] = spawn_task(
         _caption_loop(vc_cid, msg, track_vidid, raw_title, dur_str, lines),
         name=f"livecap_{vc_cid}",
@@ -166,7 +169,7 @@ async def _caption_loop(vc_cid: int, msg: Message, track_vidid: str, track_title
             )
 
 
-@app.on_message(filters.command(["livecaption", "clivecaption", "lrc"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["livecaption", "clivecaption", "lrc"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_livecaption(_, message: Message, _lang):
@@ -224,13 +227,17 @@ async def cmd_livecaption(_, message: Message, _lang):
     lines = list(lyr["lines"])
     elapsed = get_track_elapsed_seconds(cur, is_playing=await is_music_playing(vc_cid))
     idx = _active_line_idx(lines, float(elapsed))
-    await status.edit_text(
-        _render_ticker_html(raw_title, lines, idx, elapsed, dur_str),
-        parse_mode=ParseMode.HTML,
-    )
+    with contextlib.suppress(Exception):
+        await status.edit_text(
+            _render_ticker_html(raw_title, lines, idx, elapsed, dur_str),
+            parse_mode=ParseMode.HTML,
+        )
     if len(_ACTIVE_CAPTIONS) > 256:
-        for k in list(_ACTIVE_CAPTIONS.keys())[:64]:
-            stop_live_caption(k)
+        for k in [key for key, t in _ACTIVE_CAPTIONS.items() if t.done()]:
+            _ACTIVE_CAPTIONS.pop(k, None)
+        if len(_ACTIVE_CAPTIONS) > 256:
+            for k in list(_ACTIVE_CAPTIONS.keys())[:64]:
+                stop_live_caption(k)
     _ACTIVE_CAPTIONS[vc_cid] = spawn_task(
         _caption_loop(vc_cid, status, track_vidid, raw_title, dur_str, lines),
         name=f"livecap_{vc_cid}",

@@ -13,6 +13,7 @@ from youtubesearchpython.aio import VideosSearch
 
 from AnnieXMedia import YouTube, app
 from AnnieXMedia.core.lyrics_utils import fetch_lyrics_data
+from AnnieXMedia.core.security import redact_secrets
 from AnnieXMedia.core.track_cache import is_path_pinned
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils.database import get_cmode
@@ -24,7 +25,11 @@ import config
 from config import BANNED_USERS
 
 
-@app.on_message(filters.command(["lyrics", "lyric"]) & ~BANNED_USERS)
+_SONG_DL_SEM = asyncio.Semaphore(2)
+_VALID_YT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+@app.on_message(filters.command(["lyrics", "lyric"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_lyrics(_, message: Message, _lang):
@@ -48,7 +53,9 @@ async def cmd_lyrics(_, message: Message, _lang):
     status = await message.reply_text("📜 <b>ғᴇᴛᴄʜɪɴɢ sʏɴᴄᴇᴅ ʟʏʀɪᴄs...</b>", parse_mode=ParseMode.HTML)
     data = await fetch_lyrics_data(query[:140], target_sec=target_sec)
     if not data.get("found"):
-        return await status.edit_text("❌ <b>ʟʏʀɪᴄs ɴᴏᴛ ғᴏᴜɴᴅ ғᴏʀ ᴛʜɪs sᴏɴɢ.</b>", parse_mode=ParseMode.HTML)
+        with contextlib.suppress(Exception):
+            await status.edit_text("❌ <b>ʟʏʀɪᴄs ɴᴏᴛ ғᴏᴜɴᴅ ғᴏʀ ᴛʜɪs sᴏɴɢ.</b>", parse_mode=ParseMode.HTML)
+        return
 
     title = html.escape(str(data.get("title") or query)[:70])
     artist = html.escape(str(data.get("artist") or "")[:50])
@@ -63,14 +70,15 @@ async def cmd_lyrics(_, message: Message, _lang):
             body_txt += f"\n🔗 <a href=\"{html.escape(paste_link)}\">ғᴜʟʟ ʟʏʀɪᴄs</a>"
     else:
         body_txt = f"<blockquote>{html.escape(plain)}</blockquote>"
-    await status.edit_text(
-        hdr + body_txt,
-        parse_mode=ParseMode.HTML,
-        reply_markup=close_markup(_lang),
-    )
+    with contextlib.suppress(Exception):
+        await status.edit_text(
+            hdr + body_txt,
+            parse_mode=ParseMode.HTML,
+            reply_markup=close_markup(_lang),
+        )
 
 
-@app.on_message(filters.command(["song", "dl"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["song", "dl"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_song(_, message: Message, _lang):
@@ -114,11 +122,12 @@ async def cmd_song(_, message: Message, _lang):
             [InlineKeyboardButton("✖️ ᴄʟᴏsᴇ", callback_data="close")],
         ]
     )
-    await status.edit_text(
-        f"⬇️ <b>ʀᴇᴀᴅʏ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ</b>\n\n• <b>ᴛʀᴀᴄᴋ :</b> <code>{title}</code>\n• <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{dur}</code>\n\n<i>ᴄʜᴏᴏsᴇ ᴀᴜᴅɪᴏ ᴏʀ ᴠɪᴅᴇᴏ ғᴏʀᴍᴀᴛ ʙᴇʟᴏᴡ:</i>",
-        parse_mode=ParseMode.HTML,
-        reply_markup=kb,
-    )
+    with contextlib.suppress(Exception):
+        await status.edit_text(
+            f"⬇️ <b>ʀᴇᴀᴅʏ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ</b>\n\n• <b>ᴛʀᴀᴄᴋ :</b> <code>{title}</code>\n• <b>ᴅᴜʀᴀᴛɪᴏɴ :</b> <code>{dur}</code>\n\n<i>ᴄʜᴏᴏsᴇ ᴀᴜᴅɪᴏ ᴏʀ ᴠɪᴅᴇᴏ ғᴏʀᴍᴀᴛ ʙᴇʟᴏᴡ:</i>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=kb,
+        )
 
 
 @app.on_callback_query(filters.regex(r"^songdl\|") & ~BANNED_USERS)
@@ -130,6 +139,8 @@ async def cb_song_dl(_, callback: CallbackQuery):
     if len(parts) != 4:
         return await callback.answer()
     mode, vidid, raw_uid = parts[1], parts[2], parts[3]
+    if mode not in ("a", "v") or not _VALID_YT_ID_RE.match(vidid):
+        return await callback.answer("Invalid download request.", show_alert=True)
     if raw_uid.isdigit() and int(raw_uid) != 0 and callback.from_user.id != int(raw_uid):
         return await callback.answer("Run /song yourself to download.", show_alert=True)
 
@@ -138,47 +149,51 @@ async def cb_song_dl(_, callback: CallbackQuery):
     with contextlib.suppress(Exception):
         await callback.edit_message_text("⬇️ <b>ᴘʀᴇᴘᴀʀɪɴɢ &amp; ᴜᴘʟᴏᴀᴅɪɴɢ ғɪʟᴇ...</b>", parse_mode=ParseMode.HTML)
 
-    try:
-        details, _ = await YouTube.track(vidid, videoid=True)
-        raw_title = str(details.get("title") or vidid)[:90]
-        fpath, _direct = await YouTube.download(vidid, None, videoid=vidid, video=is_video, title=raw_title)
-    except Exception:
-        fpath = None
-        raw_title = vidid
+    async with _SONG_DL_SEM:
+        try:
+            details, _ = await YouTube.track(vidid, videoid=True)
+            raw_title = str(details.get("title") or vidid)[:90]
+            fpath, _direct = await YouTube.download(vidid, None, videoid=vidid, video=is_video, title=raw_title)
+        except Exception:
+            fpath = None
+            raw_title = vidid
 
-    if not fpath or not os.path.isfile(fpath):
-        with contextlib.suppress(Exception):
-            await callback.edit_message_text("❌ <b>ᴅᴏᴡɴʟᴏᴀᴅ ғᴀɪʟᴇᴅ. ᴛʀʏ ᴀɢᴀɪɴ sʜᴏʀᴛʟʏ.</b>", parse_mode=ParseMode.HTML)
-        return
+        if not fpath or not os.path.isfile(fpath):
+            with contextlib.suppress(Exception):
+                await callback.edit_message_text("❌ <b>ᴅᴏᴡɴʟᴏᴀᴅ ғᴀɪʟᴇᴅ. ᴛʀʏ ᴀɢᴀɪɴ sʜᴏʀᴛʟʏ.</b>", parse_mode=ParseMode.HTML)
+            return
 
-    fsize = os.path.getsize(fpath)
-    max_b = config.TG_VIDEO_FILESIZE_LIMIT if is_video else config.TG_AUDIO_FILESIZE_LIMIT
-    if fsize > max_b:
-        with contextlib.suppress(Exception):
-            await callback.edit_message_text("⚠️ <b>ғɪʟᴇ sɪᴢᴇ ᴇxᴄᴇᴇᴅs ᴛᴇʟᴇɢʀᴀᴍ ᴜᴘʟᴏᴀᴅ ʟɪᴍɪᴛ.</b>", parse_mode=ParseMode.HTML)
-        if not is_path_pinned(fpath):
-            with contextlib.suppress(OSError):
-                os.remove(fpath)
-        return
+        fsize = await asyncio.to_thread(os.path.getsize, fpath)
+        max_b = config.TG_VIDEO_FILESIZE_LIMIT if is_video else config.TG_AUDIO_FILESIZE_LIMIT
+        if fsize > max_b:
+            with contextlib.suppress(Exception):
+                await callback.edit_message_text("⚠️ <b>ғɪʟᴇ sɪᴢᴇ ᴇxᴄᴇᴇᴅs ᴛᴇʟᴇɢʀᴀᴍ ᴜᴘʟᴏᴀᴅ ʟɪᴍɪᴛ.</b>", parse_mode=ParseMode.HTML)
+            if not is_path_pinned(fpath):
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(os.remove, fpath)
+            return
 
-    cap = f"🎵 <code>{html.escape(raw_title)}</code>"
-    try:
-        if is_video:
-            await callback.message.reply_video(video=fpath, caption=cap, parse_mode=ParseMode.HTML)
-        else:
-            await callback.message.reply_audio(audio=fpath, title=raw_title, caption=cap, parse_mode=ParseMode.HTML)
-        with contextlib.suppress(Exception):
-            await callback.message.delete()
-    except Exception as exc:
-        with contextlib.suppress(Exception):
-            await callback.edit_message_text(f"❌ <b>ᴜᴘʟᴏᴀᴅ ᴇʀʀᴏʀ :</b> <code>{html.escape(str(exc)[:140])}</code>", parse_mode=ParseMode.HTML)
-    finally:
-        if not is_path_pinned(fpath):
-            with contextlib.suppress(OSError):
-                os.remove(fpath)
+        cap = f"🎵 <code>{html.escape(raw_title)}</code>"
+        try:
+            if is_video:
+                await callback.message.reply_video(video=fpath, caption=cap, parse_mode=ParseMode.HTML)
+            else:
+                await callback.message.reply_audio(audio=fpath, title=raw_title, caption=cap, parse_mode=ParseMode.HTML)
+            with contextlib.suppress(Exception):
+                await callback.message.delete()
+        except Exception as exc:
+            with contextlib.suppress(Exception):
+                await callback.edit_message_text(
+                    f"❌ <b>ᴜᴘʟᴏᴀᴅ ᴇʀʀᴏʀ :</b> <code>{html.escape(redact_secrets(str(exc))[:140])}</code>",
+                    parse_mode=ParseMode.HTML,
+                )
+        finally:
+            if not is_path_pinned(fpath):
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(os.remove, fpath)
 
 
-@app.on_message(filters.command(["artist", "singer"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["artist", "singer"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_artist(_, message: Message, _lang):

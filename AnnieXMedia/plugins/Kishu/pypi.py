@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import contextlib
 import html
 import re
 import aiohttp
@@ -23,7 +24,7 @@ async def get_pypi_info(package_name: str):
     return None
 
 
-@app.on_message(filters.command("pypi") & ~BANNED_USERS)
+@app.on_message(filters.command("pypi") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def pypi_info_command(client, message):
     if len(message.command) < 2:
@@ -62,10 +63,12 @@ async def pypi_info_command(client, message):
             f'🔗 <b>Project URL:</b> <a href="{safe_url}">Click here</a>'
         )
 
-        await status.edit_text(info_message, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+        with contextlib.suppress(Exception):
+            await status.edit_text(info_message, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
     else:
-        await status.edit_text(
-            "<b>❌ Package not found on PyPI.</b>\n"
-            "Please check the spelling and try again.",
-            parse_mode=ParseMode.HTML,
-        )
+        with contextlib.suppress(Exception):
+            await status.edit_text(
+                "<b>❌ Package not found on PyPI.</b>\n"
+                "Please check the spelling and try again.",
+                parse_mode=ParseMode.HTML,
+            )

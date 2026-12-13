@@ -101,7 +101,7 @@ async def _audd_recognize(sample_path: str) -> str:
     finally:
         with contextlib.suppress(OSError):
             if os.path.exists(clip_path):
-                os.remove(clip_path)
+                await asyncio.to_thread(os.remove, clip_path)
     return ""
 
 

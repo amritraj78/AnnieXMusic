@@ -3,7 +3,7 @@ import asyncio
 import html
 import os
 from pyrogram import Client, filters
-from pyrogram.enums import ParseMode
+from pyrogram.enums import ChatMemberStatus, ParseMode
 from pyrogram.types import Message
 from pyrogram.errors import FloodWait, ChannelInvalid, ChannelPrivate
 from AnnieXMedia import app
@@ -28,9 +28,25 @@ def _cleanup_file(file_path: str | None) -> None:
             pass
 
 
-@app.on_message(filters.command("givelink") & filters.group & admin_filter & ~BANNED_USERS)
+@app.on_message(
+    filters.command("givelink")
+    & filters.group
+    & admin_filter
+    & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
+)
 @capture_err
 async def give_link_command(client: Client, message: Message):
+    if message.from_user and not (message.sender_chat and message.sender_chat.id == message.chat.id):
+        try:
+            mem = await client.get_chat_member(message.chat.id, message.from_user.id)
+            if mem.status != ChatMemberStatus.OWNER and not (
+                mem.privileges and mem.privileges.can_invite_users
+            ):
+                return await message.reply_text("❌ <b>ʏᴏᴜ ɴᴇᴇᴅ <code>can_invite_users</code> ᴘᴇʀᴍɪssɪᴏɴ.</b>", parse_mode=ParseMode.HTML)
+        except Exception:
+            return
     try:
         link = await app.export_chat_invite_link(message.chat.id)
         title = html.escape(message.chat.title or "this chat")
@@ -94,7 +110,7 @@ async def link_command_handler(client: Client, message: Message):
         await asyncio.to_thread(_write_group_file, file_name, group_data)
 
         safe_title = html.escape((chat.title or "Unknown")[:180])
-        bot_u = html.escape(app.username or BOT_USERNAME or "")
+        bot_u = html.escape(getattr(app, "username", None) or BOT_USERNAME or "")
         caption = (
             f"📂 <b>ɢʀᴏᴜᴘ ɪɴғᴏ ꜰᴏʀ</b> <code>{safe_title}</code>\n"
             f"📌 <b>sᴄʀᴀᴘᴇᴅ ʙʏ:</b> @{bot_u}"

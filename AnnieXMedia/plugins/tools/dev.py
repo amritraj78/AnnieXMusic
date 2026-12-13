@@ -215,6 +215,13 @@ async def shellrunner(_, message: Message):
             except Exception:
                 pass
             return await edit_or_reply(message, text="<b>ERROR:</b> Command timed out after 60s.")
+        except asyncio.CancelledError:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+            raise
     except Exception as err:
         return await edit_or_reply(message, text=f"<b>ERROR :</b>\n<pre>{html.escape(str(err))}</pre>")
 

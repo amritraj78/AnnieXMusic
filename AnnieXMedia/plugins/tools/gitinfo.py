@@ -7,6 +7,7 @@ from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup, 
 from pyrogram.enums import ParseMode
 
 from AnnieXMedia import app
+from AnnieXMedia.core.security import redact_secrets
 from AnnieXMedia.utils.downloader import get_http_session
 from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.security import validate_github_username
@@ -29,7 +30,7 @@ def _fmt_date(iso: str | None) -> str:
         return iso
 
 
-@app.on_message(filters.command(["github", "git"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["github", "git"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def github(_, message: Message):
     if len(message.command) != 2:
@@ -77,7 +78,7 @@ async def github(_, message: Message):
             data = await r.json()
     except Exception as e:
         return await message.reply_text(
-            f"⚠️ <b>ʀᴇQᴜᴇsᴛ ꜰᴀɪʟᴇᴅ:</b> <code>{html.escape(str(e))}</code>",
+            f"⚠️ <b>ʀᴇQᴜᴇsᴛ ꜰᴀɪʟᴇᴅ:</b> <code>{html.escape(redact_secrets(str(e))[:200])}</code>",
             parse_mode=ParseMode.HTML,
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )

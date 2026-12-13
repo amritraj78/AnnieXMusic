@@ -19,14 +19,14 @@ def text_to_hex(text):
     return " ".join(f"{b:02x}" for b in text.encode("utf-8"))
 
 
-@app.on_message(filters.command("encode") & ~BANNED_USERS)
+@app.on_message(filters.command("encode") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def encode_text(_, message):
     parts = (message.text or message.caption or "").split(None, 1)
     if len(parts) > 1 and parts[1].strip():
         input_text = parts[1][:1200]
         hex_representation = text_to_hex(input_text)
-        bot_user = html.escape(app.username or BOT_USERNAME or "")
+        bot_user = html.escape(getattr(app, "username", None) or BOT_USERNAME or "")
 
         response_text = (
             f"𝗜𝗻𝗽𝘂𝘁 𝗧𝗲𝘅𝘁 ➪\n{html.escape(input_text)}\n\n"
@@ -42,14 +42,14 @@ async def encode_text(_, message):
         )
 
 
-@app.on_message(filters.command("decode") & ~BANNED_USERS)
+@app.on_message(filters.command("decode") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def decode_hex(_, message):
     parts = (message.text or message.caption or "").split(None, 1)
     if len(parts) > 1 and parts[1].strip():
         hex_input = "".join(parts[1].split())[:3000]
         decoded_text = hex_to_text(hex_input)
-        bot_user = html.escape(app.username or BOT_USERNAME or "")
+        bot_user = html.escape(getattr(app, "username", None) or BOT_USERNAME or "")
 
         response_text = (
             f"𝗛𝗲𝘅 𝗜𝗻𝗽𝘂𝘁 ➪\n<code>{html.escape(hex_input)}</code>\n\n"

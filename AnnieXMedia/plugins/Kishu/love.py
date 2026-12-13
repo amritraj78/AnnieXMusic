@@ -29,7 +29,7 @@ def get_random_message(love_percentage):
         ])
 
 
-@app.on_message(filters.command("love", prefixes="/") & ~BANNED_USERS)
+@app.on_message(filters.command("love", prefixes="/") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def love_command(client, message):
     raw_text = message.text or message.caption or ""
