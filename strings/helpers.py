@@ -6,8 +6,12 @@ _SMALL_CAPS_MAP = str.maketrans(
     "abcdefghijklmnopqrstuvwxyz",
     "ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ",
 )
+_SC_STRUCT_RE = _re.compile(
+    r"(<[^>]+>|&[a-zA-Z0-9#]+;|\{[a-zA-Z0-9_.:!-]*\})",
+    _re.IGNORECASE,
+)
 _SC_SKIP_RE = _re.compile(
-    r"(<[^>]+>|&[a-zA-Z0-9#]+;|https?://\S+|(?:^|(?<=[\s(/|]))[/.][a-zA-Z0-9_]+|@[a-zA-Z0-9_]+)",
+    r"(<[^>]+>|&[a-zA-Z0-9#]+;|\{[a-zA-Z0-9_.:!-]*\}|https?://\S+|(?:^|(?<=[\s(/|]))[/.][a-zA-Z0-9_]+|@[a-zA-Z0-9_]+)",
     _re.IGNORECASE,
 )
 
@@ -17,11 +21,10 @@ def to_small_caps(text: str, *, keep_commands: bool = True) -> str:
     raw = str(text or "")
     if not raw:
         return ""
-    if not keep_commands:
-        return raw.lower().translate(_SMALL_CAPS_MAP)
+    pattern = _SC_SKIP_RE if keep_commands else _SC_STRUCT_RE
     out: list[str] = []
     pos = 0
-    for m in _SC_SKIP_RE.finditer(raw):
+    for m in pattern.finditer(raw):
         if m.start() > pos:
             out.append(raw[pos : m.start()].lower().translate(_SMALL_CAPS_MAP))
         out.append(m.group(0))

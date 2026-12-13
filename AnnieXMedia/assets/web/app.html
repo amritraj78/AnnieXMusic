@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>AnnieXMusic Mini App</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://telegram.org" crossorigin>
+<script defer src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   :root {
     --bg: #07060d;
@@ -578,14 +579,19 @@
 </nav>
 
 <script>
-const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-if (tg) {
-  tg.ready();
-  tg.expand();
-  try { tg.setHeaderColor("#07060d"); tg.setBackgroundColor("#07060d"); } catch (e) {}
+let tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+let initData = tg ? (tg.initData || "") : "";
+function syncTgContext() {
+  if (!tg && window.Telegram && window.Telegram.WebApp) tg = window.Telegram.WebApp;
+  if (tg) {
+    if (!tg._annieReady) {
+      tg._annieReady = true;
+      try { tg.ready(); tg.expand(); tg.setHeaderColor("#07060d"); tg.setBackgroundColor("#07060d"); } catch (e) {}
+    }
+    if (tg.initData) initData = tg.initData;
+  }
+  return initData;
 }
-
-const initData = tg ? (tg.initData || "") : "";
 let state = {
   sessions: [],
   selectedChatId: null,
@@ -602,7 +608,20 @@ let state = {
   volEditing: false,
   refreshing: false,
   lastLyricIdx: -1,
-  isSudo: false
+  isSudo: false,
+  _ovSeq: 0,
+  _ovAbort: null,
+  _lyricsSeq: 0,
+  _libLoaded: false,
+  _libPromise: null,
+  _selKey: "",
+  _chipsKey: "",
+  _playerKey: "",
+  _queueKey: "",
+  _sse: null,
+  _sseTimer: null,
+  _vizRaf: null,
+  _lastVizDraw: 0
 };
 let links = { channel: "https://t.me/privatethink", chat: "https://t.me/amrit_feel", owner: "https://t.me/ex_amrit" };
 
@@ -641,12 +660,13 @@ function openTgLink(url) {
 function openGame(gameName) {
   haptic("medium");
   const launchP = new URLSearchParams(location.search).get("launch");
-  const q = new URLSearchParams({ game: gameName || "beats" });
+  const q = new URLSearchParams({ game: gameName || "beats", from: "app" });
   if (launchP) q.set("launch", launchP);
   window.location.href = "/game?" + q.toString();
 }
 
 function switchTab(name) {
+  syncTgContext();
   const valid = ["player", "search", "games", "stats"];
   if (!valid.includes(name)) name = "player";
   haptic("light");
@@ -654,6 +674,7 @@ function switchTab(name) {
     document.getElementById("tab-" + t).classList.toggle("active", t === name);
     document.getElementById("nav-" + t).classList.toggle("active", t === name);
   });
+  if (name === "player" && state.localPlaying) _scheduleVizLoop();
   if (name === "games") { loadMiniLB(state.lbGame); if (initData) loadQuests(); }
   else if (name === "search" && initData) { loadLibrary(); loadGroupPlaylist(); }
   else if (name === "stats") {
@@ -663,11 +684,12 @@ function switchTab(name) {
 }
 
 async function api(path, opts = {}) {
+  syncTgContext();
   const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
   if (initData) headers["X-Telegram-Init-Data"] = initData;
   const r = await fetch(path, Object.assign({}, opts, { headers }));
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  if (!r.ok) throw new Error(data.error || data.message || ("HTTP " + r.status));
   return data;
 }
 
@@ -694,7 +716,7 @@ function renderOverview(data) {
     if (arcCard && data.user.arcade) {
       arcCard.style.display = "block";
       const ap = data.user.arcade;
-      document.getElementById("arcLvTxt").textContent = `${ap.title ? esc(ap.title) + " · " : ""}🌟 Lv ${ap.level || 1} · ${ap.xp || 0} XP`;
+      document.getElementById("arcLvTxt").textContent = `${ap.title ? ap.title + " · " : ""}🌟 Lv ${ap.level || 1} · ${ap.xp || 0} XP`;
       document.getElementById("arcStreakTxt").textContent = `🔥 ${ap.streak_days || 0}d Streak`;
     }
   } else {
@@ -703,9 +725,6 @@ function renderOverview(data) {
   const telCard = document.getElementById("ownerTelCard");
   if (telCard) {
     telCard.style.display = state.isSudo ? "block" : "none";
-    if (state.isSudo && document.getElementById("tab-stats").classList.contains("active")) {
-      loadTelemetry();
-    }
   }
   if (data.stats) {
     document.getElementById("stUptime").textContent = fmtUptime(data.stats.uptime_sec || 0);
@@ -722,10 +741,19 @@ function renderOverview(data) {
   state.sessions = data.sessions || [];
   const sel = document.getElementById("targetSelect");
   const prevSel = sel.value;
-  sel.innerHTML = '<option value="">Select a group…</option>' +
-    state.sessions.map(s => `<option value="${s.chat_id}">${esc(s.title)} (${s.active ? "Live VC" : "Idle"})</option>`).join("");
-  if (prevSel && state.sessions.some(s => String(s.chat_id) === prevSel)) sel.value = prevSel;
-  else if (state.sessions.length && !document.getElementById("manualChatId").value) sel.value = String(state.sessions[0].chat_id);
+  const selKey = state.sessions.map(s => `${s.chat_id}:${s.title || ""}:${s.active ? 1 : 0}`).join("|");
+  if (selKey !== state._selKey) {
+    state._selKey = selKey;
+    sel.innerHTML = '<option value="">Select a group…</option>' +
+      state.sessions.map(s => `<option value="${s.chat_id}">${esc(s.title)} (${s.active ? "Live VC" : "Idle"})</option>`).join("");
+    if (prevSel && state.sessions.some(s => String(s.chat_id) === prevSel)) sel.value = prevSel;
+    else if (state.sessions.length && !document.getElementById("manualChatId").value) {
+      sel.value = String(state.sessions[0].chat_id);
+      if (sel.value !== prevSel && initData && document.getElementById("tab-search")?.classList.contains("active")) {
+        loadGroupPlaylist();
+      }
+    }
+  }
 
   if (!state.selectedChatId || !state.sessions.some(s => s.chat_id === state.selectedChatId)) {
     const activeFirst = state.sessions.find(s => s.active) || state.sessions[0];
@@ -738,20 +766,29 @@ function renderOverview(data) {
   const qFilterWrap = document.getElementById("queueFilterWrap");
   if (!state.sessions.length) {
     state.activeSession = null;
-    chipsEl.innerHTML = "";
+    if (state._chipsKey !== "") { state._chipsKey = ""; chipsEl.innerHTML = ""; }
     if (qHeadActs) qHeadActs.style.display = "none";
     if (qDurTot) qDurTot.textContent = "";
     if (qFilterWrap) qFilterWrap.style.display = "none";
     if (state.lyricsOpen) toggleLyrics(false);
-    document.getElementById("playerArea").innerHTML =
-      `<div class="empty">${data.authenticated ? "No active Voice Chats visible for your account right now. Use the Play tab to start a song!" : "Open via Telegram bot Menu Button to view & control Voice Chats."}</div>`;
-    document.getElementById("queueList").innerHTML = '<div class="empty">Nothing queued yet.</div>';
+    const emptyKey = `none:${data.authenticated ? 1 : 0}`;
+    if (state._playerKey !== emptyKey) {
+      state._playerKey = emptyKey;
+      state._queueKey = "";
+      document.getElementById("playerArea").innerHTML =
+        `<div class="empty">${data.authenticated ? "No active Voice Chats visible for your account right now. Use the Play tab to start a song!" : "Open via Telegram bot Menu Button to view & control Voice Chats."}</div>`;
+      document.getElementById("queueList").innerHTML = '<div class="empty">Nothing queued yet.</div>';
+    }
     return;
   }
 
-  chipsEl.innerHTML = state.sessions.map(s =>
-    `<span class="chip ${s.chat_id === state.selectedChatId ? "active" : ""}" onclick="selectSession(${s.chat_id})">${esc(s.title)} ${s.active ? "🔊" : ""}</span>`
-  ).join("");
+  const chipsKey = `${state.selectedChatId}|${selKey}`;
+  if (chipsKey !== state._chipsKey) {
+    state._chipsKey = chipsKey;
+    chipsEl.innerHTML = state.sessions.map(s =>
+      `<span class="chip ${s.chat_id === state.selectedChatId ? "active" : ""}" onclick="selectSession(${s.chat_id})">${esc(s.title)} ${s.active ? "🔊" : ""}</span>`
+    ).join("");
+  }
 
   const cur = state.sessions.find(s => s.chat_id === state.selectedChatId);
   state.activeSession = cur || null;
@@ -761,12 +798,17 @@ function renderOverview(data) {
     if (qDurTot) qDurTot.textContent = "";
     if (qFilterWrap) qFilterWrap.style.display = "none";
     if (state.lyricsOpen) toggleLyrics(false);
-    const idleBtn = cur && cur.can_control
-      ? `<div style="margin-top:10px;"><button class="${cur.is_247 ? "cyan" : ""}" onclick="sendControl('247')">🌙 24/7 Mode: ${cur.is_247 ? "ON" : "OFF"}</button></div>`
-      : "";
-    document.getElementById("playerArea").innerHTML =
-      `<div class="empty">Voice Chat is idle in this group. Open the <strong>Play</strong> tab to start streaming!${idleBtn}</div>`;
-    document.getElementById("queueList").innerHTML = '<div class="empty">Queue is empty.</div>';
+    const idleKey = `idle:${cur ? cur.chat_id : "none"}:${cur && cur.can_control ? 1 : 0}:${cur && cur.is_247 ? 1 : 0}`;
+    if (state._playerKey !== idleKey) {
+      state._playerKey = idleKey;
+      state._queueKey = "";
+      const idleBtn = cur && cur.can_control
+        ? `<div style="margin-top:10px;"><button class="${cur.is_247 ? "cyan" : ""}" onclick="sendControl('247')">🌙 24/7 Mode: ${cur.is_247 ? "ON" : "OFF"}</button></div>`
+        : "";
+      document.getElementById("playerArea").innerHTML =
+        `<div class="empty">Voice Chat is idle in this group. Open the <strong>Play</strong> tab to start streaming!${idleBtn}</div>`;
+      document.getElementById("queueList").innerHTML = '<div class="empty">Queue is empty.</div>';
+    }
     return;
   }
 
@@ -775,105 +817,133 @@ function renderOverview(data) {
   state.localTotal = Math.max(0, t.total_sec || 0);
   if (!state.seeking) state.localPlayed = Math.max(0, t.played_sec || 0);
 
-  const thumb = t.vidid && /^[a-zA-Z0-9_-]{11}$/.test(t.vidid)
-    ? `https://img.youtube.com/vi/${esc(t.vidid)}/hqdefault.jpg`
-    : "https://files.catbox.moe/veykzq.jpg";
-  const nextLoop = cur.loop === 0 ? 1 : (cur.loop === 1 ? 3 : 0);
-  const dis = cur.can_control ? "" : "disabled";
-  const seekDis = (!cur.can_control || state.localTotal <= 12) ? "disabled" : "";
-  const hasVid = /^[a-zA-Z0-9_-]{11}$/.test(t.vidid || "");
+  const playerKey = JSON.stringify([
+    cur.chat_id, !!cur.playing, cur.loop || 0, !!cur.autoplay, !!cur.is_247, !!cur.can_control,
+    cur.fx || "normal", cur.volume || 100, cur.speed || 1.0, (cur.sleep_sec || 0) > 0 ? 1 : 0,
+    cur.vquality || "auto", !!cur.autolevel, !!cur.autotrim, !!cur.autodj, !!cur.autolyrics,
+    !!cur.clean_player, !!cur.clean_mode, cur.fairqueue || 0, !!cur.request_mode, !!state.lyricsOpen,
+    t.vidid || "", t.title || "", t.by || "", t.streamtype || "", t.dedication || "",
+    t.duration || "", state.localTotal, !!t.mystery
+  ]);
 
-  document.getElementById("playerArea").innerHTML = `
-    <div class="now-playing">
-      <img class="thumb" src="${thumb}" onerror="this.onerror=null;this.src='https://files.catbox.moe/veykzq.jpg'">
-      <div class="np-meta">
-        <div class="np-title">${esc(t.title)}</div>
-        <div class="np-sub">${esc(t.by || "User")} • ${esc(t.streamtype.toUpperCase())}</div>
-        ${t.dedication ? `<div class="np-sub" style="color:var(--gold);">💝 Dedicated: ${esc(t.dedication)}</div>` : ""}
-        <span class="badge ${cur.playing ? "" : "paused"}">${cur.playing ? "▶ Playing" : "⏸ Paused"}</span>
-        ${cur.loop ? `<span class="badge" style="margin-left:5px;">🔁 Loop ${cur.loop}</span>` : ""}
-        ${cur.fairqueue > 0 ? `<span class="badge" style="margin-left:5px;">🎚️ Fair ${cur.fairqueue}</span>` : ""}
-        ${cur.request_mode ? `<span class="badge" style="margin-left:5px;">🎛️ DJ Gate</span>` : ""}
-      </div>
-    </div>
-    <div class="seek-wrap">
-      <span class="seek-time" id="seekTimeCur">${fmtSec(state.localPlayed)}</span>
-      <input type="range" class="seek-slider" id="seekSlider" min="0" max="${Math.max(1, state.localTotal)}" value="${Math.min(Math.max(1, state.localTotal), state.localPlayed)}" ${seekDis} oninput="onSeekInput(this.value)" onchange="commitSeek(this.value)" onpointercancel="state.seeking=false" onblur="state.seeking=false">
-      <span class="seek-time" style="text-align:right;">${esc(t.duration)}</span>
-    </div>
-    <div class="viz-bar-wrap"><canvas id="beatViz" width="280" height="28"></canvas></div>
-    <div class="controls">
-      <button class="primary" ${dis} onclick="sendControl('${cur.playing ? "pause" : "resume"}')">${cur.playing ? "⏸ Pause" : "▶ Resume"}</button>
-      <button ${dis} onclick="sendControl('skip')">⏭ Skip</button>
-      <button ${dis} onclick="sendControl('loop', ${nextLoop})">🔁 ${cur.loop ? "x" + cur.loop : "Off"}</button>
-      <button class="danger" ${dis} onclick="sendControl('stop')">⏹ Stop</button>
-    </div>
-    <div class="util-row">
-      <button class="${cur.autoplay ? "on" : ""}" ${dis} onclick="sendControl('autoplay')">📻 Autoplay ${cur.autoplay ? "ON" : "OFF"}</button>
-      <button class="${state.lyricsOpen ? "on" : ""}" ${t.mystery ? "disabled" : ""} onclick="toggleLyrics()">📜 Lyrics</button>
-      <button ${hasVid && !t.mystery ? "" : "disabled"} onclick="saveCurrentTrack()">❤️ Save</button>
-    </div>
-    <div class="chips" style="margin-top:8px;margin-bottom:2px;justify-content:space-between;align-items:center;">
-      <div class="chips" style="margin-bottom:0;gap:5px;">
-        ${[["fire","🔥"],["dance","💃"],["feels","😭"],["mindblown","🤯"]].map(([rk,em]) => {
-          const cnt = (cur.reactions && cur.reactions[rk]) || 0;
-          return `<span class="chip" id="reactChip-${rk}" onclick="reactCurrent('${rk}')">${em} ${cnt}</span>`;
-        }).join("")}
-      </div>
-      <button class="q-mini cyan" ${dis || t.mystery ? "disabled" : ""} onclick="queueSimilar(this)">✨ Queue Similar</button>
-    </div>
-    <div class="studio-box">
-      <div class="studio-head">
-        <span class="studio-lbl">🎛️ Audio Studio (${esc((cur.fx || "normal").toUpperCase())})</span>
-        <div class="q-acts">
-          ${cur.sleep_sec > 0 ? `<span class="badge">⏳ ${fmtSec(cur.sleep_sec)}</span>` : ""}
-          <button class="q-mini ${cur.is_247 ? "cyan" : ""}" ${dis} onclick="sendControl('247')">🌙 24/7 ${cur.is_247 ? "ON" : "OFF"}</button>
+  if (playerKey !== state._playerKey) {
+    state._playerKey = playerKey;
+    const thumb = t.vidid && /^[a-zA-Z0-9_-]{11}$/.test(t.vidid)
+      ? `https://img.youtube.com/vi/${esc(t.vidid)}/hqdefault.jpg`
+      : "https://files.catbox.moe/veykzq.jpg";
+    const nextLoop = cur.loop === 0 ? 1 : (cur.loop === 1 ? 3 : 0);
+    const dis = cur.can_control ? "" : "disabled";
+    const seekDis = (!cur.can_control || state.localTotal <= 12) ? "disabled" : "";
+    const hasVid = /^[a-zA-Z0-9_-]{11}$/.test(t.vidid || "");
+
+    document.getElementById("playerArea").innerHTML = `
+      <div class="now-playing">
+        <img class="thumb" src="${thumb}" onerror="this.onerror=null;this.src='https://files.catbox.moe/veykzq.jpg'">
+        <div class="np-meta">
+          <div class="np-title">${esc(t.title)}</div>
+          <div class="np-sub">${esc(t.by || "User")} • ${esc(t.streamtype.toUpperCase())}</div>
+          ${t.dedication ? `<div class="np-sub" style="color:var(--gold);">💝 Dedicated: ${esc(t.dedication)}</div>` : ""}
+          <span class="badge ${cur.playing ? "" : "paused"}">${cur.playing ? "▶ Playing" : "⏸ Paused"}</span>
+          ${cur.loop ? `<span class="badge" style="margin-left:5px;">🔁 Loop ${cur.loop}</span>` : ""}
+          ${cur.fairqueue > 0 ? `<span class="badge" style="margin-left:5px;">🎚️ Fair ${cur.fairqueue}</span>` : ""}
+          ${cur.request_mode ? `<span class="badge" style="margin-left:5px;">🎛️ DJ Gate</span>` : ""}
         </div>
       </div>
-      <div class="chips" style="margin-bottom:4px;">
-        ${[["normal","Normal"],["bass","🔊 Bass"],["8d","🎧 8D"],["lofi","🎸 Lofi"],["vocal","🎤 Vocal"],["karaoke","🎙️ Karaoke"],["concert","🏟️ Concert"],["chipmunk","🐿️ Chipmunk"],["vaporwave","🌆 Vaporwave"],["slowed","🌊 Slowed"],["nightcore","⚡ Nightcore"]].map(([k,lbl]) =>
-          `<span class="chip ${(cur.fx || "normal") === k ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('fx','${k}')"` : ""}>${lbl}</span>`
-        ).join("")}
+      <div class="seek-wrap">
+        <span class="seek-time" id="seekTimeCur">${fmtSec(state.localPlayed)}</span>
+        <input type="range" class="seek-slider" id="seekSlider" min="0" max="${Math.max(1, state.localTotal)}" value="${Math.min(Math.max(1, state.localTotal), state.localPlayed)}" ${seekDis} oninput="onSeekInput(this.value)" onchange="commitSeek(this.value)" onpointercancel="state.seeking=false" onblur="state.seeking=false">
+        <span class="seek-time" style="text-align:right;">${esc(t.duration)}</span>
       </div>
-      <div class="vol-row">
-        <span style="font-size:0.8rem;">🔊</span>
-        <input type="range" class="seek-slider" min="10" max="200" step="5" value="${cur.volume || 100}" ${dis} oninput="onVolInput(this.value)" onchange="commitVol(this.value)" onpointercancel="state.volEditing=false" onblur="state.volEditing=false">
-        <span class="vol-val" id="volVal">${cur.volume || 100}%</span>
+      <div class="viz-bar-wrap"><canvas id="beatViz" width="280" height="28"></canvas></div>
+      <div class="controls">
+        <button class="primary" ${dis} onclick="sendControl('${cur.playing ? "pause" : "resume"}')">${cur.playing ? "⏸ Pause" : "▶ Resume"}</button>
+        <button ${dis} onclick="sendControl('skip')">⏭ Skip</button>
+        <button ${dis} onclick="sendControl('loop', ${nextLoop})">🔁 ${cur.loop ? "x" + cur.loop : "Off"}</button>
+        <button class="danger" ${dis} onclick="sendControl('stop')">⏹ Stop</button>
       </div>
-      <div class="chips" style="margin-bottom:4px;">
-        <span style="font-size:0.72rem;color:var(--muted);align-self:center;">⏩ Speed:</span>
-        ${[0.85,1.0,1.25,1.5].map(sp =>
-          `<span class="chip ${Math.abs((cur.speed || 1.0) - sp) < 0.05 ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('speed',${sp})"` : ""}>${sp}x</span>`
-        ).join("")}
+      <div class="util-row">
+        <button class="${cur.autoplay ? "on" : ""}" ${dis} onclick="sendControl('autoplay')">📻 Autoplay ${cur.autoplay ? "ON" : "OFF"}</button>
+        <button class="${state.lyricsOpen ? "on" : ""}" ${t.mystery ? "disabled" : ""} onclick="toggleLyrics()">📜 Lyrics</button>
+        <button ${hasVid && !t.mystery ? "" : "disabled"} onclick="saveCurrentTrack()">❤️ Save</button>
       </div>
-      <div class="chips" style="margin-bottom:4px;">
-        <span style="font-size:0.72rem;color:var(--muted);align-self:center;">⏳ Sleep:</span>
-        ${[[0,"Off"],[15,"15m"],[30,"30m"],[60,"60m"]].map(([m,lbl]) =>
-          `<span class="chip ${m === 0 && !cur.sleep_sec ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('sleep',${m})"` : ""}>${lbl}</span>`
-        ).join("")}
+      <div class="chips" style="margin-top:8px;margin-bottom:2px;justify-content:space-between;align-items:center;">
+        <div class="chips" style="margin-bottom:0;gap:5px;">
+          ${[["fire","🔥"],["dance","💃"],["feels","😭"],["mindblown","🤯"]].map(([rk,em]) => {
+            const cnt = (cur.reactions && cur.reactions[rk]) || 0;
+            return `<span class="chip" id="reactChip-${rk}" onclick="reactCurrent('${rk}')">${em} ${cnt}</span>`;
+          }).join("")}
+        </div>
+        <button class="q-mini cyan" ${dis || t.mystery ? "disabled" : ""} onclick="queueSimilar(this)">✨ Queue Similar</button>
       </div>
-      <div class="chips" style="margin-bottom:4px;">
-        <span style="font-size:0.72rem;color:var(--muted);align-self:center;">🎬 Video:</span>
-        ${[["auto","Auto"],["480p","480p ⚡"],["720p","720p HD"]].map(([vq,lbl]) =>
-          `<span class="chip ${(cur.vquality || "auto") === vq ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('vquality','${vq}')"` : ""}>${lbl}</span>`
-        ).join("")}
+      <div class="studio-box">
+        <div class="studio-head">
+          <span class="studio-lbl">🎛️ Audio Studio (${esc((cur.fx || "normal").toUpperCase())})</span>
+          <div class="q-acts">
+            ${cur.sleep_sec > 0 ? `<span class="badge" id="sleepBadge">⏳ ${fmtSec(cur.sleep_sec)}</span>` : ""}
+            <button class="q-mini ${cur.is_247 ? "cyan" : ""}" ${dis} onclick="sendControl('247')">🌙 24/7 ${cur.is_247 ? "ON" : "OFF"}</button>
+          </div>
+        </div>
+        <div class="chips" style="margin-bottom:4px;">
+          ${[["normal","Normal"],["bass","🔊 Bass"],["8d","🎧 8D"],["lofi","🎸 Lofi"],["vocal","🎤 Vocal"],["karaoke","🎙️ Karaoke"],["concert","🏟️ Concert"],["chipmunk","🐿️ Chipmunk"],["vaporwave","🌆 Vaporwave"],["slowed","🌊 Slowed"],["nightcore","⚡ Nightcore"]].map(([k,lbl]) =>
+            `<span class="chip ${(cur.fx || "normal") === k ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('fx','${k}')"` : ""}>${lbl}</span>`
+          ).join("")}
+        </div>
+        <div class="vol-row">
+          <span style="font-size:0.8rem;">🔊</span>
+          <input type="range" class="seek-slider" min="10" max="200" step="5" value="${cur.volume || 100}" ${dis} oninput="onVolInput(this.value)" onchange="commitVol(this.value)" onpointercancel="state.volEditing=false" onblur="state.volEditing=false">
+          <span class="vol-val" id="volVal">${cur.volume || 100}%</span>
+        </div>
+        <div class="chips" style="margin-bottom:4px;">
+          <span style="font-size:0.72rem;color:var(--muted);align-self:center;">⏩ Speed:</span>
+          ${[0.85,1.0,1.25,1.5].map(sp =>
+            `<span class="chip ${Math.abs((cur.speed || 1.0) - sp) < 0.05 ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('speed',${sp})"` : ""}>${sp}x</span>`
+          ).join("")}
+        </div>
+        <div class="chips" style="margin-bottom:4px;">
+          <span style="font-size:0.72rem;color:var(--muted);align-self:center;">⏳ Sleep:</span>
+          ${[[0,"Off"],[15,"15m"],[30,"30m"],[60,"60m"]].map(([m,lbl]) =>
+            `<span class="chip ${m === 0 && !cur.sleep_sec ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('sleep',${m})"` : ""}>${lbl}</span>`
+          ).join("")}
+        </div>
+        <div class="chips" style="margin-bottom:4px;">
+          <span style="font-size:0.72rem;color:var(--muted);align-self:center;">🎬 Video:</span>
+          ${[["auto","Auto"],["480p","480p ⚡"],["720p","720p HD"]].map(([vq,lbl]) =>
+            `<span class="chip ${(cur.vquality || "auto") === vq ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('vquality','${vq}')"` : ""}>${lbl}</span>`
+          ).join("")}
+        </div>
+        <div class="chips" style="margin-bottom:4px;">
+          <span style="font-size:0.72rem;color:var(--muted);align-self:center;">✨ DSP:</span>
+          <span class="chip ${cur.autolevel ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autolevel')"` : ""}>🔊 Auto Level</span>
+          <span class="chip ${cur.autotrim ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autotrim')"` : ""}>✂️ Trim Silence</span>
+        </div>
+        <div class="chips" style="margin-bottom:0;">
+          <span style="font-size:0.72rem;color:var(--muted);align-self:center;">🤖 Auto:</span>
+          <span class="chip" ${cur.can_control ? `onclick="sendControl('auto_all', true)"` : ""}>⚡ All Auto ON</span>
+          <span class="chip ${cur.autodj ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autodj')"` : ""}>🎙️ Auto DJ</span>
+          <span class="chip ${cur.autolyrics ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autolyrics')"` : ""}>🎼 Auto Lyrics</span>
+          <span class="chip ${cur.clean_player ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('clean_player')"` : ""}>🃏 Clean Card</span>
+          <span class="chip ${cur.clean_mode ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('clean_mode')"` : ""}>🧹 Filter</span>
+        </div>
       </div>
-      <div class="chips" style="margin-bottom:4px;">
-        <span style="font-size:0.72rem;color:var(--muted);align-self:center;">✨ DSP:</span>
-        <span class="chip ${cur.autolevel ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autolevel')"` : ""}>🔊 Auto Level</span>
-        <span class="chip ${cur.autotrim ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autotrim')"` : ""}>✂️ Trim Silence</span>
-      </div>
-      <div class="chips" style="margin-bottom:0;">
-        <span style="font-size:0.72rem;color:var(--muted);align-self:center;">🤖 Auto:</span>
-        <span class="chip" ${cur.can_control ? `onclick="sendControl('auto_all', true)"` : ""}>⚡ All Auto ON</span>
-        <span class="chip ${cur.autodj ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autodj')"` : ""}>🎙️ Auto DJ</span>
-        <span class="chip ${cur.autolyrics ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('autolyrics')"` : ""}>🎼 Auto Lyrics</span>
-        <span class="chip ${cur.clean_player ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('clean_player')"` : ""}>🃏 Clean Card</span>
-        <span class="chip ${cur.clean_mode ? "active" : ""}" ${cur.can_control ? `onclick="sendControl('clean_mode')"` : ""}>🧹 Filter</span>
-      </div>
-    </div>
-    ${cur.can_control ? "" : '<div class="sub" style="margin-top:8px;">Admin rights required in this group to control playback.</div>'}
-  `;
+      ${cur.can_control ? "" : '<div class="sub" style="margin-top:8px;">Admin rights required in this group to control playback.</div>'}
+    `;
+    _drawVizFrame(true);
+  } else {
+    if (!state.seeking) {
+      const tEl = document.getElementById("seekTimeCur");
+      const sEl = document.getElementById("seekSlider");
+      if (tEl) tEl.textContent = fmtSec(state.localPlayed);
+      if (sEl) sEl.value = String(Math.min(Math.max(1, state.localTotal), state.localPlayed));
+    }
+    const sbEl = document.getElementById("sleepBadge");
+    if (sbEl && cur.sleep_sec > 0) sbEl.textContent = "⏳ " + fmtSec(cur.sleep_sec);
+    const emojiMap = { fire: "🔥", dance: "💃", feels: "😭", mindblown: "🤯" };
+    Object.entries(emojiMap).forEach(([rk, em]) => {
+      const rc = document.getElementById("reactChip-" + rk);
+      if (rc) rc.textContent = `${em} ${(cur.reactions && cur.reactions[rk]) || 0}`;
+    });
+  }
+  if (state.localPlaying) _scheduleVizLoop();
 
   if (state.lyricsOpen && t.title && t.title !== state.lyricsTitle) {
     loadLyrics(t.title);
@@ -885,7 +955,11 @@ function renderOverview(data) {
       ? `(${cur.queue.length} • ⏱ ${fmtSec(cur.queue_total_sec)})`
       : (cur.queue && cur.queue.length ? `(${cur.queue.length})` : "");
   }
-  renderQueueList();
+  const queueKey = JSON.stringify([cur.chat_id, !!cur.can_control, !!cur.autoplay, cur.queue || []]);
+  if (queueKey !== state._queueKey) {
+    state._queueKey = queueKey;
+    renderQueueList();
+  }
 }
 
 function renderQueueList() {
@@ -929,11 +1003,22 @@ function renderQueueList() {
 function selectSession(cid) { state.selectedChatId = cid; refreshOverview(); }
 
 async function refreshOverview() {
-  if (state.refreshing) return;
+  if (state._ovAbort) { try { state._ovAbort.abort(); } catch (e) {} }
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  state._ovAbort = ctrl;
+  const seq = ++state._ovSeq;
   state.refreshing = true;
-  try { renderOverview(await api("/api/overview")); }
-  catch (e) { console.error(e); }
-  finally { state.refreshing = false; }
+  try {
+    const data = await api("/api/overview", ctrl ? { signal: ctrl.signal } : {});
+    if (seq === state._ovSeq) renderOverview(data);
+  }
+  catch (e) { if (e && e.name !== "AbortError") console.error(e); }
+  finally {
+    if (seq === state._ovSeq) {
+      state.refreshing = false;
+      state._ovAbort = null;
+    }
+  }
 }
 
 async function sendControl(action, value = null) {
@@ -1037,7 +1122,11 @@ async function playTrackIdx(idx, video, btn, playNext = false) {
     if (res.status === "requested") {
       showToast("🎛️ Sent to Group Admins for approval: " + res.title);
     } else {
+      if (res.status === "requested") {
+      showToast("🎛️ Sent to Group Admins for approval: " + res.title);
+    } else {
       showToast((res.status === "queued" ? "Queued #" + res.position : "Now Playing") + ": " + res.title);
+    }
     }
     await refreshOverview();
     switchTab("player");
@@ -1096,18 +1185,22 @@ document.getElementById("searchInput").addEventListener("keydown", e => {
 document.getElementById("targetSelect").addEventListener("change", () => {
   const m = document.getElementById("manualChatId");
   if (m) m.value = "";
+  if (initData && document.getElementById("tab-search")?.classList.contains("active")) loadGroupPlaylist();
+});
+document.getElementById("manualChatId").addEventListener("change", () => {
+  if (initData && document.getElementById("tab-search")?.classList.contains("active")) loadGroupPlaylist();
 });
 
-(function handleStartupRoute() {
+function handleStartupRoute() {
   const urlParams = new URLSearchParams(location.search);
   const startParam = tg?.initDataUnsafe?.start_param || "";
   const tab = urlParams.get("tab") || (["player", "search", "games", "stats"].includes(startParam) ? startParam : "");
-  if (tab) switchTab(tab);
   if (startParam.startsWith("c_")) {
     const cid = startParam.slice(2);
     if (/^-?\d+$/.test(cid)) document.getElementById("manualChatId").value = cid;
   }
-})();
+  if (tab) switchTab(tab);
+}
 
 function onSeekInput(val) {
   state.seeking = true;
@@ -1122,6 +1215,12 @@ async function commitSeek(val) {
   await sendControl("seek", target);
 }
 
+function seekFromLyric(sec) {
+  const cur = state.activeSession;
+  if (!cur || !cur.can_control) return showToast("Admin rights required in this group to seek.");
+  commitSeek(sec);
+}
+
 function toggleLyrics(force) {
   state.lyricsOpen = typeof force === "boolean" ? force : !state.lyricsOpen;
   const card = document.getElementById("lyricsCard");
@@ -1134,6 +1233,7 @@ async function loadLyrics(title) {
   if (!title) return;
   state.lyricsTitle = title;
   state.lastLyricIdx = -1;
+  const reqSeq = ++state._lyricsSeq;
   const bodyEl = document.getElementById("lyricsBody");
   const metaEl = document.getElementById("lyricsMeta");
   bodyEl.innerHTML = '<div class="empty">Searching lyrics…</div>';
@@ -1141,6 +1241,7 @@ async function loadLyrics(title) {
   try {
     const durParam = state.localTotal > 0 ? ("&dur=" + Math.round(state.localTotal)) : "";
     const data = await api("/api/lyrics?title=" + encodeURIComponent(title) + durParam);
+    if (reqSeq !== state._lyricsSeq || state.lyricsTitle !== title) return;
     state.lyricsData = data;
     if (!data.found) {
       bodyEl.innerHTML = '<div class="empty">Lyrics not available for this track.</div>';
@@ -1149,7 +1250,7 @@ async function loadLyrics(title) {
     metaEl.textContent = (data.artist ? data.artist + " — " : "") + (data.title || title);
     if (data.synced && data.lines && data.lines.length) {
       bodyEl.innerHTML = data.lines.map((ln, idx) =>
-        `<div class="lyr-line" id="lyr-${idx}" data-t="${ln.time_sec}" style="cursor:pointer;" title="Tap to seek" onclick="commitSeek(${Math.max(1, Math.round(Number(ln.time_sec) || 0))})">${esc(ln.text)}</div>`
+        `<div class="lyr-line" id="lyr-${idx}" data-t="${ln.time_sec}" style="cursor:pointer;" title="Tap to seek" onclick="seekFromLyric(${Math.max(0, Math.round(Number(ln.time_sec) || 0))})">${esc(ln.text)}</div>`
       ).join("");
       syncLyricsHighlight();
     } else {
@@ -1158,7 +1259,9 @@ async function loadLyrics(title) {
       ).join("");
     }
   } catch (e) {
-    bodyEl.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    if (reqSeq === state._lyricsSeq && state.lyricsTitle === title) {
+      bodyEl.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    }
   }
 }
 
@@ -1170,19 +1273,24 @@ function syncLyricsHighlight() {
     if (lines[i].time_sec <= state.localPlayed + 0.4) activeIdx = i;
     else break;
   }
-  const changed = activeIdx !== state.lastLyricIdx;
+  const prevIdx = state.lastLyricIdx;
+  if (activeIdx === prevIdx) return;
   state.lastLyricIdx = activeIdx;
   const fsOpen = document.getElementById("karaokeFs")?.classList.contains("open");
-  lines.forEach((_, i) => {
-    ["lyr-", "kfs-"].forEach(pref => {
-      const el = document.getElementById(pref + i);
-      if (!el) return;
-      const isAct = i === activeIdx;
-      el.classList.toggle("active", isAct);
-      if (isAct && changed && el.scrollIntoView && ((pref === "lyr-" && state.lyricsOpen) || (pref === "kfs-" && fsOpen))) {
-        el.scrollIntoView({ block: "center", behavior: "smooth" });
+  ["lyr-", "kfs-"].forEach(pref => {
+    if (prevIdx >= 0) {
+      const prevEl = document.getElementById(pref + prevIdx);
+      if (prevEl) prevEl.classList.remove("active");
+    }
+    if (activeIdx >= 0) {
+      const nextEl = document.getElementById(pref + activeIdx);
+      if (nextEl) {
+        nextEl.classList.add("active");
+        if (nextEl.scrollIntoView && ((pref === "lyr-" && state.lyricsOpen) || (pref === "kfs-" && fsOpen))) {
+          nextEl.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
       }
-    });
+    }
   });
 }
 
@@ -1202,7 +1310,7 @@ function toggleKaraoke(open) {
   }
   if (d.synced && d.lines && d.lines.length) {
     bodyEl.innerHTML = d.lines.map((ln, idx) =>
-      `<div class="lyr-line" id="kfs-${idx}" style="cursor:pointer;" onclick="commitSeek(${Math.max(1, Math.round(Number(ln.time_sec) || 0))})">${esc(ln.text)}</div>`
+      `<div class="lyr-line" id="kfs-${idx}" style="cursor:pointer;" onclick="seekFromLyric(${Math.max(0, Math.round(Number(ln.time_sec) || 0))})">${esc(ln.text)}</div>`
     ).join("");
     syncLyricsHighlight();
   } else {
@@ -1279,24 +1387,48 @@ async function loadQuests() {
 }
 
 let _vizPhase = 0;
-setInterval(() => {
+function _drawVizFrame(forceOnce = false) {
   const cvs = document.getElementById("beatViz");
-  if (!cvs || document.hidden) return;
+  if (!cvs) return false;
+  if (!forceOnce && (document.hidden || !document.getElementById("tab-player")?.classList.contains("active"))) return false;
   const c = cvs.getContext("2d");
-  if (!c) return;
-  const w = cvs.width, h = cvs.height;
-  c.clearRect(0, 0, w, h);
-  const bars = 24, gap = 3, bw = Math.max(4, (w - gap * (bars - 1)) / bars);
-  _vizPhase += state.localPlaying ? 0.24 : 0.03;
+  if (!c) return false;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssW = Math.max(160, cvs.clientWidth || 280);
+  const cssH = 28;
+  const targetW = Math.round(cssW * dpr), targetH = Math.round(cssH * dpr);
+  if (cvs.width !== targetW || cvs.height !== targetH) {
+    cvs.width = targetW; cvs.height = targetH;
+  }
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, cssW, cssH);
+  const bars = 24, gap = 3, bw = Math.max(4, (cssW - gap * (bars - 1)) / bars);
+  _vizPhase += state.localPlaying ? 0.22 : 0.0;
   for (let i = 0; i < bars; i++) {
     const amp = state.localPlaying
       ? (0.28 + 0.68 * Math.abs(Math.sin(_vizPhase + i * 0.55) * Math.cos(_vizPhase * 0.6 - i * 0.3)))
       : 0.14;
-    const bh = Math.max(3, Math.round(h * amp));
+    const bh = Math.max(3, Math.round(cssH * amp));
     c.fillStyle = i % 2 === 0 ? "#ff4d94" : "#00f5d4";
-    c.fillRect(i * (bw + gap), h - bh, bw, bh);
+    c.fillRect(i * (bw + gap), cssH - bh, bw, bh);
   }
-}, 90);
+  return true;
+}
+
+function _vizTick(now) {
+  state._vizRaf = null;
+  if (!state.localPlaying || document.hidden || !document.getElementById("tab-player")?.classList.contains("active")) return;
+  if (now - state._lastVizDraw >= 60) {
+    state._lastVizDraw = now;
+    if (!_drawVizFrame(false)) return;
+  }
+  state._vizRaf = requestAnimationFrame(_vizTick);
+}
+
+function _scheduleVizLoop() {
+  if (state._vizRaf || !state.localPlaying || document.hidden || !document.getElementById("tab-player")?.classList.contains("active")) return;
+  state._vizRaf = requestAnimationFrame(_vizTick);
+}
 
 async function saveTrackPayload(vidid, title, duration, thumb) {
   haptic("light");
@@ -1354,12 +1486,19 @@ function renderLibrary() {
   ).join("");
 }
 
-async function loadLibrary() {
-  try {
-    const data = await api("/api/playlists");
-    state.library = data.tracks || [];
-    renderLibrary();
-  } catch (e) {}
+async function loadLibrary(force = false) {
+  if (!force && state._libLoaded) return;
+  if (state._libPromise) return state._libPromise;
+  state._libPromise = (async () => {
+    try {
+      const data = await api("/api/playlists");
+      state.library = data.tracks || [];
+      state._libLoaded = true;
+      renderLibrary();
+    } catch (e) {}
+    finally { state._libPromise = null; }
+  })();
+  return state._libPromise;
 }
 
 async function removeSavedIdx(idx) {
@@ -1384,7 +1523,11 @@ async function playSavedIdx(idx, btn, isVideo = false) {
       method: "POST",
       body: JSON.stringify({ chat_id: target, query: tr.link, vidid: tr.vidid, title: tr.title, duration: tr.duration, thumb: tr.thumb, video: !!isVideo })
     });
-    showToast((res.status === "queued" ? "Queued #" + res.position : "Now Playing") + ": " + res.title);
+    if (res.status === "requested") {
+      showToast("🎛️ Sent to Group Admins for approval: " + res.title);
+    } else {
+      showToast((res.status === "queued" ? "Queued #" + res.position : "Now Playing") + ": " + res.title);
+    }
     await refreshOverview();
     switchTab("player");
   } catch (e) { showToast(e.message); }
@@ -1556,9 +1699,16 @@ try {
 } catch (e) {}
 renderRecentSearches();
 
+function _closeSSE() {
+  if (state._sseTimer) { clearTimeout(state._sseTimer); state._sseTimer = null; }
+  if (state._sse) { try { state._sse.close(); } catch (e) {} state._sse = null; }
+  state.sseOk = false;
+}
+
 function initSSE() {
-  if (!initData || typeof EventSource === "undefined") return;
-  if (state._sse) { try { state._sse.close(); } catch (e) {} }
+  syncTgContext();
+  if (!initData || typeof EventSource === "undefined" || document.hidden) return;
+  _closeSSE();
   try {
     const es = new EventSource("/api/events?init=" + encodeURIComponent(initData));
     state._sse = es;
@@ -1568,15 +1718,49 @@ function initSSE() {
       try { renderOverview(JSON.parse(evt.data)); } catch (e) {}
     });
     es.onerror = () => {
-      state.sseOk = false;
-      try { es.close(); } catch (e) {}
-      setTimeout(() => { if (!document.hidden) initSSE(); }, 15000);
+      const wasOpen = state.sseOk;
+      _closeSSE();
+      if (!document.hidden && initData) {
+        state._sseTimer = setTimeout(() => { state._sseTimer = null; if (!document.hidden) initSSE(); }, wasOpen ? 5000 : 15000);
+      }
     };
   } catch (e) { state.sseOk = false; }
 }
 
-refreshOverview();
-if (initData) { loadLibrary(); initSSE(); }
+function _resetDragFlags() {
+  setTimeout(() => { state.seeking = false; state.volEditing = false; }, 0);
+}
+window.addEventListener("pointerup", _resetDragFlags);
+window.addEventListener("touchend", _resetDragFlags);
+window.addEventListener("pointercancel", _resetDragFlags);
+window.addEventListener("blur", _resetDragFlags);
+window.addEventListener("pagehide", _closeSSE);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    _closeSSE();
+  } else {
+    syncTgContext();
+    refreshOverview();
+    if (initData) initSSE();
+    if (state.localPlaying) _scheduleVizLoop();
+  }
+});
+
+function bootApp() {
+  syncTgContext();
+  handleStartupRoute();
+  refreshOverview();
+  if (initData) {
+    loadLibrary();
+    initSSE();
+  }
+}
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bootApp, { once: true });
+} else {
+  bootApp();
+}
+
 setInterval(() => {
   if (!document.hidden && state.localPlaying && !state.seeking && state.localTotal > 0 && state.localPlayed < state.localTotal) {
     state.localPlayed += 1;
@@ -1592,6 +1776,11 @@ setInterval(() => {
     refreshOverview();
   }
 }, 4000);
+setInterval(() => {
+  if (!document.hidden && state.isSudo && document.getElementById("tab-stats")?.classList.contains("active")) {
+    loadTelemetry();
+  }
+}, 15000);
 </script>
 </body>
 </html>

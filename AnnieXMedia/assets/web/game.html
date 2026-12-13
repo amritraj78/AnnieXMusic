@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>AnnieX Neon Arcade</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://telegram.org" crossorigin>
+<script defer src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
   :root{
@@ -129,18 +130,28 @@
 </div>
 
 <script>
-const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
-if (tg) {
-  tg.ready();
-  tg.expand();
-  try { tg.setHeaderColor("#07060d"); tg.setBackgroundColor("#07060d"); } catch (e) {}
-}
-
+let tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
 const urlParams = new URLSearchParams(location.search);
-const initData = tg ? (tg.initData || "") : "";
+let initData = tg ? (tg.initData || "") : "";
 const launchToken = urlParams.get("launch") || "";
-const tgUser = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : {};
+let tgUser = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) ? tg.initDataUnsafe.user : {};
 const BASE = window.location.origin;
+
+function syncTgContext() {
+  if (!tg && window.Telegram && window.Telegram.WebApp) tg = window.Telegram.WebApp;
+  if (tg) {
+    if (!tg._annieReady) {
+      tg._annieReady = true;
+      tg.ready();
+      tg.expand();
+      try { tg.setHeaderColor("#07060d"); tg.setBackgroundColor("#07060d"); } catch (e) {}
+      if (typeof tg.onEvent === "function") tg.onEvent("viewportChanged", resizeCanvas);
+    }
+    if (tg.initData) initData = tg.initData;
+    if (tg.initDataUnsafe && tg.initDataUnsafe.user) tgUser = tg.initDataUnsafe.user;
+  }
+  return initData;
+}
 
 const GAMES = {
   beats: { title: "🎹 Beat Tiles", desc: "Tap falling aurora tiles before they pass the line. Keys 1-4 / D-F-J-K also work!" },
@@ -201,6 +212,7 @@ let gameTimers = [];
 let soundOn = true;
 let audioCtx = null;
 let snakeSteerFn = null;
+let onCanvasResize = null;
 
 function setGameTimer(fn, ms) {
   const id = setTimeout(() => {
@@ -246,12 +258,19 @@ let lbReqSeq = 0;
 function resizeCanvas() {
   const w = Math.max(220, wrap.clientWidth || 260);
   const h = Math.max(200, wrap.clientHeight || 300);
-  canvasDpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const nw = Math.round(w * dpr), nh = Math.round(h * dpr);
+  if (canvasW === w && canvasH === h && canvasDpr === dpr && canvas.width === nw && canvas.height === nh) {
+    return false;
+  }
+  canvasDpr = dpr;
   canvasW = w;
   canvasH = h;
-  canvas.width = Math.round(w * canvasDpr);
-  canvas.height = Math.round(h * canvasDpr);
+  canvas.width = nw;
+  canvas.height = nh;
   ctx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
+  if (gameRunning && typeof onCanvasResize === "function") onCanvasResize();
+  return true;
 }
 window.addEventListener("resize", resizeCanvas);
 if (tg && typeof tg.onEvent === "function") tg.onEvent("viewportChanged", resizeCanvas);
@@ -259,7 +278,8 @@ if (typeof ResizeObserver === "function" && wrap) new ResizeObserver(resizeCanva
 window.addEventListener("pagehide", () => { if (typeof stopGame === "function") stopGame(); });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && gameRunning && ["beats", "snake", "flappy", "breaker", "memory", "shooter", "tetris", "stack"].includes(currentGame)) {
-    finishMatch("Paused in background", false, true);
+    const isPass = (currentGame === "tictactoe" || currentGame === "ludo" || currentGame === "chess") && boardModes[currentGame] === "pass";
+    finishMatch("Paused in background", false, isPass);
   }
 });
 resizeCanvas();
@@ -325,7 +345,8 @@ function showOverlay(title, sub) {
 function hideOverlay() { document.getElementById("overlay").style.display = "none"; }
 
 function goBack() {
-  if (document.referrer && document.referrer.includes("/app")) history.back();
+  const fromApp = (document.referrer && document.referrer.includes("/app")) || urlParams.get("from") === "app";
+  if (fromApp && history.length > 1) history.back();
   else window.location.href = launchToken ? ("/app?tab=games&launch=" + encodeURIComponent(launchToken)) : "/app?tab=games";
 }
 
@@ -380,10 +401,10 @@ function updateBestDisplay(val, g = currentGame) {
   }
 }
 
-function loadHiscore() {
+function loadHiscore(skipSync = false) {
   hiscore = parseInt(safeLSGet(hiKey(), "0"), 10) || 0;
   document.getElementById("hiscore").textContent = "Best: " + hiscore;
-  syncPersonalBest();
+  if (!skipSync) syncPersonalBest();
 }
 
 async function syncPersonalBest() {
@@ -521,8 +542,9 @@ function switchGame(name) {
   setScore(0); setLives(defaultLives(name)); setLevel(1);
   renderModeBar(name);
   showOverlay(GAMES[name].title, GAMES[name].desc);
-  loadHiscore();
-  if (document.getElementById("lb-panel").style.display !== "none") fetchLB();
+  const lbOpen = document.getElementById("lb-panel").style.display !== "none";
+  loadHiscore(lbOpen);
+  if (lbOpen) fetchLB();
 }
 
 function toggleLB(forceState) {
@@ -567,6 +589,7 @@ async function fetchLB() {
 function stopGame() {
   gameRunning = false;
   snakeSteerFn = null;
+  onCanvasResize = null;
   clearGameTimers();
   if (animFrame) { cancelAnimationFrame(animFrame); animFrame = null; }
   if (gameCtrl) { gameCtrl.abort(); gameCtrl = null; }
@@ -787,7 +810,8 @@ function startSnake() {
   let COLS = Math.max(8, Math.floor(canvasW / SZ));
   let ROWS = Math.max(8, Math.floor((canvasH - 116) / SZ));
   let snake = [{ x: Math.floor(COLS / 2), y: Math.floor(ROWS / 2) }];
-  let dir = { x: 1, y: 0 }, nextDir = { x: 1, y: 0 };
+  let dir = { x: 1, y: 0 };
+  const dirQueue = [];
   let food = rndFood(), stepMs = 135, lastStep = performance.now();
 
   function rndFood() {
@@ -803,9 +827,10 @@ function startSnake() {
   }
 
   function steer(dx, dy) {
-    if (dx !== 0 && dir.x === -dx) return;
-    if (dy !== 0 && dir.y === -dy) return;
-    nextDir = { x: dx, y: dy };
+    const last = dirQueue.length ? dirQueue[dirQueue.length - 1] : dir;
+    if (dx !== 0 && (last.x === -dx || last.x === dx)) return;
+    if (dy !== 0 && (last.y === -dy || last.y === dy)) return;
+    if (dirQueue.length < 2) dirQueue.push({ x: dx, y: dy });
   }
   snakeSteerFn = steer;
 
@@ -841,7 +866,7 @@ function startSnake() {
       food = rndFood();
       if (!food) { finishMatch("Snake Board Cleared!", true, false); return; }
     }
-    dir = nextDir;
+    if (dirQueue.length) dir = dirQueue.shift();
     const head = { x: (snake[0].x + dir.x + COLS) % COLS, y: (snake[0].y + dir.y + ROWS) % ROWS };
     if (snake.some(s => s.x === head.x && s.y === head.y)) { gameOver("Snake Crashed!"); return; }
 
@@ -914,7 +939,7 @@ function startFlappy() {
   function loop(ts) {
     if (!gameRunning) return;
     const W = canvasW, H = canvasH;
-    const dt = Math.min(2.2, Math.max(0.4, (ts - lastTs) / 16.667));
+    const dt = Math.min(2.2, Math.max(0, (ts - lastTs) / 16.667));
     lastTs = ts;
     frame += dt;
     ctx.clearRect(0, 0, W, H);
@@ -1030,7 +1055,10 @@ function startBreaker() {
     if (!gameRunning) return;
     if (dragging || e.pointerType === "mouse") movePaddleTo(e.clientX);
   }, { signal: sig });
-  window.addEventListener("pointerup", () => { dragging = false; }, { signal: sig });
+  const _relBreaker = () => { dragging = false; keys.left = false; keys.right = false; };
+  window.addEventListener("pointerup", _relBreaker, { signal: sig });
+  window.addEventListener("pointercancel", _relBreaker, { signal: sig });
+  window.addEventListener("blur", _relBreaker, { signal: sig });
 
   document.addEventListener("keydown", e => {
     const k = e.key.toLowerCase();
@@ -1051,7 +1079,7 @@ function startBreaker() {
   function loop(ts) {
     if (!gameRunning) return;
     const W = canvasW, H = canvasH;
-    const dt = Math.min(2.0, Math.max(0.4, (ts - lastTs) / 16.667));
+    const dt = Math.min(2.0, Math.max(0, (ts - lastTs) / 16.667));
     lastTs = ts;
 
     const pwBase = Math.min(106, Math.max(76, W * 0.24));
@@ -1231,7 +1259,15 @@ function start2048() {
   let popMap = Array.from({ length: 4 }, () => [0, 0, 0, 0]);
   let won2048 = false, maxTile = 2, lockGameOver = false;
   let arrowButtons = [];
-  let lastTs = performance.now();
+  let lastTs = 0, drawQueued = false;
+
+  function scheduleDraw() {
+    if (!gameRunning || drawQueued) return;
+    drawQueued = true;
+    lastTs = performance.now();
+    animFrame = requestAnimationFrame(loop);
+  }
+  onCanvasResize = scheduleDraw;
 
   function spawnTile() {
     const empty = [];
@@ -1322,18 +1358,20 @@ function start2048() {
       }, 520);
       sig.addEventListener("abort", () => clearTimeout(tid), { once: true });
     }
+    scheduleDraw();
   }
 
   spawnTile();
   spawnTile();
 
-  let tx = 0, ty = 0, usedArrowTap = false;
+  let tx = 0, ty = 0, usedArrowTap = false, swiping = false;
   canvas.addEventListener("pointerdown", e => {
     if (!gameRunning) return;
     const rect = canvas.getBoundingClientRect();
     const px = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvasW;
     const py = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvasH;
     usedArrowTap = false;
+    swiping = false;
     for (const ab of arrowButtons) {
       if (px >= ab.x && px <= ab.x + ab.w && py >= ab.y && py <= ab.y + ab.h) {
         usedArrowTap = true;
@@ -1341,16 +1379,20 @@ function start2048() {
         return;
       }
     }
+    swiping = true;
     tx = e.clientX; ty = e.clientY;
   }, { signal: sig });
 
-  canvas.addEventListener("pointerup", e => {
-    if (!gameRunning || usedArrowTap) return;
+  window.addEventListener("pointerup", e => {
+    if (!gameRunning || !swiping || usedArrowTap) { swiping = false; return; }
+    swiping = false;
     const dx = e.clientX - tx, dy = e.clientY - ty;
     if (Math.hypot(dx, dy) < 20) return;
     if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? "right" : "left");
     else move(dy > 0 ? "down" : "up");
   }, { signal: sig });
+  window.addEventListener("pointercancel", () => { swiping = false; }, { signal: sig });
+  window.addEventListener("blur", () => { swiping = false; }, { signal: sig });
 
   document.addEventListener("keydown", e => {
     if (!gameRunning) return;
@@ -1362,10 +1404,13 @@ function start2048() {
   }, { signal: sig });
 
   function loop(ts) {
+    drawQueued = false;
+    animFrame = null;
     if (!gameRunning) return;
     const W = canvasW, H = canvasH;
-    const dt = Math.min(2.0, Math.max(0.4, (ts - lastTs) / 16.667));
+    const dt = lastTs ? Math.min(2.0, Math.max(0, (ts - lastTs) / 16.667)) : 1;
     lastTs = ts;
+    let stillPopping = false;
     ctx.clearRect(0, 0, W, H);
 
     const bSize = Math.min(W - 24, H - 76);
@@ -1384,7 +1429,10 @@ function start2048() {
         const cx = bx + gap + c * (cell + gap);
         const cy = by + gap + r * (cell + gap);
         const v = grid[r][c];
-        if (popMap[r][c] > 0) popMap[r][c] = Math.max(0, popMap[r][c] - 0.1 * dt);
+        if (popMap[r][c] > 0) {
+          popMap[r][c] = Math.max(0, popMap[r][c] - 0.1 * dt);
+          if (popMap[r][c] > 0) stillPopping = true;
+        }
         const scale = 1 + Math.sin(popMap[r][c] * Math.PI) * 0.08;
         const sw = cell * scale, sh = cell * scale;
         const sx = cx - (sw - cell) / 2, sy = cy - (sh - cell) / 2;
@@ -1431,9 +1479,9 @@ function start2048() {
         startX += bw + bgap;
       });
     }
-    animFrame = requestAnimationFrame(loop);
+    if (stillPopping) scheduleDraw();
   }
-  animFrame = requestAnimationFrame(loop);
+  scheduleDraw();
 }
 
 function startMemory() {
@@ -1553,7 +1601,7 @@ function startMemory() {
   function loop(ts) {
     if (!gameRunning) return;
     const W = canvasW, H = canvasH;
-    const dt = Math.min(2.0, Math.max(0.4, (ts - lastTs) / 16.667));
+    const dt = Math.min(2.0, Math.max(0, (ts - lastTs) / 16.667));
     lastTs = ts;
     ctx.clearRect(0, 0, W, H);
 
@@ -1622,6 +1670,13 @@ function startTicTacToe() {
   let winLine = null;
   let roundLocked = false;
   let statusTxt = vsAI ? "Your Turn (X)" : "Player 1 Turn (X)";
+  let tttDrawQueued = false;
+  function scheduleTTT() {
+    if (!gameRunning || tttDrawQueued) return;
+    tttDrawQueued = true;
+    animFrame = requestAnimationFrame(loop);
+  }
+  onCanvasResize = scheduleTTT;
 
   const LINES = [
     [0,1,2],[3,4,5],[6,7,8],
@@ -1639,7 +1694,7 @@ function startTicTacToe() {
     return null;
   }
 
-  function minimax(b, isMax, depth) {
+  function minimax(b, isMax, depth, alpha, beta) {
     const res = checkWinner(b);
     if (res) {
       if (res.winner === "O") return 10 - depth;
@@ -1651,9 +1706,16 @@ function startTicTacToe() {
     for (let i = 0; i < 9; i++) {
       if (b[i]) continue;
       b[i] = mark;
-      const val = minimax(b, !isMax, depth + 1);
+      const val = minimax(b, !isMax, depth + 1, alpha, beta);
       b[i] = "";
-      best = isMax ? Math.max(best, val) : Math.min(best, val);
+      if (isMax) {
+        best = Math.max(best, val);
+        alpha = Math.max(alpha, best);
+      } else {
+        best = Math.min(best, val);
+        beta = Math.min(beta, best);
+      }
+      if (beta <= alpha) break;
     }
     return best;
   }
@@ -1677,10 +1739,16 @@ function startTicTacToe() {
     if (Math.random() > smartRate) {
       return empties[Math.floor(Math.random() * empties.length)];
     }
+    if (empties.length >= 9) {
+      return [4, 0, 2, 6, 8][Math.floor(Math.random() * 5)];
+    }
+    if (empties.length === 8) {
+      return board[4] ? [0, 2, 6, 8][Math.floor(Math.random() * 4)] : 4;
+    }
     let bestScore = -99, bestMove = empties[0];
     for (const m of empties) {
       board[m] = "O";
-      const val = minimax(board, false, 0);
+      const val = minimax(board, false, 0, -99, 99);
       board[m] = "";
       if (val > bestScore) { bestScore = val; bestMove = m; }
     }
@@ -1705,6 +1773,7 @@ function startTicTacToe() {
     } else {
       statusTxt = vsAI ? "Your Turn (X)" : (turn === "X" ? "Player 1 (X)" : "Player 2 (O)");
     }
+    scheduleTTT();
   }
 
   function placeMark(idx, mark) {
@@ -1745,6 +1814,7 @@ function startTicTacToe() {
           setGameTimer(() => nextRound(true), 1100);
         }
       }
+      scheduleTTT();
       return;
     }
 
@@ -1760,6 +1830,7 @@ function startTicTacToe() {
     } else {
       statusTxt = vsAI ? "Your Turn (X)" : (turn === "X" ? "Player 1 (X)" : "Player 2 (O)");
     }
+    scheduleTTT();
   }
 
   function gridMetrics(W, H) {
@@ -1792,6 +1863,8 @@ function startTicTacToe() {
   }, { signal: sig });
 
   function loop() {
+    tttDrawQueued = false;
+    animFrame = null;
     if (!gameRunning) return;
     const W = canvasW, H = canvasH;
     ctx.clearRect(0, 0, W, H);
@@ -1871,10 +1944,8 @@ function startTicTacToe() {
       ctx.shadowBlur = 0;
     }
     ctx.restore();
-
-    animFrame = requestAnimationFrame(loop);
   }
-  animFrame = requestAnimationFrame(loop);
+  scheduleTTT();
 }
 
 // ═══════════════════════════════════════════════════════
@@ -1943,6 +2014,13 @@ function startLudo() {
   let legalList = [];
   let diceAnimTick = 0;
   let lastNotice = "Tap ROLL 🎲 to start!";
+  let ludoDrawQueued = false;
+  function scheduleLudo() {
+    if (!gameRunning || ludoDrawQueued) return;
+    ludoDrawQueued = true;
+    animFrame = requestAnimationFrame(loop);
+  }
+  onCanvasResize = scheduleLudo;
 
   function curPlayer() { return PLAYERS[activeSeatIds[turnIdx]]; }
 
@@ -1977,6 +2055,7 @@ function startLudo() {
     legalList = [];
     const p = curPlayer();
     lastNotice = `${p.name}'s turn`;
+    scheduleLudo();
     if (p.bot) setGameTimer(() => doRoll(), 420);
   }
 
@@ -2059,6 +2138,7 @@ function startLudo() {
     setLevel(myHome + 1);
 
     if (tokens[pId].every(v => v === 56)) {
+      scheduleLudo();
       if (passMode) {
         setGameTimer(() => finishMatch(`${pObj.name} Wins Ludo!`, true, true), 450);
       } else if (pId === 0) {
@@ -2072,8 +2152,10 @@ function startLudo() {
 
     if (bonus) {
       phase = "roll";
+      scheduleLudo();
       if (pObj.bot) setGameTimer(() => doRoll(), 440);
     } else {
+      scheduleLudo();
       setGameTimer(() => advanceTurn(), 240);
     }
   }
@@ -2091,6 +2173,7 @@ function startLudo() {
       diceAnimTick--;
       if (diceAnimTick > 0) {
         diceVal = 1 + Math.floor(Math.random() * 6);
+        scheduleLudo();
         setGameTimer(spinStep, 40);
         return;
       }
@@ -2101,6 +2184,7 @@ function startLudo() {
         if (sixStreak >= 3) {
           lastNotice = `⚡ Triple 6! Turn forfeited`;
           toast("⚡ Triple 6 — Turn Skipped!");
+          scheduleLudo();
           setGameTimer(() => advanceTurn(), 650);
           return;
         }
@@ -2111,12 +2195,15 @@ function startLudo() {
       const moves = getLegalMoves(pObj.id, rollVal);
       if (!moves.length) {
         lastNotice = `${pObj.name} rolled ${rollVal} — No moves`;
+        scheduleLudo();
         setGameTimer(() => advanceTurn(), 520);
         return;
       }
 
       if (pObj.bot) {
         const chosen = pickBotToken(pObj.id, moves, rollVal);
+        phase = "autopick";
+        scheduleLudo();
         setGameTimer(() => executeMove(pObj.id, chosen), 330);
         return;
       }
@@ -2127,11 +2214,13 @@ function startLudo() {
         legalList = moves;
         phase = "autopick";
         lastNotice = `Rolled ${rollVal}! Moving…`;
+        scheduleLudo();
         setGameTimer(() => executeMove(pObj.id, moves[0]), 260);
       } else {
         legalList = moves;
         phase = "pick";
         lastNotice = `Rolled ${rollVal} — Tap a glowing token!`;
+        scheduleLudo();
       }
     };
     spinStep();
@@ -2201,6 +2290,8 @@ function startLudo() {
   }
 
   function loop(ts) {
+    ludoDrawQueued = false;
+    animFrame = null;
     if (!gameRunning) return;
     const W = canvasW, H = canvasH;
     ctx.clearRect(0, 0, W, H);
@@ -2370,9 +2461,8 @@ function startLudo() {
     ctx.fillText(btnTxt, L.btnX + L.btnW / 2, L.btnY + L.btnH / 2);
 
     ctx.restore();
-    animFrame = requestAnimationFrame(loop);
   }
-  animFrame = requestAnimationFrame(loop);
+  scheduleLudo();
 }
 
 // ═══════════════════════════════════════════════════════
@@ -2419,6 +2509,13 @@ function startChess() {
     half: 0,
     full: 1
   };
+  let chessDrawQueued = false;
+  function scheduleChess() {
+    if (!gameRunning || chessDrawQueued) return;
+    chessDrawQueued = true;
+    animFrame = requestAnimationFrame(loop);
+  }
+  onCanvasResize = scheduleChess;
   let selectedSq = -1;
   let selMoves = [];
   let lastMove = null;
@@ -2785,11 +2882,13 @@ function startChess() {
         setGameTimer(() => finishMatch("Stalemate — Draw!", false, !vsAI), 550);
       }
       statusTxt = checked ? "Checkmate!" : "Stalemate!";
+      scheduleChess();
       return;
     }
 
     if (st.half >= 100 || isInsufficient(st.b)) {
       statusTxt = "Draw!";
+      scheduleChess();
       setGameTimer(() => finishMatch("Draw (Insufficient / 50-Move Rule)", false, !vsAI), 550);
       return;
     }
@@ -2797,6 +2896,7 @@ function startChess() {
     if (vsAI && st.turn === "b") {
       aiBusy = true;
       statusTxt = checked ? "⚠️ Black in Check — AI Thinking…" : "🤖 AI Thinking…";
+      scheduleChess();
       setGameTimer(() => {
         aiBusy = false;
         const aiM = pickChessAIMove(st);
@@ -2805,6 +2905,7 @@ function startChess() {
     } else {
       const sideLabel = vsAI ? "White (You)" : (st.turn === "w" ? "White" : "Black");
       statusTxt = checked ? `⚠️ CHECK! ${sideLabel}'s Turn` : `${sideLabel}'s Turn`;
+      scheduleChess();
     }
   }
 
@@ -2846,6 +2947,7 @@ function startChess() {
       if (matching.length) {
         if (matching.length > 1 && matching[0].promo) {
           promoPending = { from: selectedSq, to: sq, moves: matching };
+          scheduleChess();
         } else {
           commitMove(matching[0]);
         }
@@ -2865,9 +2967,12 @@ function startChess() {
     } else {
       selectedSq = -1; selMoves = [];
     }
+    scheduleChess();
   }, { signal: sig });
 
   function loop() {
+    chessDrawQueued = false;
+    animFrame = null;
     if (!gameRunning) return;
     const W = canvasW, H = canvasH;
     ctx.clearRect(0, 0, W, H);
@@ -2951,14 +3056,13 @@ function startChess() {
         ctx.fillStyle = st.turn === "w" ? "#00f5d4" : "#ff4d94";
         ctx.font = "28px sans-serif";
         ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText(GLYPHS[ch], pbx + (idx + 0.5) * (pw / 4), pby + ph / 2);
+        ctx.fillText(GLYPHS[ch] + "\uFE0E", pbx + (idx + 0.5) * (pw / 4), pby + ph / 2);
       });
     }
 
     ctx.restore();
-    animFrame = requestAnimationFrame(loop);
   }
-  animFrame = requestAnimationFrame(loop);
+  scheduleChess();
 }
 
 // ═══════════════════════════════════════════════════════
@@ -3566,12 +3670,12 @@ function startStack() {
       const oR = Math.min(active.x + active.w, prev.x + prev.w);
       const ow = oR - oL;
       if (ow <= 4) {
-        falling.push({ x: active.x, y: canvasH - 60 - stack.length * SLAB_H + camY, w: active.w, vy: 40, col: active.col });
+        falling.push({ x: active.x, y: canvasH - 56 - stack.length * SLAB_H + camY, w: active.w, vy: 40, col: active.col });
         finishMatch("Tower Collapsed! Height: " + (stack.length - 1), false);
         return;
       }
       const cutX = diff > 0 ? oR : active.x;
-      falling.push({ x: cutX, y: canvasH - 60 - stack.length * SLAB_H + camY, w: Math.abs(diff), vy: 30, col: active.col });
+      falling.push({ x: cutX, y: canvasH - 56 - stack.length * SLAB_H + camY, w: Math.abs(diff), vy: 30, col: active.col });
       stack.push({ x: oL, w: ow, col: active.col });
       setScore(score + 10);
       beep(420, 0.05, "sine", 0.05);
@@ -3668,11 +3772,19 @@ function startWordle() {
   let target = WORDS[Math.floor(Math.random() * WORDS.length)];
   let guesses = [], curGuess = "", roundLocked = false, keyStates = {};
   const btnBoxes = [];
+  let wordleDrawQueued = false;
+  function scheduleWordle() {
+    if (!gameRunning || wordleDrawQueued) return;
+    wordleDrawQueued = true;
+    animFrame = requestAnimationFrame(loop);
+  }
+  onCanvasResize = scheduleWordle;
 
   function resetRound(keepScore = true) {
     target = WORDS[Math.floor(Math.random() * WORDS.length)];
     guesses = []; curGuess = ""; keyStates = {}; roundLocked = false;
     if (!keepScore) { setScore(0); setLevel(1); }
+    scheduleWordle();
   }
 
   function scoreRow(word, sol) {
@@ -3717,15 +3829,17 @@ function startWordle() {
     } else {
       beep(460, 0.04, "sine", 0.04);
     }
+    scheduleWordle();
   }
 
   function pressKey(k) {
     if (!gameRunning || roundLocked) return;
-    if (k === "BACK") curGuess = curGuess.slice(0, -1);
+    if (k === "BACK") { curGuess = curGuess.slice(0, -1); scheduleWordle(); }
     else if (k === "ENTER") submitGuess();
     else if (/^[A-Z]$/.test(k) && curGuess.length < 5) {
       curGuess += k;
       beep(520, 0.02, "sine", 0.025);
+      scheduleWordle();
     }
   }
 
@@ -3756,6 +3870,8 @@ function startWordle() {
   }
 
   function loop() {
+    wordleDrawQueued = false;
+    animFrame = null;
     if (!gameRunning) return;
     const cw = canvasW, ch = canvasH;
     ctx.clearRect(0, 0, cw, ch);
@@ -3820,18 +3936,24 @@ function startWordle() {
       });
     });
 
-    animFrame = requestAnimationFrame(loop);
   }
-  animFrame = requestAnimationFrame(loop);
+  scheduleWordle();
 }
 
 // ═══════════════════════════════════════════════════════
 //  BOOT
 // ═══════════════════════════════════════════════════════
-(function init() {
+function bootGame() {
+  syncTgContext();
+  resizeCanvas();
   const g = urlParams.get("game");
   switchGame(GAMES[g] ? g : "beats");
-})();
+}
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bootGame, { once: true });
+} else {
+  bootGame();
+}
 </script>
 </body>
 </html>
