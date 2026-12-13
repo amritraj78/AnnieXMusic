@@ -36,10 +36,14 @@ async def translate(_, message: Message):
         if len(message.command) > 1 and (message.text or message.caption):
             arg = (message.text or message.caption or "").split(maxsplit=1)[1].strip().lower()
             if "//" in arg:
-                source_lang, target_lang = arg.split("//", 1)
+                src_part, dst_part = arg.split("//", 1)
+                source_lang = src_part.strip()
+                target_lang = dst_part.strip() or "en"
+                if not source_lang:
+                    source_lang = await translator.detect(content)
             else:
                 source_lang = await translator.detect(content)
-                target_lang = arg
+                target_lang = arg or "en"
         else:
             source_lang = await translator.detect(content)
             target_lang = "en"

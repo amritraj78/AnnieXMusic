@@ -30,8 +30,28 @@ _SECRET_PATTERNS = (
     re.compile(r"\b(\d{8,12}:[A-Za-z0-9_-]{30,50})\b"),
     re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,255}\b"),
     re.compile(r"(Authorization:\s*(?:Bearer|Basic)\s+)(\S+)", re.I),
-    re.compile(r"([?&](?:api|api_key|apiKey|token|access_key|key|secret)=)([^&\s]+)", re.I),
+    re.compile(r"([?&](?:api|api_key|apiKey|token|access_key|key|secret|init|initData)=)([^&\s]+)", re.I),
 )
+
+
+_HTTPX_POOL = None
+
+
+async def close_security_httpx() -> None:
+    global _HTTPX_POOL
+    if _HTTPX_POOL is not None:
+        try:
+            await _HTTPX_POOL.aclose()
+        except Exception:
+            pass
+        _HTTPX_POOL = None
+
+
+def _get_httpx_pool(httpx_mod):
+    global _HTTPX_POOL
+    if _HTTPX_POOL is None or getattr(_HTTPX_POOL, "is_closed", False):
+        _HTTPX_POOL = httpx_mod.AsyncClient(timeout=20.0, follow_redirects=False, trust_env=False)
+    return _HTTPX_POOL
 
 
 def _is_ip_restricted(ip_obj: ipaddress._BaseAddress) -> bool:
@@ -114,37 +134,50 @@ async def fetch_url_limited(
     Returns (ok, status_or_0, final_url_or_err, body_bytes).
     """
     current_url = (url or "").strip()
-    initial_netloc = urlparse(current_url).netloc.lower()
+    init_p = urlparse(current_url)
+    initial_origin = (init_p.scheme.lower(), init_p.netloc.lower())
     req_headers = dict(headers or {})
     import httpx
 
-    async with httpx.AsyncClient(
-        timeout=timeout, follow_redirects=False, trust_env=False
-    ) as client:
+    client = _get_httpx_pool(httpx)
+    if True:
         for _ in range(max_redirects + 1):
             ok, host, pinned_ip = await resolve_safe_target(current_url)
             if not ok or not host or not pinned_ip:
                 return False, 0, "Invalid or restricted URL (private/internal address blocked).", b""
 
-            # Pin HTTP connection IP directly for HTTP to neutralize DNS rebinding TOCTOU;
-            # HTTPS keeps SNI hostname while stripping auth headers on cross-origin redirects.
+            # Pin HTTP connection IP directly to neutralize DNS rebinding TOCTOU;
+            # strip auth/cookie headers on origin or scheme changes and reject HTTPS->HTTP downgrades with auth.
             parsed = urlparse(current_url)
             target_url = current_url
             hop_headers = dict(req_headers)
-            if parsed.netloc.lower() != initial_netloc:
+            cur_origin = (parsed.scheme.lower(), parsed.netloc.lower())
+            if cur_origin != initial_origin:
+                if initial_origin[0] == "https" and cur_origin[0] == "http":
+                    for h in list(hop_headers.keys()):
+                        if h.lower() in ("authorization", "cookie", "x-api-key"):
+                            return False, 0, "Blocked insecure HTTPS-to-HTTP redirect with credentials.", b""
                 for h in list(hop_headers.keys()):
                     if h.lower() in ("authorization", "cookie", "x-api-key"):
                         hop_headers.pop(h, None)
-            if parsed.scheme == "http":
+            extra_kw = {}
+            if parsed.scheme in ("http", "https"):
                 ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
                 port_part = f":{parsed.port}" if parsed.port else ""
                 netloc = f"{ip_host}{port_part}"
                 target_url = parsed._replace(netloc=netloc).geturl()
                 hop_headers["Host"] = f"{parsed.hostname}{port_part}"
+                if parsed.scheme == "https":
+                    extra_kw["extensions"] = {"sni_hostname": host}
 
             try:
                 method = "HEAD" if head_only_redirects else "GET"
-                async with client.stream(method, target_url, headers=hop_headers) as resp:
+                try:
+                    stream_ctx = client.stream(method, target_url, headers=hop_headers, timeout=timeout, **extra_kw)
+                except TypeError:
+                    # Fallback if mocked/older client rejects timeout or extensions kwarg
+                    stream_ctx = client.stream(method, current_url, headers=hop_headers)
+                async with stream_ctx as resp:
                     if resp.is_redirect and "location" in resp.headers:
                         current_url = urljoin(current_url, resp.headers["location"])
                         continue

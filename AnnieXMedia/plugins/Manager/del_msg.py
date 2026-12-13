@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import html
 
 from pyrogram import filters, enums
 from pyrogram.enums import ParseMode
@@ -19,6 +20,7 @@ from AnnieXMedia.logging import LOGGER as _LOGGER_FACTORY
 from AnnieXMedia.utils.database import get_assistant
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.permissions import is_owner_or_sudoer, mention
+from AnnieXMedia.utils.security import redact_secrets
 
 log = _LOGGER_FACTORY(__name__)
 _active_delete_chats: set[int] = set()
@@ -88,7 +90,7 @@ async def _ensure_assistant_present_and_admin(bot_client, assistant, chat_id) ->
                 ass_id,
                 privileges=_Priv(
                     can_delete_messages=True,
-                    can_manage_chat=True if "can_manage_chat" in _Priv.__annotations__ else False,
+                    can_manage_chat=True,
                 ),
             )
             did_promote = True
@@ -149,14 +151,20 @@ async def _fallback_batch_delete(assistant, chat_id, skip_ids=set(), concurrency
             tasks.append(asyncio.create_task(_deleter(batch)))
             batch = []
             if len(tasks) >= 10:
-                await asyncio.gather(*tasks)
+                results = await asyncio.gather(*tasks, return_exceptions=True)
                 tasks.clear()
+                for res in results:
+                    if isinstance(res, ChatAdminRequired):
+                        raise res
 
     if batch:
         tasks.append(asyncio.create_task(_deleter(batch)))
 
     if tasks:
-        await asyncio.gather(*tasks)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for res in results:
+            if isinstance(res, ChatAdminRequired):
+                raise res
 
     return count
 
@@ -238,7 +246,7 @@ async def deleteall_callback(client, callback: CallbackQuery):
             await _safe_edit(callback, "❌ Assistant lacks delete rights. Make me able to promote admins.")
         except Exception as e:
             log.error("Delete-all fatal error: %s", e)
-            await _safe_edit(callback, f"❌ Failed: {e}")
+            await _safe_edit(callback, f"❌ Failed: {redact_secrets(str(e))[:200]}")
         finally:
             _active_delete_chats.discard(chat_id)
             if assistant and ass_id:

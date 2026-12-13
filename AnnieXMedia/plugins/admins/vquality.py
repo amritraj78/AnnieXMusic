@@ -7,7 +7,7 @@ from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMa
 
 from AnnieXMedia import app
 from AnnieXMedia.core.call import StreamController
-from AnnieXMedia.utils.database import get_cmode, get_video_quality
+from AnnieXMedia.utils.database import get_cmode, get_video_quality, set_video_quality
 from AnnieXMedia.utils.decorators import AdminActual
 from AnnieXMedia.utils.decorators.admins import ActualAdminCB
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
@@ -55,7 +55,10 @@ async def cmd_vquality(cli, message: Message, _):
     arg = message.command[1].strip().lower() if len(message.command or []) > 1 else ""
     if arg in ("auto", "480p", "480", "sd", "720p", "720", "hd"):
         norm = "480p" if arg in ("480p", "480", "sd") else ("720p" if arg in ("720p", "720", "hd") else "auto")
-        saved = await StreamController.apply_video_quality(chat_id, norm)
+        try:
+            saved = await StreamController.apply_video_quality(chat_id, norm)
+        except Exception:
+            saved = await set_video_quality(chat_id, norm)
         eff = "480p SD" if (saved == "480p" or (saved == "auto" and LOW_RESOURCE_HOST)) else "720p HD"
         return await message.reply_text(
             f"🎬 <b>ᴠɪᴅᴇᴏ ǫᴜᴀʟɪᴛʏ ᴜᴘᴅᴀᴛᴇᴅ :</b> <code>{saved.upper()}</code>\n"
@@ -101,7 +104,10 @@ async def cb_vquality_set(client, callback: CallbackQuery, _):
         return await callback.answer("Unauthorized chat control.", show_alert=True)
 
     await callback.answer(f"Applying {mode.upper()}...")
-    saved = await StreamController.apply_video_quality(target_cid, mode)
+    try:
+        saved = await StreamController.apply_video_quality(target_cid, mode)
+    except Exception:
+        saved = await set_video_quality(target_cid, mode)
     eff = "480p SD" if (saved == "480p" or (saved == "auto" and LOW_RESOURCE_HOST)) else "720p HD"
     with contextlib.suppress(Exception):
         await callback.edit_message_text(

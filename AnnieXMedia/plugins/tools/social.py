@@ -48,7 +48,15 @@ async def cmd_twin(_, message: Message, _lang):
     if not message.from_user:
         return
     u1 = message.from_user
-    u2 = message.reply_to_message.from_user if (message.reply_to_message and message.reply_to_message.from_user) else None
+    u2 = (
+        message.reply_to_message.from_user
+        if (
+            message.reply_to_message
+            and not getattr(message.reply_to_message, "forum_topic_created", None)
+            and message.reply_to_message.from_user
+        )
+        else None
+    )
     if not u2 and message.entities:
         for ent in message.entities:
             if getattr(ent, "user", None):
@@ -61,10 +69,14 @@ async def cmd_twin(_, message: Message, _lang):
         )
 
     chat_id = message.chat.id
-    s1 = await user_statsdb.find_one({"chat_id": chat_id, "user_id": u1.id}) or {}
-    s2 = await user_statsdb.find_one({"chat_id": chat_id, "user_id": u2.id}) or {}
-    p1 = await arcade_profilesdb.find_one({"user_id": u1.id}) or {}
-    p2 = await arcade_profilesdb.find_one({"user_id": u2.id}) or {}
+    s1_raw, s2_raw, p1_raw, p2_raw, top_hits = await asyncio.gather(
+        user_statsdb.find_one({"chat_id": chat_id, "user_id": u1.id}),
+        user_statsdb.find_one({"chat_id": chat_id, "user_id": u2.id}),
+        arcade_profilesdb.find_one({"user_id": u1.id}),
+        arcade_profilesdb.find_one({"user_id": u2.id}),
+        group_chartsdb.find({"chat_id": chat_id}).sort("plays", -1).limit(2).to_list(length=2),
+    )
+    s1, s2, p1, p2 = s1_raw or {}, s2_raw or {}, p1_raw or {}, p2_raw or {}
 
     t1, t2 = int(s1.get("tracks_played") or 0), int(s2.get("tracks_played") or 0)
     seed_mix = hashlib.sha1(f"{min(u1.id, u2.id)}:{max(u1.id, u2.id)}".encode()).digest()
@@ -73,7 +85,6 @@ async def cmd_twin(_, message: Message, _lang):
     xp_bonus = 5 if (p1.get("xp") and p2.get("xp")) else 0
     score = min(99, base_pct + activity_bonus + xp_bonus)
 
-    top_hits = await group_chartsdb.find({"chat_id": chat_id}).sort("plays", -1).limit(2).to_list(length=2)
     shared = ", ".join(html.escape(str(d.get("title") or "")[:28]) for d in top_hits) or "Group Radio Mix"
     vibe_label = "💖 ᴍᴜsɪᴄ sᴏᴜʟᴍᴀᴛᴇs!" if score >= 88 else ("🎧 ɢʀᴇᴀᴛ ᴊᴀᴍ ᴘᴀʀᴛɴᴇʀs!" if score >= 72 else "🎶 ᴄᴜʀɪᴏᴜs ᴅᴜᴏ!")
 
@@ -159,32 +170,38 @@ async def cmd_lyricquiz(_, message: Message, _lang):
     chat_id = message.chat.id
     if chat_id in _ACTIVE_LYRIC_QUIZ:
         return await message.reply_text("✍️ <b>ᴀ ʟʏʀɪᴄ ǫᴜɪᴢ ɪs ᴀʟʀᴇᴀᴅʏ ʀᴜɴɴɪɴɢ ɪɴ ᴛʜɪs ɢʀᴏᴜᴘ!</b>", parse_mode=ParseMode.HTML)
-    status = await message.reply_text("✍️ <b>ᴘʀᴇᴘᴀʀɪɴɢ ғɪɴɪsʜ-ᴛʜᴇ-ʟʏʀɪᴄ ǫᴜɪᴢ...</b>", parse_mode=ParseMode.HTML)
-    q_data = await _pick_lyric_question(chat_id)
-    if not q_data:
-        return await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ʟᴏᴀᴅ ʟʏʀɪᴄs ʀɪɢʜᴛ ɴᴏᴡ.</b>", parse_mode=ParseMode.HTML)
-
     if len(_ACTIVE_LYRIC_QUIZ) >= 64:
         _ACTIVE_LYRIC_QUIZ.pop(next(iter(_ACTIVE_LYRIC_QUIZ)), None)
-    qid = f"{int(time.time())}_{random.randint(10, 99)}"
-    _ACTIVE_LYRIC_QUIZ[chat_id] = {
-        "id": qid,
-        "answer": q_data["answer"],
-        "correct_idx": q_data["correct_idx"],
-        "song": q_data["song"],
-        "guessed": set(),
-    }
-    kb = InlineKeyboardMarkup(
-        [[InlineKeyboardButton(f"{i + 1}️⃣ {opt}", callback_data=f"lqz|{qid}|{i}")] for i, opt in enumerate(q_data["options"])]
-    )
-    await status.edit_text(
-        f"✍️ <b>ғɪɴɪsʜ ᴛʜᴇ ʟʏʀɪᴄ!</b> (<code>30s</code>)\n\n"
-        f"• <b>sᴏɴɢ :</b> <code>{html.escape(q_data['song'])}</code>\n"
-        f"• <b>ʟɪɴᴇ :</b> <i>“{html.escape(q_data['line'])}”</i>",
-        parse_mode=ParseMode.HTML,
-        reply_markup=kb,
-    )
-    spawn_task(_expire_lyric_quiz(chat_id, qid), name=f"lqz_{chat_id}")
+    sentinel = {"id": "preparing"}
+    _ACTIVE_LYRIC_QUIZ[chat_id] = sentinel
+    try:
+        status = await message.reply_text("✍️ <b>ᴘʀᴇᴘᴀʀɪɴɢ ғɪɴɪsʜ-ᴛʜᴇ-ʟʏʀɪᴄ ǫᴜɪᴢ...</b>", parse_mode=ParseMode.HTML)
+        q_data = await _pick_lyric_question(chat_id)
+        if not q_data:
+            return await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ʟᴏᴀᴅ ʟʏʀɪᴄs ʀɪɢʜᴛ ɴᴏᴡ.</b>", parse_mode=ParseMode.HTML)
+
+        qid = f"{int(time.time())}_{random.randint(10, 99)}"
+        _ACTIVE_LYRIC_QUIZ[chat_id] = {
+            "id": qid,
+            "answer": q_data["answer"],
+            "correct_idx": q_data["correct_idx"],
+            "song": q_data["song"],
+            "guessed": set(),
+        }
+        kb = InlineKeyboardMarkup(
+            [[InlineKeyboardButton(f"{i + 1}️⃣ {opt}", callback_data=f"lqz|{qid}|{i}")] for i, opt in enumerate(q_data["options"])]
+        )
+        await status.edit_text(
+            f"✍️ <b>ғɪɴɪsʜ ᴛʜᴇ ʟʏʀɪᴄ!</b> (<code>30s</code>)\n\n"
+            f"• <b>sᴏɴɢ :</b> <code>{html.escape(q_data['song'])}</code>\n"
+            f"• <b>ʟɪɴᴇ :</b> <i>“{html.escape(q_data['line'])}”</i>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=kb,
+        )
+        spawn_task(_expire_lyric_quiz(chat_id, qid), name=f"lqz_{chat_id}")
+    finally:
+        if _ACTIVE_LYRIC_QUIZ.get(chat_id) is sentinel:
+            _ACTIVE_LYRIC_QUIZ.pop(chat_id, None)
 
 
 @app.on_callback_query(filters.regex(r"^lqz\|") & ~BANNED_USERS)
@@ -229,9 +246,11 @@ async def cb_lyric_quiz(_, callback: CallbackQuery):
 async def cmd_djboard(_, message: Message, _lang):
     """Display the group's Top DJs, Most Played Anthem & Arcade Champion."""
     chat_id = message.chat.id
-    djs = await user_statsdb.find({"chat_id": chat_id}).sort("tracks_played", -1).limit(5).to_list(length=5)
-    top_song = await group_chartsdb.find({"chat_id": chat_id}).sort("plays", -1).limit(1).to_list(length=1)
-    top_arc = await arcade_profilesdb.find({}).sort("xp", -1).limit(1).to_list(length=1)
+    djs, top_song, top_arc = await asyncio.gather(
+        user_statsdb.find({"chat_id": chat_id}).sort("tracks_played", -1).limit(5).to_list(length=5),
+        group_chartsdb.find({"chat_id": chat_id}).sort("plays", -1).limit(1).to_list(length=1),
+        arcade_profilesdb.find({}).sort("xp", -1).limit(1).to_list(length=1),
+    )
 
     medals = ["🥇", "🥈", "🥉"]
     dj_lines = []

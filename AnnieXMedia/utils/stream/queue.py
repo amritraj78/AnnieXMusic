@@ -89,7 +89,9 @@ async def put_queue(
         if chat_id not in db:
             db[chat_id] = []
         db[chat_id].append(put)
-    autoclean.append(file)
+    file_s = str(file or "")
+    if not file_s.startswith(("vid_", "live_", "index_", "http://", "https://")):
+        autoclean.append(file)
     try:
         from AnnieXMedia.core.vc_state import schedule_snapshot_save
 
@@ -122,20 +124,7 @@ async def put_queue_index(
 ):
     if not forceplay and len(db.get(chat_id) or []) >= MAX_QUEUE_SIZE:
         raise AssistantErr(f"📋 ǫᴜᴇᴜᴇ ɪs ғᴜʟʟ (ᴍᴀx {MAX_QUEUE_SIZE} ᴛʀᴀᴄᴋs ɪɴ ɢʀᴏᴜᴘ).")
-    if "20.212.146.162" in vidid:
-        try:
-            raw_dur = await asyncio.to_thread(check_duration, vidid)
-            if isinstance(raw_dur, (int, float)) and raw_dur > 0:
-                dur = int(raw_dur)
-                duration = seconds_to_min(dur)
-            else:
-                dur = 0
-                duration = "ᴜʀʟ sᴛʀᴇᴀᴍ"
-        except Exception:
-            duration = "ᴜʀʟ sᴛʀᴇᴀᴍ"
-            dur = 0
-    else:
-        dur = 0
+    dur = 0
     put = {
         "title": title,
         "dur": duration,

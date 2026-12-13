@@ -160,8 +160,9 @@ async def cb_imposter_toggle(client, cb: CallbackQuery):
     parts = cb.data.split("|")
     cid, target = int(parts[1]), parts[2] == "1"
     uid = cb.from_user.id if cb.from_user else 0
-    is_anon = bool(cb.message and cb.message.sender_chat and cb.message.chat and cb.message.sender_chat.id == cb.message.chat.id)
-    if not is_anon and uid not in SUDOERS:
+    if uid not in SUDOERS:
+        if not uid:
+            return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
         try:
             u = await client.get_chat_member(cid, uid)
             if u.status not in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):

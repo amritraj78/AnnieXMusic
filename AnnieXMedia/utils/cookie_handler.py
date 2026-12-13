@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import json
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -13,6 +14,7 @@ from AnnieXMedia.core.security import fetch_url_limited
 
 COOKIE_PATH = Path("AnnieXMedia/assets/cookies.txt")
 _NETSCAPE_HEADERS = ("# Netscape", "# HTTP Cookie File")
+_COOKIE_CACHE_LOCK = threading.Lock()
 _COOKIE_VALID_CACHE: dict = {"key": None, "ok": False}
 _MAX_COOKIE_BYTES = 512 * 1024
 
@@ -75,8 +77,11 @@ def _write_cookies_sync(cookies: str) -> None:
     COOKIE_PATH.parent.mkdir(parents=True, exist_ok=True)
     part_path = COOKIE_PATH.with_suffix(".txt.part")
     part_path.write_text(cookies, encoding="utf-8")
+    with contextlib.suppress(OSError):
+        os.chmod(part_path, 0o600)
     os.replace(part_path, COOKIE_PATH)
-    _COOKIE_VALID_CACHE.update({"key": None, "ok": False})
+    with _COOKIE_CACHE_LOCK:
+        _COOKIE_VALID_CACHE.update({"key": None, "ok": False})
 
 
 async def save_cookies_persistent(raw_text: str, *, source: str = "bot_cmd") -> Dict[str, Any]:
@@ -153,18 +158,22 @@ def is_valid_cookie_file(path: Path | str = COOKIE_PATH) -> bool:
         st = target.stat() if target.is_file() else None
         if st is None or st.st_size <= 50:
             if target == COOKIE_PATH:
-                _COOKIE_VALID_CACHE.update({"key": None, "ok": False})
+                with _COOKIE_CACHE_LOCK:
+                    _COOKIE_VALID_CACHE.update({"key": None, "ok": False})
             return False
         cache_key = (st.st_mtime_ns, st.st_size)
-        if target == COOKIE_PATH and _COOKIE_VALID_CACHE.get("key") == cache_key:
-            return bool(_COOKIE_VALID_CACHE.get("ok"))
+        if target == COOKIE_PATH:
+            with _COOKIE_CACHE_LOCK:
+                if _COOKIE_VALID_CACHE.get("key") == cache_key:
+                    return bool(_COOKIE_VALID_CACHE.get("ok"))
         content = target.read_text(encoding="utf-8", errors="ignore").lstrip()
         ok = content.startswith(_NETSCAPE_HEADERS) and any(
             len(line.strip().split("\t")) >= 7 and not line.lstrip().startswith("#")
             for line in content.splitlines()
         )
         if target == COOKIE_PATH:
-            _COOKIE_VALID_CACHE.update({"key": cache_key, "ok": ok})
+            with _COOKIE_CACHE_LOCK:
+                _COOKIE_VALID_CACHE.update({"key": cache_key, "ok": ok})
         return ok
     except OSError:
         return False

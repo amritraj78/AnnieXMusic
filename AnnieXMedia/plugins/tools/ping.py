@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import asyncio
 from datetime import datetime
 
 from pyrogram import filters
@@ -29,8 +30,10 @@ async def ping_com(client, message: Message, _):
         is_media = False
         response = await message.reply_text(_["ping_1"].format(app.mention), parse_mode=ParseMode.HTML)
 
-    pytgping = await StreamController.ping()
-    UP, CPU, RAM, DISK = await bot_sys_stats()
+    pytgping, (UP, CPU, RAM, DISK) = await asyncio.gather(
+        StreamController.ping(),
+        bot_sys_stats(),
+    )
     resp = round((datetime.now() - start).total_seconds() * 1000, 2)
     text = _["ping_2"].format(resp, app.mention, UP, RAM, CPU, DISK, pytgping)
     markup = supp_markup(_)

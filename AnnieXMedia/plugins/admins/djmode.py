@@ -18,6 +18,7 @@ from AnnieXMedia.utils.database import (
     get_cmode,
     get_fairqueue_limit,
     get_lang,
+    is_active_chat,
     is_request_mode,
     set_fairqueue_limit,
     set_request_mode,
@@ -265,6 +266,7 @@ async def cb_dj_request(client, callback: CallbackQuery):
         if not ok_ass:
             raise RuntimeError(err_ass or "Assistant unavailable for voice chat.")
         details = req["details"]
+        was_active = await is_active_chat(req["vc_chat_id"])
         await stream(
             _,
             callback.message,
@@ -278,11 +280,14 @@ async def cb_dj_request(client, callback: CallbackQuery):
             spotify=req["spotify"],
             extra=req.get("extra"),
         )
-        with contextlib.suppress(Exception):
-            await callback.message.delete()
+        if not (req["streamtype"] == "index" and was_active):
+            with contextlib.suppress(Exception):
+                await callback.message.delete()
     except Exception as exc:
+        from AnnieXMedia.core.security import redact_secrets
+
         with contextlib.suppress(Exception):
             await callback.edit_message_text(
-                f"⚠️ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ǫᴜᴇᴜᴇ :</b> <code>{html.escape(str(exc)[:180])}</code>",
+                f"⚠️ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ǫᴜᴇᴜᴇ :</b> <code>{html.escape(redact_secrets(str(exc))[:180])}</code>",
                 parse_mode=ParseMode.HTML,
             )

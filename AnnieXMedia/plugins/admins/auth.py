@@ -87,14 +87,15 @@ async def unauthusers(client, message: Message, _):
 @capture_err
 @language
 async def authusers(client, message: Message, _):
-    _wtf = await get_authuser_names(message.chat.id)
-    if not _wtf:
+    from AnnieXMedia.utils.database import _get_authusers
+
+    notes_map = await _get_authusers(message.chat.id)
+    if not notes_map:
         return await message.reply_text(_["setting_4"])
     mystic = await message.reply_text(_["auth_6"])
     notes_list = []
     uids = []
-    for umm in _wtf:
-        _umm = await get_authuser(message.chat.id, umm)
+    for _umm in notes_map.values():
         if not isinstance(_umm, dict):
             continue
         user_id = _umm.get("auth_user_id")
@@ -117,10 +118,9 @@ async def authusers(client, message: Message, _):
     for _umm in notes_list:
         user_id = _umm.get("auth_user_id")
         u_obj = users_map.get(user_id)
-        if not u_obj:
-            continue
+        disp_user = (u_obj.first_name if u_obj and u_obj.first_name else None) or _umm.get("auth_name") or str(user_id)
         j += 1
-        user = html.escape(u_obj.first_name or str(user_id))
+        user = html.escape(str(disp_user))
         admin_id = _umm.get("admin_id")
         admin_name = html.escape(str(_umm.get("admin_name") or "Admin"))
         entry = (

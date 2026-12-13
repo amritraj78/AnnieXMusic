@@ -51,9 +51,11 @@ async def init():
         await stop_web_server()
         sys.exit(1)
 
-    await ensure_indexes()
-    await asyncio.to_thread(purge_stale_playback_dir)
-    await asyncio.to_thread(prune_storage_cache, 3600)
+    await asyncio.gather(
+        ensure_indexes(),
+        asyncio.to_thread(purge_stale_playback_dir),
+        asyncio.to_thread(prune_storage_cache, 3600),
+    )
 
     if (
         not config.STRING1
@@ -66,23 +68,22 @@ async def init():
         await stop_web_server()
         sys.exit(1)
 
-    try:
-        await fetch_and_store_cookies()
-        LOGGER("AnnieXMedia").info("ʏᴏᴜᴛᴜʙᴇ ᴄᴏᴏᴋɪᴇs ʟᴏᴀᴅᴇᴅ sᴜᴄᴄᴇssғᴜʟʟʏ ✅")
-    except Exception as e:
-        LOGGER("AnnieXMedia").warning(f"⚠️ᴄᴏᴏᴋɪᴇ ᴇʀʀᴏʀ: {e}")
+    async def _load_cookies_boot():
+        try:
+            await fetch_and_store_cookies()
+            LOGGER("AnnieXMedia").info("ʏᴏᴜᴛᴜʙᴇ ᴄᴏᴏᴋɪᴇs ʟᴏᴀᴅᴇᴅ sᴜᴄᴄᴇssғᴜʟʟʏ ✅")
+        except Exception as e:
+            LOGGER("AnnieXMedia").warning(f"⚠️ᴄᴏᴏᴋɪᴇ ᴇʀʀᴏʀ: {e}")
 
-    await sudo()
+    async def _load_bans_boot():
+        try:
+            g_users, b_users = await asyncio.gather(get_gbanned(), get_banned_users())
+            for user_id in (*g_users, *b_users):
+                BANNED_USERS.add(user_id)
+        except Exception as e:
+            LOGGER("AnnieXMedia").warning(f"Failed to preload banned users: {e}")
 
-    try:
-        users = await get_gbanned()
-        for user_id in users:
-            BANNED_USERS.add(user_id)
-        users = await get_banned_users()
-        for user_id in users:
-            BANNED_USERS.add(user_id)
-    except Exception as e:
-        LOGGER("AnnieXMedia").warning(f"Failed to preload banned users: {e}")
+    await asyncio.gather(_load_cookies_boot(), sudo(), _load_bans_boot())
 
     cleanup_task = None
     try:
@@ -96,23 +97,27 @@ async def init():
 
         LOGGER("AnnieXMedia.plugins").info("ᴀɴɴɪᴇ's ᴍᴏᴅᴜʟᴇs ʟᴏᴀᴅᴇᴅ...")
 
-        await StreamController.start()
-        await userbot.start()
+        await asyncio.gather(StreamController.start(), userbot.start())
         if has_yielded_session():
             return
 
-        try:
-            await StreamController.stream_call("http://docs.evostream.com/sample_content/assets/sintel1m720p.mp4")
-        except NoActiveGroupCall:
-            LOGGER("AnnieXMedia").warning(
-                "Voice chat in LOGGER_ID is not active. Group calls will be joined on-demand."
-            )
-        except Exception as e:
-            detail = f"{type(e).__name__}: {e}".strip(": ") if str(e).strip() else type(e).__name__
-            LOGGER("AnnieXMedia").warning(f"Initial logger call test skipped: {detail}")
+        async def _boot_logger_warmup():
+            try:
+                await StreamController.stream_call("http://docs.evostream.com/sample_content/assets/sintel1m720p.mp4")
+            except NoActiveGroupCall:
+                LOGGER("AnnieXMedia").warning(
+                    "Voice chat in LOGGER_ID is not active. Group calls will be joined on-demand."
+                )
+            except Exception as e:
+                detail = f"{type(e).__name__}: {e}".strip(": ") if str(e).strip() else type(e).__name__
+                LOGGER("AnnieXMedia").warning(f"Initial logger call test skipped: {detail}")
 
         await StreamController.decorators()
         start_self_heal()
+        spawn_task(_boot_logger_warmup(), name="logger_call_warmup")
+        from AnnieXMedia.core.git import git
+
+        spawn_task(asyncio.to_thread(git), name="git_upstream_sync")
         spawn_task(restore_vc_sessions(), name="vc_auto_resume")
         from AnnieXMedia.plugins.Manager.promote import restore_pending_tempadmins
 

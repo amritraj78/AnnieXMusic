@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import asyncio
 import contextlib
 import html
 from pyrogram import filters
@@ -67,14 +68,21 @@ async def white_funciton(client, message: Message, _):
 @language
 async def all_chats(client, message: Message, _):
     text = _["black_7"]
+    bl_ids = list(await blacklisted_chats())[:60]
+    sem = asyncio.Semaphore(8)
+
+    async def _get_title(cid):
+        async with sem:
+            try:
+                return (await app.get_chat(cid)).title or "ᴘʀɪᴠᴀᴛᴇ ᴄʜᴀᴛ"
+            except Exception:
+                return "ᴘʀɪᴠᴀᴛᴇ ᴄʜᴀᴛ"
+
+    titles = await asyncio.gather(*(_get_title(cid) for cid in bl_ids))
     j = 0
-    for count, chat_id in enumerate(await blacklisted_chats(), 1):
-        try:
-            title = (await app.get_chat(chat_id)).title
-        except Exception:
-            title = "ᴘʀɪᴠᴀᴛᴇ ᴄʜᴀᴛ"
+    for count, (chat_id, title) in enumerate(zip(bl_ids, titles), 1):
         j = 1
-        safe_title = html.escape(title or "ᴘʀɪᴠᴀᴛᴇ ᴄʜᴀᴛ")
+        safe_title = html.escape(title)
         line = f"{count}. {safe_title}[<code>{chat_id}</code>]\n"
         if len(text) + len(line) < 3900:
             text += line

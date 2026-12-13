@@ -105,7 +105,8 @@ async def play_command(
 
         if audio_dur > config.DURATION_LIMIT:
             return await mystic.edit_text(
-                _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention)
+                _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention),
+                parse_mode=ParseMode.HTML,
             )
 
         file_path = await Telegram.get_filepath(audio=audio_telegram)
@@ -159,7 +160,9 @@ async def play_command(
 
             caption_query = message.reply_to_message.caption or "—"
             await play_logs(message, streamtype="Telegram [Audio]", query=caption_query)
-            return await mystic.delete()
+            with contextlib.suppress(Exception):
+                await mystic.delete()
+            return
         return
 
     video_telegram = (
@@ -251,7 +254,9 @@ async def play_command(
                 streamtype="Telegram [Audio]" if doc_is_audio else "Telegram [Video]",
                 query=caption_query,
             )
-            return await mystic.delete()
+            with contextlib.suppress(Exception):
+                await mystic.delete()
+            return
         return
 
     if url:
@@ -301,7 +306,7 @@ async def play_command(
                 try:
                     details, track_id = await Spotify.track(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
+                    return await mystic.edit_text(_fmt_err_reason(_["play_3"], e), parse_mode=ParseMode.HTML)
                 if not details or not track_id:
                     return await mystic.edit_text(_["play_3"])
 
@@ -314,7 +319,7 @@ async def play_command(
                 try:
                     details, plist_id = await Spotify.playlist(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
+                    return await mystic.edit_text(_fmt_err_reason(_["play_3"], e), parse_mode=ParseMode.HTML)
                 if not details or not plist_id:
                     return await mystic.edit_text(_["play_3"])
 
@@ -360,7 +365,7 @@ async def play_command(
                 try:
                     details, track_id = await Apple.track(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
+                    return await mystic.edit_text(_fmt_err_reason(_["play_3"], e), parse_mode=ParseMode.HTML)
                 if not details or not track_id:
                     return await mystic.edit_text(_["play_3"])
 
@@ -374,7 +379,7 @@ async def play_command(
                 try:
                     details, plist_id = await Apple.playlist(url)
                 except Exception as e:
-                    return await mystic.edit_text(f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}")
+                    return await mystic.edit_text(_fmt_err_reason(_["play_3"], e), parse_mode=ParseMode.HTML)
                 if not details or not plist_id:
                     return await mystic.edit_text(_["play_3"])
 
@@ -450,7 +455,9 @@ async def play_command(
                 return await mystic.edit_text(err, parse_mode=ParseMode.HTML)
 
             await play_logs(message, streamtype="Soundcloud")
-            return await mystic.delete()
+            with contextlib.suppress(Exception):
+                await mystic.delete()
+            return
 
         else:
             if not await is_safe_http_url(url):
@@ -531,7 +538,8 @@ async def play_command(
                 duration_sec = time_to_seconds(details["duration_min"])
                 if duration_sec and duration_sec > config.DURATION_LIMIT:
                     return await mystic.edit_text(
-                        _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention)
+                        _["play_6"].format(config.DURATION_LIMIT_MIN, app.mention),
+                        parse_mode=ParseMode.HTML,
                     )
             else:
                 buttons = livestream_markup(
@@ -610,17 +618,20 @@ async def play_command(
                 "c" if channel else "g",
                 "f" if fplay else "d",
             )
-            await mystic.delete()
+            with contextlib.suppress(Exception):
+                await mystic.delete()
             photo_target = img
             try:
                 await message.reply_photo(
                     photo=photo_target,
                     caption=cap,
+                    parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(buttons),
                 )
             except Exception:
                 await message.reply_text(
                     text=cap,
+                    parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(buttons),
                 )
             plist_label_map = {
@@ -701,8 +712,10 @@ async def play_music(client, CallbackQuery, _):
             return
 
         user_name = CallbackQuery.from_user.first_name
-        await CallbackQuery.message.delete()
-        await CallbackQuery.answer()
+        with contextlib.suppress(Exception):
+            await CallbackQuery.message.delete()
+        with contextlib.suppress(Exception):
+            await CallbackQuery.answer()
 
         safe_chan = html.escape(str(channel)) if channel else ""
         load_text = _["play_2"].format(safe_chan) if safe_chan else random.choice(AYU)
@@ -780,10 +793,13 @@ async def play_music(client, CallbackQuery, _):
 
     except Exception as e:
         err = (
-            str(e)
+            redact_secrets(str(e))
             if type(e).__name__ == "AssistantErr"
             else _["general_2"].format(type(e).__name__)
         )
+        if "mystic" in locals() and mystic is not None:
+            with contextlib.suppress(Exception):
+                return await mystic.edit_text(err, parse_mode=ParseMode.HTML)
         if orig_chat_id:
             with contextlib.suppress(Exception):
                 return await app.send_message(orig_chat_id, err, parse_mode=ParseMode.HTML)
@@ -822,8 +838,10 @@ async def play_playlists_command(client, CallbackQuery, _):
         if not chat_id:
             return
         user_name = CallbackQuery.from_user.first_name
-        await CallbackQuery.message.delete()
-        await CallbackQuery.answer()
+        with contextlib.suppress(Exception):
+            await CallbackQuery.message.delete()
+        with contextlib.suppress(Exception):
+            await CallbackQuery.answer()
 
         safe_chan = html.escape(str(channel)) if channel else ""
         load_text = _["play_2"].format(safe_chan) if safe_chan else random.choice(AYU)
@@ -898,10 +916,13 @@ async def play_playlists_command(client, CallbackQuery, _):
 
     except Exception as e:
         err = (
-            str(e)
+            redact_secrets(str(e))
             if type(e).__name__ == "AssistantErr"
             else _["general_2"].format(type(e).__name__)
         )
+        if "mystic" in locals() and mystic is not None:
+            with contextlib.suppress(Exception):
+                return await mystic.edit_text(err, parse_mode=ParseMode.HTML)
         if orig_chat_id:
             with contextlib.suppress(Exception):
                 return await app.send_message(orig_chat_id, err, parse_mode=ParseMode.HTML)
@@ -940,6 +961,7 @@ async def slider_queries(client, CallbackQuery, _):
                 html.escape(title.title()),
                 duration_min,
             ),
+            parse_mode=ParseMode.HTML,
         )
 
         await CallbackQuery.edit_message_media(

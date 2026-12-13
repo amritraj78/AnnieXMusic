@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import functools
 import html
 from pyrogram.enums import ChatMemberStatus, ChatMembersFilter, ChatType, ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
@@ -75,7 +76,10 @@ async def _try_live_admin_refresh(chat_id: int, uid: int) -> bool:
         if not await is_autoadmin_sync():
             return False
         mem = await app.get_chat_member(chat_id, uid)
-        if mem and mem.status in (ChatMemberStatus.OWNER, ChatMemberStatus.ADMINISTRATOR):
+        if mem and (
+            mem.status == ChatMemberStatus.OWNER
+            or (mem.status == ChatMemberStatus.ADMINISTRATOR and bool(mem.privileges and mem.privileges.can_manage_video_chats))
+        ):
             cur = adminlist.setdefault(chat_id, [])
             if uid not in cur:
                 cur.append(uid)
@@ -96,6 +100,7 @@ async def _is_anon_group_owner(message) -> bool:
 
 
 def AdminRightsCheck(mystic):
+    @functools.wraps(mystic)
     async def wrapper(client, message):
         if await is_maintenance() is False:
             if not message.from_user or message.from_user.id not in SUDOERS:
@@ -195,6 +200,7 @@ def AdminRightsCheck(mystic):
 
 
 def AdminActual(mystic):
+    @functools.wraps(mystic)
     async def wrapper(client, message):
         if await is_maintenance() is False:
             if not message.from_user or message.from_user.id not in SUDOERS:
@@ -244,6 +250,7 @@ def AdminActual(mystic):
 
 
 def ActualAdminCB(mystic):
+    @functools.wraps(mystic)
     async def wrapper(client, CallbackQuery):
         if not CallbackQuery.from_user or not CallbackQuery.message:
             return await CallbackQuery.answer("Action not allowed.", show_alert=True)

@@ -1,6 +1,7 @@
 # Authored By Certified Coders © 2025
 import asyncio
 import contextlib
+import functools
 import html
 import re
 import time
@@ -50,11 +51,11 @@ async def _delete_after(msg, delay: float = 4.0) -> None:
 
 
 def PlayWrapper(command):
+    @functools.wraps(command)
     async def wrapper(client, message):
-        language = await get_lang(message.chat.id)
-        _ = get_string(language)
-
         if message.sender_chat:
+            language = await get_lang(message.chat.id)
+            _ = get_string(language)
             upl = InlineKeyboardMarkup(
                 [
                     [
@@ -67,7 +68,13 @@ def PlayWrapper(command):
             )
             return await message.reply_text(_["general_3"], reply_markup=upl)
 
-        if await is_maintenance() is False:
+        language, maint_ok = await asyncio.gather(
+            get_lang(message.chat.id),
+            is_maintenance(),
+        )
+        _ = get_string(language)
+
+        if maint_ok is False:
             if not message.from_user or message.from_user.id not in SUDOERS:
                 return await message.reply_text(
                     text=f"{app.mention} ɪs ᴜɴᴅᴇʀ ᴍᴀɪɴᴛᴇɴᴀɴᴄᴇ, ᴠɪsɪᴛ <a href={html.escape(SUPPORT_CHAT)}>sᴜᴘᴘᴏʀᴛ ᴄʜᴀᴛ</a> ғᴏʀ ᴋɴᴏᴡɪɴɢ ᴛʜᴇ ʀᴇᴀsᴏɴ.",
@@ -138,8 +145,10 @@ def PlayWrapper(command):
             chat_id = message.chat.id
             channel = None
 
-        playmode = await get_playmode(message.chat.id)
-        playty = await get_playtype(message.chat.id)
+        playmode, playty = await asyncio.gather(
+            get_playmode(message.chat.id),
+            get_playtype(message.chat.id),
+        )
         if playty != "Everyone":
             uid = message.from_user.id if message.from_user else 0
             if uid not in SUDOERS:
@@ -160,6 +169,11 @@ def PlayWrapper(command):
                 video = True if len(cmd_name) > 1 and cmd_name[1] == "v" else None
 
         if cmd_name.endswith("force"):
+            uid = message.from_user.id if message.from_user else 0
+            if uid not in SUDOERS:
+                admins = await _ensure_adminlist(message.chat.id)
+                if uid not in admins:
+                    return await message.reply_text(_["play_4"])
             if not await is_active_chat(chat_id):
                 return await message.reply_text(_["play_16"])
             fplay = True
@@ -226,9 +240,15 @@ def PlayWrapper(command):
                         await userbot.resolve_peer(invitelink)
                     except Exception:
                         pass
+                elif chat_id in links and links.get(chat_id):
+                    invitelink = links[chat_id]
                 else:
                     try:
                         invitelink = await app.export_chat_invite_link(chat_id)
+                        if invitelink:
+                            if len(links) > 2048:
+                                links.clear()
+                            links[chat_id] = invitelink
                     except ChatAdminRequired:
                         return await message.reply_text(_["call_1"])
                     except Exception as e:
@@ -245,7 +265,6 @@ def PlayWrapper(command):
 
                 myu = await message.reply_text(_["call_4"].format(app.mention))
                 try:
-                    await asyncio.sleep(1)
                     await userbot.join_chat(invitelink)
                 except FloodWait as fw:
                     with contextlib.suppress(Exception):
@@ -298,7 +317,7 @@ def PlayWrapper(command):
                         return await message.reply_text(
                             _["call_3"].format(app.mention, type(e).__name__)
                         )
-                    await asyncio.sleep(3)
+                    await asyncio.sleep(0.5)
                     try:
                         await myu.edit(_["call_5"].format(app.mention))
                     except Exception:

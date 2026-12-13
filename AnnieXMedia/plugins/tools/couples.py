@@ -62,7 +62,7 @@ def circular(path: str | Path) -> Image.Image:
 async def safe_get_user(uid: int):
     try:
         return await app.get_users(uid)
-    except errors.PeerIdInvalid:
+    except (errors.PeerIdInvalid, errors.RPCError):
         return None
 
 
@@ -100,8 +100,10 @@ async def generate_image(chat_id: int, uid1: int, uid2: int, date: str) -> str:
     except Exception:
         pass
     tok = uuid.uuid4().hex[:8]
-    p1 = await safe_photo(uid1, f"pfp1_{chat_id}_{uid1}_{tok}.png")
-    p2 = await safe_photo(uid2, f"pfp2_{chat_id}_{uid2}_{tok}.png")
+    p1, p2 = await asyncio.gather(
+        safe_photo(uid1, f"pfp1_{chat_id}_{uid1}_{tok}.png"),
+        safe_photo(uid2, f"pfp2_{chat_id}_{uid2}_{tok}.png"),
+    )
 
     out_path = OUT_DIR / f"couple_{chat_id}_{date.replace('/','-')}.png"
     try:
@@ -110,7 +112,7 @@ async def generate_image(chat_id: int, uid1: int, uid2: int, date: str) -> str:
         for pf in (p1, p2):
             try:
                 if pf != FALLBACK and pf.exists() and pf.parent == OUT_DIR:
-                    pf.unlink()
+                    await asyncio.to_thread(pf.unlink)
             except Exception:
                 pass
 
@@ -131,8 +133,7 @@ async def couples_handler(_, message: Message):
         record = await get_couple(cid, date)
         if record:
             uid1, uid2, img_path = record["user1"], record["user2"], record["img"]
-            user1 = await safe_get_user(uid1)
-            user2 = await safe_get_user(uid2)
+            user1, user2 = await asyncio.gather(safe_get_user(uid1), safe_get_user(uid2))
 
             if not (user1 and user2) or not img_path or not Path(img_path).exists():
                 record = None
@@ -149,8 +150,7 @@ async def couples_handler(_, message: Message):
             tries = 0
             while tries < 5:
                 uid1, uid2 = random.sample(members, 2)
-                user1 = await safe_get_user(uid1)
-                user2 = await safe_get_user(uid2)
+                user1, user2 = await asyncio.gather(safe_get_user(uid1), safe_get_user(uid2))
                 if user1 and user2:
                     break
                 tries += 1

@@ -216,12 +216,17 @@ class MusicBotClient(Client):
     async def _register_bot_commands(self) -> None:
         """Automatically populate scoped Telegram slash command menus on startup."""
         try:
-            await self.set_bot_commands(_DEFAULT_BOT_COMMANDS, scope=BotCommandScopeDefault())
-            with contextlib.suppress(Exception):
-                await self.set_bot_commands(_ADMIN_BOT_COMMANDS, scope=BotCommandScopeAllChatAdministrators())
-            if config.OWNER_ID:
+            async def _safe_set(cmds, scope):
                 with contextlib.suppress(Exception):
-                    await self.set_bot_commands(_OWNER_BOT_COMMANDS, scope=BotCommandScopeChat(config.OWNER_ID))
+                    await self.set_bot_commands(cmds, scope=scope)
+
+            tasks = [
+                self.set_bot_commands(_DEFAULT_BOT_COMMANDS, scope=BotCommandScopeDefault()),
+                _safe_set(_ADMIN_BOT_COMMANDS, BotCommandScopeAllChatAdministrators()),
+            ]
+            if config.OWNER_ID:
+                tasks.append(_safe_set(_OWNER_BOT_COMMANDS, BotCommandScopeChat(config.OWNER_ID)))
+            await asyncio.gather(*tasks)
             LOGGER(__name__).info("📋 Registered Telegram slash commands menu automatically.")
         except Exception as exc:
             LOGGER(__name__).debug(f"Bot command menu registration skipped: {redact_secrets(str(exc))}")
@@ -249,23 +254,25 @@ class MusicBotClient(Client):
         self.name = f"{me.first_name} {me.last_name or ''}".strip()
         self.mention = me.mention
 
-        if await self.announce_logger_boot():
-            try:
-                member = await self.get_chat_member(config.LOGGER_ID, self.id)
-                if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
-                    LOGGER(__name__).warning("⚠️ Bot is not promoted as admin in LOGGER_ID; some log features may be limited.")
-            except Exception as e:
-                LOGGER(__name__).warning(f"⚠️ Could not check admin status in log group: {redact_secrets(str(e))}")
+        async def _check_logger_step():
+            if await self.announce_logger_boot():
+                try:
+                    member = await self.get_chat_member(config.LOGGER_ID, self.id)
+                    if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+                        LOGGER(__name__).warning("⚠️ Bot is not promoted as admin in LOGGER_ID; some log features may be limited.")
+                except Exception as e:
+                    LOGGER(__name__).warning(f"⚠️ Could not check admin status in log group: {redact_secrets(str(e))}")
 
-        await self._register_bot_commands()
+        async def _set_menu_step():
+            if config.WEBAPP_URL.startswith("https://"):
+                try:
+                    from AnnieXMedia.core.webapp_auth import set_webapp_menu_button
 
-        if config.WEBAPP_URL.startswith("https://"):
-            try:
-                from AnnieXMedia.core.webapp_auth import set_webapp_menu_button
+                    await set_webapp_menu_button(self, f"{config.WEBAPP_URL}/app")
+                    LOGGER(__name__).info(f"🌐 Telegram WebApp Menu Button set to {config.WEBAPP_URL}/app")
+                except Exception as e:
+                    LOGGER(__name__).warning(f"⚠️ Could not set WebApp Menu Button: {redact_secrets(str(e))}")
 
-                await set_webapp_menu_button(self, f"{config.WEBAPP_URL}/app")
-                LOGGER(__name__).info(f"🌐 Telegram WebApp Menu Button set to {config.WEBAPP_URL}/app")
-            except Exception as e:
-                LOGGER(__name__).warning(f"⚠️ Could not set WebApp Menu Button: {redact_secrets(str(e))}")
+        await asyncio.gather(_check_logger_step(), self._register_bot_commands(), _set_menu_step())
 
         LOGGER(__name__).info(f"✅ Music Bot started as {self.name} (@{self.username})")

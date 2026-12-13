@@ -154,10 +154,14 @@ async def _create_backup_zip(include_runtime_meta: bool = False) -> tuple[str, i
 
         non_empty_colls = 0
         with tempfile.TemporaryDirectory(dir=BACKUP_DIR, prefix="tmp_") as tmp_dir:
-            for coll in collections:
-                cnt = await _dump_collection(mongodb[coll], os.path.join(tmp_dir, f"{coll}.json"))
-                if cnt > 0:
-                    non_empty_colls += 1
+            dump_sem = asyncio.Semaphore(4)
+
+            async def _dump_one(cname: str) -> int:
+                async with dump_sem:
+                    return await _dump_collection(mongodb[cname], os.path.join(tmp_dir, f"{cname}.json"))
+
+            counts = await asyncio.gather(*(_dump_one(c) for c in collections))
+            non_empty_colls = sum(1 for c in counts if c > 0)
 
             if include_runtime_meta:
                 meta: Dict[str, Any] = {
@@ -441,6 +445,10 @@ def _load_zip_collections(zip_path: str) -> Dict[str, List[Dict[str, Any]]]:
 def _natural_filter_for_doc(coll_name: str, doc: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if coll_name == "welcome" and doc.get("_id") is not None:
         return {"_id": doc["_id"]}
+    if coll_name == "storage_backups" and doc.get("created_at") is not None:
+        if doc.get("zip_name"):
+            return {"created_at": doc["created_at"], "zip_name": doc["zip_name"]}
+        return {"created_at": doc["created_at"]}
     if coll_name == "track_cache" and doc.get("vidid") and doc.get("mode"):
         return {"vidid": doc["vidid"], "mode": doc["mode"]}
     if coll_name == "game_scores" and doc.get("user_id") is not None and doc.get("game"):
@@ -691,13 +699,34 @@ async def cmd_restore(_: Client, message: Message):
                     restored_colls += 1
             else:
                 coll_updated = 0
+                try:
+                    from pymongo import UpdateOne
+                except ImportError:
+                    UpdateOne = None
+                ops = []
+                single_tasks = []
                 for d in docs:
                     item = _rehydrate_doc_dates(d)
                     flt = _natural_filter_for_doc(cname, item)
                     payload = {k: v for k, v in item.items() if k != "_id"}
                     if flt and payload:
-                        await coll.update_one(flt, {"$set": payload}, upsert=True)
-                        coll_updated += 1
+                        if UpdateOne is not None:
+                            ops.append(UpdateOne(flt, {"$set": payload}, upsert=True))
+                        else:
+                            single_tasks.append((flt, payload))
+                if ops:
+                    for i in range(0, len(ops), 500):
+                        await coll.bulk_write(ops[i : i + 500], ordered=False)
+                    coll_updated = len(ops)
+                elif single_tasks:
+                    rw_sem = asyncio.Semaphore(8)
+
+                    async def _upd_one(f, p):
+                        async with rw_sem:
+                            await coll.update_one(f, {"$set": p}, upsert=True)
+
+                    await asyncio.gather(*(_upd_one(f, p) for f, p in single_tasks))
+                    coll_updated = len(single_tasks)
                 if coll_updated:
                     restored_docs += coll_updated
                     restored_colls += 1
@@ -730,6 +759,10 @@ async def daily_backup_task():
             if now >= target:
                 target += timedelta(days=1)
             await asyncio.sleep((target - now).total_seconds())
+            from AnnieXMedia.utils.database import is_autobackup
+
+            if not await is_autobackup():
+                continue
             res = await run_full_backup_to_group(reason="daily_auto", offload_media=True)
             if res["ok"]:
                 LOGGER(__name__).info("Daily backup & media offload uploaded to LOGGER_ID.")

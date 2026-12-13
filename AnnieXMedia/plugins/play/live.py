@@ -6,6 +6,8 @@ from pyrogram import filters
 from pyrogram.enums import ParseMode
 
 from AnnieXMedia import YouTube, app
+from AnnieXMedia.core.security import redact_secrets
+from AnnieXMedia.plugins.admins.djmode import maybe_submit_dj_request
 from AnnieXMedia.utils.channelplay import get_channeplayCB
 from AnnieXMedia.utils.decorators.language import languageCB
 from AnnieXMedia.utils.errors import capture_callback_err
@@ -66,13 +68,30 @@ async def play_live_stream(client, CallbackQuery, _):
     except Exception as e:
         with contextlib.suppress(Exception):
             await mystic.edit_text(
-                f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(str(e))}",
+                f"{_['play_3']}\nʀᴇᴀsᴏɴ: {html.escape(redact_secrets(str(e))[:300])}",
                 parse_mode=ParseMode.HTML,
             )
         return
 
     if not details.get("duration_min"):
         try:
+            if not forceplay:
+                req_id = await maybe_submit_dj_request(
+                    vc_chat_id=chat_id,
+                    original_chat_id=orig_chat_id,
+                    user_id=int(user_id),
+                    user_name=user_name,
+                    details=details,
+                    streamtype="live",
+                    video=bool(is_video),
+                )
+                if req_id:
+                    with contextlib.suppress(Exception):
+                        await mystic.edit_text(
+                            "🎛️ <b>ᴅᴊ ʀᴇǫᴜᴇsᴛ sᴜʙᴍɪᴛᴛᴇᴅ!</b>\n<i>ᴡᴀɪᴛɪɴɢ ғᴏʀ ᴀɴ ᴀᴅᴍɪɴ ᴛᴏ ✅ ᴀᴘᴘʀᴏᴠᴇ ɪɴ ᴄʜᴀᴛ.</i>",
+                            parse_mode=ParseMode.HTML,
+                        )
+                    return
             await stream(
                 _,
                 mystic,
@@ -87,9 +106,9 @@ async def play_live_stream(client, CallbackQuery, _):
             )
         except Exception as e:
             ex_type = type(e).__name__
-            err = str(e) if ex_type == "AssistantErr" else _["general_2"].format(ex_type)
+            err = redact_secrets(str(e)) if ex_type == "AssistantErr" else _["general_2"].format(ex_type)
             with contextlib.suppress(Exception):
-                await mystic.edit_text(err)
+                await mystic.edit_text(err, parse_mode=ParseMode.HTML)
             return
     else:
         with contextlib.suppress(Exception):

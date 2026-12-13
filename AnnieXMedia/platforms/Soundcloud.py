@@ -90,19 +90,11 @@ class SoundAPI:
         first_thumb = thumbs[0].get("url") if thumbs and isinstance(thumbs[0], dict) else ""
         thumb = info.get("thumbnail") or first_thumb or ""
 
-        out_path: Optional[str] = await yt_dlp_download(url, type="audio", title=title)
+        out_path: Optional[str] = await yt_dlp_download(url, type="audio", title=title, cache_id=sc_id)
         if not out_path:
             return None, None
 
         duration_min = seconds_to_min(max(duration_sec, 0))
-        schedule_cache_upload(
-            sc_id,
-            out_path,
-            title=title,
-            duration_min=duration_min,
-            duration_sec=duration_sec,
-            is_video=False,
-        )
 
         details = {
             "title": title,

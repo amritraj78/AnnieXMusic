@@ -2,12 +2,14 @@
 import asyncio
 import html
 import re
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit
+import aiohttp
 from pyrogram import Client, filters
 from pyrogram.types import Message
 from pyrogram.enums import ParseMode
 
 from AnnieXMedia import app
+from AnnieXMedia.core.http_pool import get_http_session
 from AnnieXMedia.misc import SUDOERS
 from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.security import redact_secrets, resolve_safe_target
@@ -24,6 +26,56 @@ _FORBIDDEN_MONGO_PARAMS = {
     "ssl_crlfile",
     "authmechanismproperties",
 }
+
+
+async def _resolve_srv_targets(host: str) -> list[str]:
+    qname = f"_mongodb._tcp.{host}"
+    try:
+        import dns.asyncresolver  # type: ignore
+
+        answers = await dns.asyncresolver.resolve(qname, "SRV", lifetime=5.0)
+        targets = []
+        for rdata in answers:
+            t = str(getattr(rdata, "target", "")).rstrip(".")
+            if t:
+                targets.append(t)
+        return targets
+    except ImportError:
+        pass
+    except Exception:
+        return []
+
+    session = await get_http_session()
+    doh_endpoints = (
+        f"https://cloudflare-dns.com/dns-query?name={quote(qname, safe='')}&type=SRV",
+        f"https://dns.google/resolve?name={quote(qname, safe='')}&type=SRV",
+    )
+    for endpoint in doh_endpoints:
+        try:
+            async with session.get(
+                endpoint,
+                headers={"Accept": "application/dns-json"},
+                timeout=aiohttp.ClientTimeout(total=5),
+            ) as resp:
+                if resp.status != 200:
+                    continue
+                payload = await resp.json(content_type=None)
+                if payload.get("Status") != 0:
+                    continue
+                targets = []
+                for ans in payload.get("Answer") or ():
+                    if ans.get("type") != 33:
+                        continue
+                    parts = str(ans.get("data") or "").split()
+                    if len(parts) == 4:
+                        t = parts[3].rstrip(".")
+                        if t:
+                            targets.append(t)
+                if targets:
+                    return targets
+        except Exception:
+            continue
+    return []
 
 
 async def _is_safe_mongo_url(url: str) -> tuple[bool, str]:
@@ -52,6 +104,19 @@ async def _is_safe_mongo_url(url: str) -> tuple[bool, str]:
         return False, "No MongoDB host provided."
     if parsed.scheme == "mongodb+srv" and (len(hosts) > 1 or ":" in hosts[0]):
         return False, "mongodb+srv URIs must specify a single hostname without a port."
+
+    if parsed.scheme == "mongodb+srv":
+        srv_host = hosts[0]
+        if srv_host.startswith("["):
+            return False, "Invalid hostname in mongodb+srv URI."
+        targets = await _resolve_srv_targets(srv_host)
+        if not targets:
+            return False, "Unresolvable or blocked mongodb+srv SRV record."
+        for target in targets:
+            ok, _, _ = await resolve_safe_target(f"http://{target}/")
+            if not ok:
+                return False, "Internal, private, or unresolvable MongoDB SRV host is blocked."
+        return True, ""
 
     for host_port in hosts:
         if host_port.startswith("["):

@@ -71,6 +71,11 @@ async def _check_gplay_perm(chat_id: int, uid: int) -> bool:
 async def cmd_gadd(_, message: Message, _lang):
     """Add current VC track or searched song into this group's shared playlist."""
     chat_id = message.chat.id
+    if message.sender_chat:
+        return await message.reply_text(_lang["general_3"])
+    uid = message.from_user.id if message.from_user else 0
+    if not await _check_gplay_perm(chat_id, uid):
+        return await message.reply_text(_lang["play_4"])
     raw = (message.text or "").split(None, 1)
     query = raw[1].strip() if len(raw) > 1 else ""
     by_name = (message.from_user.first_name if message.from_user else None) or "Member"
@@ -94,6 +99,10 @@ async def cmd_gadd(_, message: Message, _lang):
         with contextlib.suppress(Exception):
             await status.delete()
 
+    from AnnieXMedia.core.party_sync import is_track_blocked_for_chat
+
+    if uid not in SUDOERS and await is_track_blocked_for_chat(chat_id, str(track.get("title") or "")):
+        return await message.reply_text("🚫 ᴛʜɪs ᴛʀᴀᴄᴋ ɪs ʙʟᴏᴄᴋᴇᴅ ʙʏ ᴛʜᴇ ɢʀᴏᴜᴘ ᴄʟᴇᴀɴ ғɪʟᴛᴇʀ.", parse_mode=ParseMode.HTML)
     ok, msg = await add_to_group_playlist(chat_id, track, by_name)
     emoji = "✅" if ok else "ℹ️"
     await message.reply_text(f"{emoji} <code>{html.escape(msg)}</code>", parse_mode=ParseMode.HTML, reply_markup=close_markup(_lang))
@@ -152,6 +161,8 @@ async def cmd_gremove(_, message: Message, _lang):
 async def cb_gplaylist(_, callback: CallbackQuery):
     if not callback.from_user or not callback.message or not callback.message.chat:
         return await callback.answer()
+    if await is_maintenance() is False and callback.from_user.id not in SUDOERS:
+        return await callback.answer("Bot is under maintenance.", show_alert=True)
     parts = (callback.data or "").split("|")
     if len(parts) != 3:
         return await callback.answer()

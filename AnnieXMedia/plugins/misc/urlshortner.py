@@ -2,47 +2,46 @@
 import asyncio
 import contextlib
 import html
-import threading
+from urllib.parse import quote
+import aiohttp
 from pyrogram import Client, filters
 from pyrogram.types import InlineKeyboardButton as ikb, InlineKeyboardMarkup as ikm, Message
 from pyrogram.enums import ChatAction, ParseMode
 from AnnieXMedia import app
+from AnnieXMedia.core.http_pool import get_http_session
 from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.security import fetch_url_limited, is_safe_http_url
 from config import BANNED_USERS
 
-_shortener = None
-_shortener_lock = threading.Lock()
+
+async def _shorten_provider(label: str, endpoint: str) -> tuple[str, str] | None:
+    try:
+        session = await get_http_session()
+        async with session.get(
+            endpoint,
+            timeout=aiohttp.ClientTimeout(total=8),
+            allow_redirects=False,
+        ) as resp:
+            if resp.status >= 400:
+                return None
+            short_url = (await resp.text(errors="ignore")).strip()
+            if short_url.startswith(("http://", "https://")) and len(short_url) <= 256:
+                return label, short_url
+    except Exception:
+        return None
+    return None
 
 
-def _get_shortener():
-    global _shortener
-    with _shortener_lock:
-        if _shortener is None:
-            import pyshorteners
-
-            _shortener = pyshorteners.Shortener(timeout=8)
-        return _shortener
-
-
-def _shorten_sync(link: str) -> list[tuple[str, str]]:
-    with _shortener_lock:
-        shortener = _get_shortener()
-        providers = (
-            ("TinyURL", "tinyurl"),
-            ("Clck.ru", "clckru"),
-            ("Dagd", "dagd"),
-        )
-        results: list[tuple[str, str]] = []
-        for label, attr in providers:
-            try:
-                short_url = str(getattr(shortener, attr).short(link) or "").strip()
-                if short_url.startswith(("http://", "https://")):
-                    results.append((label, short_url))
-            except Exception:
-                continue
-        return results
+async def _shorten_all(link: str) -> list[tuple[str, str]]:
+    encoded = quote(link, safe="")
+    providers = (
+        ("TinyURL", f"https://tinyurl.com/api-create.php?url={encoded}"),
+        ("Clck.ru", f"https://clck.ru/--?url={encoded}"),
+        ("Dagd", f"https://da.gd/s?url={encoded}"),
+    )
+    results = await asyncio.gather(*(_shorten_provider(label, ep) for label, ep in providers))
+    return [item for item in results if item is not None]
 
 
 @app.on_message(filters.command("short") & ~BANNED_USERS)
@@ -62,7 +61,7 @@ async def short_urls(bot: Client, message: Message):
         return await message.reply_text("❌ Invalid or restricted URL.")
 
     try:
-        shortened = await asyncio.to_thread(_shorten_sync, link)
+        shortened = await _shorten_all(link)
         if not shortened:
             return await message.reply_text("❌ All URL shortener providers failed. Please try again later.")
 

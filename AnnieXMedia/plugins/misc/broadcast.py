@@ -3,7 +3,7 @@ import asyncio
 import time
 
 from pyrogram import filters
-from pyrogram.enums import ChatMembersFilter, ChatType, ParseMode
+from pyrogram.enums import ChatMembersFilter, ChatMemberStatus, ChatType, ParseMode
 from pyrogram.errors import FloodWait
 
 from AnnieXMedia import app
@@ -190,26 +190,38 @@ async def auto_clean():
                 if stale_cid not in active_set:
                     _admin_refresh_at.pop(stale_cid, None)
             now = time.monotonic()
-            for chat_id in served_chats:
-                last_ts = _admin_refresh_at.get(chat_id, 0.0)
-                if chat_id in adminlist and (now - last_ts) < _ADMIN_REFRESH_TTL:
-                    continue
-                try:
-                    new_admins = []
-                    async for user in app.get_chat_members(
-                        chat_id, filter=ChatMembersFilter.ADMINISTRATORS
-                    ):
-                        u = getattr(user, "user", None)
-                        if u and getattr(user, "privileges", None) and getattr(user.privileges, 'can_manage_video_chats', False):
-                            new_admins.append(u.id)
-                    authusers = await get_authuser_names(chat_id)
-                    for user in authusers:
-                        user_id = await alpha_to_int(user)
-                        new_admins.append(user_id)
-                    adminlist[chat_id] = new_admins
-                    _admin_refresh_at[chat_id] = time.monotonic()
-                except Exception:
-                    continue
+            stale_chats = [
+                chat_id
+                for chat_id in served_chats
+                if not (chat_id in adminlist and (now - _admin_refresh_at.get(chat_id, 0.0)) < _ADMIN_REFRESH_TTL)
+            ]
+            if stale_chats:
+                refresh_sem = asyncio.Semaphore(6)
+
+                async def _refresh_chat_admins(chat_id: int) -> None:
+                    async with refresh_sem:
+                        try:
+                            new_admins = []
+                            async for user in app.get_chat_members(
+                                chat_id, filter=ChatMembersFilter.ADMINISTRATORS
+                            ):
+                                u = getattr(user, "user", None)
+                                priv = getattr(user, "privileges", None)
+                                if u and (
+                                    user.status == ChatMemberStatus.OWNER
+                                    or (priv and getattr(priv, "can_manage_video_chats", False))
+                                ):
+                                    new_admins.append(u.id)
+                            authusers = await get_authuser_names(chat_id)
+                            for user in authusers:
+                                user_id = await alpha_to_int(user)
+                                new_admins.append(user_id)
+                            adminlist[chat_id] = new_admins
+                            _admin_refresh_at[chat_id] = time.monotonic()
+                        except Exception:
+                            return
+
+                await asyncio.gather(*(_refresh_chat_admins(cid) for cid in stale_chats))
         except asyncio.CancelledError:
             raise
         except Exception:

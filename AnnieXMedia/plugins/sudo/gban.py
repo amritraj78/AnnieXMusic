@@ -55,14 +55,26 @@ async def global_ban(client, message: Message, _):
         _["gban_5"].format(user.mention, time_expected), parse_mode=ParseMode.HTML
     )
     number_of_chats = 0
-    for chat_id in served_chats:
-        try:
-            await app.ban_chat_member(chat_id, user.id)
-            number_of_chats += 1
-        except FloodWait as fw:
-            await asyncio.sleep(min(int(fw.value), 60))
-        except Exception:
-            continue
+    sem = asyncio.Semaphore(10)
+
+    async def _ban_one(cid: int) -> int:
+        async with sem:
+            for attempt in range(2):
+                try:
+                    await app.ban_chat_member(cid, user.id)
+                    return 1
+                except FloodWait as fw:
+                    wait_s = min(int(getattr(fw, "value", 1) or 1), 60)
+                    if attempt == 0:
+                        await asyncio.sleep(wait_s + 0.5)
+                        continue
+                    return 0
+                except Exception:
+                    return 0
+            return 0
+
+    results = await asyncio.gather(*(_ban_one(cid) for cid in served_chats))
+    number_of_chats = sum(results)
     chat_title = html.escape(message.chat.title if message.chat.title else "Private")
     await message.reply_text(
         _["gban_6"].format(
@@ -103,14 +115,26 @@ async def global_un(client, message: Message, _):
         _["gban_8"].format(user.mention, time_expected), parse_mode=ParseMode.HTML
     )
     number_of_chats = 0
-    for chat_id in served_chats:
-        try:
-            await app.unban_chat_member(chat_id, user.id)
-            number_of_chats += 1
-        except FloodWait as fw:
-            await asyncio.sleep(min(int(fw.value), 60))
-        except Exception:
-            continue
+    sem = asyncio.Semaphore(10)
+
+    async def _unban_one(cid: int) -> int:
+        async with sem:
+            for attempt in range(2):
+                try:
+                    await app.unban_chat_member(cid, user.id)
+                    return 1
+                except FloodWait as fw:
+                    wait_s = min(int(getattr(fw, "value", 1) or 1), 60)
+                    if attempt == 0:
+                        await asyncio.sleep(wait_s + 0.5)
+                        continue
+                    return 0
+                except Exception:
+                    return 0
+            return 0
+
+    results = await asyncio.gather(*(_unban_one(cid) for cid in served_chats))
+    number_of_chats = sum(results)
     await message.reply_text(
         _["gban_9"].format(user.mention, number_of_chats), parse_mode=ParseMode.HTML
     )

@@ -8,6 +8,7 @@ from pyrogram.types import Message
 from config import BANNED_USERS
 from AnnieXMedia import app
 from AnnieXMedia.core.call import StreamController
+from AnnieXMedia.core.security import redact_secrets
 from AnnieXMedia.utils.database import group_assistant
 from AnnieXMedia.utils.admin_filters import admin_filter
 from AnnieXMedia.utils.errors import capture_err
@@ -26,7 +27,7 @@ async def vc_info(client, message: Message):
         if not participants:
             return await message.reply_text("❌ No users found in the voice chat.")
 
-        uids = [p.user_id for p in participants if getattr(p, "user_id", None)]
+        uids = [p.user_id for p in participants if getattr(p, "user_id", None)][:90]
         users_map = {}
         for i in range(0, len(uids), 100):
             with contextlib.suppress(Exception):
@@ -59,6 +60,6 @@ async def vc_info(client, message: Message):
         await message.reply_text("\n".join(msg_lines), parse_mode=ParseMode.HTML)
     except Exception as e:
         await message.reply_text(
-            f"❌ Failed to fetch VC info.\n<b>Error:</b> {html.escape(str(e))}",
+            f"❌ Failed to fetch VC info.\n<b>Error:</b> {html.escape(redact_secrets(str(e)))}",
             parse_mode=ParseMode.HTML,
         )

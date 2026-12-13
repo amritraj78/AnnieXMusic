@@ -249,10 +249,13 @@ async def cmd_music_dna(_, message: Message):
     status = await message.reply_text("🧬 <b>ᴅᴇᴄᴏᴅɪɴɢ ʏᴏᴜʀ ᴍᴜsɪᴄ ᴅɴᴀ &amp; ᴀᴜʀᴀ...</b>", parse_mode=ParseMode.HTML)
     stat_q = {"chat_id": chat_id, "user_id": uid} if chat_id < 0 else {"user_id": uid}
     chart_q = {"chat_id": chat_id} if chat_id < 0 else {}
-    u_stat = await user_statsdb.find_one(stat_q) or {}
-    arc = await arcade_profilesdb.find_one({"user_id": uid}) or {}
-    pl_doc = await playlistsdb.find_one({"user_id": uid}) or {}
-    top_docs = await group_chartsdb.find(chart_q).sort("plays", -1).limit(5).to_list(length=5)
+    u_stat_raw, arc_raw, pl_doc_raw, top_docs = await asyncio.gather(
+        user_statsdb.find_one(stat_q),
+        arcade_profilesdb.find_one({"user_id": uid}),
+        playlistsdb.find_one({"user_id": uid}),
+        group_chartsdb.find(chart_q).sort("plays", -1).limit(5).to_list(length=5),
+    )
+    u_stat, arc, pl_doc = u_stat_raw or {}, arc_raw or {}, pl_doc_raw or {}
 
     saved_titles = [str(t.get("title") or "") for t in (pl_doc.get("tracks") or []) if isinstance(t, dict)]
     chart_titles = [str(d.get("title") or "") for d in top_docs if isinstance(d, dict)]
@@ -306,4 +309,8 @@ async def cmd_music_dna(_, message: Message):
             return
         except Exception:
             pass
-    await status.edit_text(caption, parse_mode=ParseMode.HTML, reply_markup=close_markup(_))
+        finally:
+            with contextlib.suppress(OSError):
+                await asyncio.to_thread(os.remove, card_path)
+    with contextlib.suppress(Exception):
+        await status.edit_text(caption, parse_mode=ParseMode.HTML, reply_markup=close_markup(_))

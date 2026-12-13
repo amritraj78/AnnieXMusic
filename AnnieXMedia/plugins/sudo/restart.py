@@ -123,12 +123,13 @@ async def update_(client, message, _):
     )
     updates = ""
     safe_repo = html.escape(repo_url, quote=True)
-    for info in commits:
+    counts = await asyncio.to_thread(lambda: [c.count() for c in commits])
+    for info, c_num in zip(commits, counts):
         dt = datetime.fromtimestamp(info.committed_date)
         summary = html.escape(str(info.summary))
         author = html.escape(str(info.author))
         updates += (
-            f"<b>\u2793 #{info.count()}: <a href=\"{safe_repo}/commit/{info}\">{summary}</a> ʙʏ -> {author}</b>\n"
+            f"<b>\u2793 #{c_num}: <a href=\"{safe_repo}/commit/{info}\">{summary}</a> ʙʏ -> {author}</b>\n"
             f"\t\t\t\t<b>\u279e ᴄᴏᴍᴍɪᴛᴇᴅ ᴏɴ :</b> {ordinal(int(dt.strftime('%d')))} "
             f"{dt.strftime('%b')}, {dt.strftime('%Y')}\n\n"
         )
@@ -187,12 +188,19 @@ async def update_(client, message, _):
 
     try:
         served_chats = await get_active_chats()
-        for x in served_chats:
-            with contextlib.suppress(Exception):
-                await app.send_message(chat_id=int(x), text=_["server_8"].format(app.mention), parse_mode=ParseMode.HTML)
-                await remove_active_chat(x)
-                await remove_active_video_chat(x)
-        await response.edit(f"{nrs.text}\n\n{_['server_7']}")
+        sem = asyncio.Semaphore(10)
+
+        async def _notify_upd(cid):
+            async with sem:
+                with contextlib.suppress(Exception):
+                    await app.send_message(chat_id=int(cid), text=_["server_8"].format(app.mention), parse_mode=ParseMode.HTML)
+                with contextlib.suppress(Exception):
+                    await remove_active_chat(cid)
+                    await remove_active_video_chat(cid)
+
+        await asyncio.gather(*(_notify_upd(x) for x in served_chats))
+        base_txt = html.escape(str(getattr(nrs, "text", None) or "")[:3600])
+        await response.edit(f"{base_txt}\n\n{_['server_7']}", parse_mode=ParseMode.HTML)
     except Exception:
         pass
 
@@ -203,7 +211,9 @@ async def update_(client, message, _):
             await asyncio.to_thread(HAPP.restart)
             return
         except Exception as err:
-            await response.edit(f"{nrs.text}\n\n{_['server_9']}")
+            with contextlib.suppress(Exception):
+                base_txt = html.escape(str(getattr(nrs, "text", None) or "")[:3600])
+                await response.edit(f"{base_txt}\n\n{_['server_9']}", parse_mode=ParseMode.HTML)
             return await app.send_message(
                 chat_id=config.LOGGER_ID,
                 text=_["server_10"].format(html.escape(redact_secrets(str(err)))),
@@ -218,16 +228,21 @@ async def update_(client, message, _):
 async def restart_(_, message):
     response = await message.reply_text("ʀᴇsᴛᴀʀᴛɪɴɢ...")
     ac_chats = await get_active_chats()
-    for x in ac_chats:
-        try:
-            await app.send_message(
-                chat_id=int(x),
-                text=f"{app.mention} ɪs ʀᴇsᴛᴀʀᴛɪɴɢ...\n\nʏᴏᴜ ᴄᴀɴ sᴛᴀʀᴛ ᴩʟᴀʏɪɴɢ ᴀɢᴀɪɴ ᴀғᴛᴇʀ 15-20 sᴇᴄᴏɴᴅs.",
-            )
-            await remove_active_chat(x)
-            await remove_active_video_chat(x)
-        except Exception:
-            pass
+    sem = asyncio.Semaphore(10)
+
+    async def _notify_rst(cid):
+        async with sem:
+            with contextlib.suppress(Exception):
+                await app.send_message(
+                    chat_id=int(cid),
+                    text=f"{app.mention} ɪs ʀᴇsᴛᴀʀᴛɪɴɢ...\n\nʏᴏᴜ ᴄᴀɴ sᴛᴀʀᴛ ᴩʟᴀʏɪɴɢ ᴀɢᴀɪɴ ᴀғᴛᴇʀ 15-20 sᴇᴄᴏɴᴅs.",
+                    parse_mode=ParseMode.HTML,
+                )
+            with contextlib.suppress(Exception):
+                await remove_active_chat(cid)
+                await remove_active_video_chat(cid)
+
+    await asyncio.gather(*(_notify_rst(x) for x in ac_chats))
 
     await asyncio.to_thread(cleanup_storage)
 

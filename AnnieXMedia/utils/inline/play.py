@@ -25,7 +25,7 @@ def _slider_token(query: str) -> str:
 def _safe_cb_vid(vid: str) -> str:
     """Keep callback_data videoid segment within Telegram's 64-byte budget."""
     s = str(vid or "")
-    if len(s.encode("utf-8", errors="ignore")) <= 24 and "|" not in s:
+    if len(s.encode("utf-8", errors="ignore")) <= 16 and "|" not in s:
         return s
     tok = "v_" + hashlib.sha1(s.encode("utf-8", errors="ignore")).hexdigest()[:10]
     if len(config.lyrical) > 2048:

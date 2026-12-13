@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import random
 import time
 from pathlib import Path
@@ -105,8 +106,13 @@ class CarbonAPI:
 
                     def _atomic_write():
                         tmp = out.with_suffix(".tmp")
-                        tmp.write_bytes(data)
-                        tmp.replace(out)
+                        try:
+                            tmp.write_bytes(data)
+                            tmp.replace(out)
+                        finally:
+                            with contextlib.suppress(OSError):
+                                if tmp.exists():
+                                    tmp.unlink()
 
                     await asyncio.to_thread(_atomic_write)
                     return str(out)

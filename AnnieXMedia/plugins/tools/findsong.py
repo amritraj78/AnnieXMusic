@@ -110,7 +110,8 @@ async def _audd_recognize(sample_path: str) -> str:
 @language
 async def cmd_findsong(_, message: Message, _lang):
     """Identify a song from voice notes, audio/video tags, or lyric hints and return Play buttons."""
-    query = message.text.split(None, 1)[1].strip() if len(message.command or []) > 1 else ""
+    raw_cmd_txt = (message.text or message.caption or "").strip()
+    query = raw_cmd_txt.split(None, 1)[1].strip() if len(message.command or []) > 1 and " " in raw_cmd_txt else ""
     reply = message.reply_to_message
 
     if not query and reply:

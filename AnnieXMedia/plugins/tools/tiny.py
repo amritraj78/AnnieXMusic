@@ -1,6 +1,7 @@
 # Authored By Certified Coders © 2025
 import os
 import asyncio
+import contextlib
 import html
 import subprocess
 from pyrogram import filters
@@ -104,7 +105,7 @@ async def tiny_sticker(client, message):
         return await message.reply("❌ Sticker exceeds 20MB limit.")
 
     kontol = await message.reply("Processing please wait...")
-    os.makedirs("cache", exist_ok=True)
+    await asyncio.to_thread(os.makedirs, "cache", exist_ok=True)
     ik = None
     out_file = f"cache/tiny_{message.chat.id}_{message.id}.webp"
 
@@ -122,15 +123,18 @@ async def tiny_sticker(client, message):
         success = await asyncio.to_thread(_process_tiny_image, ik, base_png, out_file)
         if success and os.path.exists(out_file):
             await app.send_document(message.chat.id, out_file, reply_to_message_id=message.id)
-            await kontol.delete()
+            with contextlib.suppress(Exception):
+                await kontol.delete()
         else:
-            await kontol.edit_text("❌ Failed to process sticker.")
+            with contextlib.suppress(Exception):
+                await kontol.edit_text("❌ Failed to process sticker.")
 
     except Exception as e:
-        await kontol.edit_text(
-            f"❌ Error: <code>{html.escape(str(e))}</code>",
-            parse_mode=ParseMode.HTML,
-        )
+        with contextlib.suppress(Exception):
+            await kontol.edit_text(
+                f"❌ Error: <code>{html.escape(str(e))}</code>",
+                parse_mode=ParseMode.HTML,
+            )
 
     finally:
         await asyncio.to_thread(_cleanup_tiny, ik, out_file)

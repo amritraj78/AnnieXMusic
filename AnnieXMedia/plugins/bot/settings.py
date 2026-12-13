@@ -93,8 +93,6 @@ async def settings_back_markup(client, callback: CallbackQuery, _):
         await callback.answer()
 
     if callback.message.chat.type == ChatType.PRIVATE:
-        with contextlib.suppress(Exception):
-            await app.resolve_peer(OWNER_ID)
         buttons = private_panel(_)
         text = _["start_2"].format(callback.from_user.mention if callback.from_user else "User", app.mention)
         return await _edit_settings_panel(callback, text, InlineKeyboardMarkup(buttons))
@@ -279,8 +277,10 @@ async def authusers_mar(client, callback: CallbackQuery, _):
     command = callback.matches[0].group(1)
 
     if command == "VIEW_AUTH_USERS":
-        _authusers = await get_authuser_names(callback.message.chat.id)
-        if not _authusers:
+        from AnnieXMedia.utils.database import _get_authusers
+
+        notes_map = await _get_authusers(callback.message.chat.id)
+        if not notes_map:
             with contextlib.suppress(Exception):
                 return await callback.answer(_["setting_4"], show_alert=True)
             return
@@ -288,8 +288,7 @@ async def authusers_mar(client, callback: CallbackQuery, _):
             await callback.answer(_["set_cb_4"], show_alert=True)
         notes_data = []
         user_ids = []
-        for note in _authusers:
-            _note = await get_authuser(callback.message.chat.id, note)
+        for _note in notes_map.values():
             if not isinstance(_note, dict):
                 continue
             uid = _note.get("auth_user_id")
@@ -310,10 +309,9 @@ async def authusers_mar(client, callback: CallbackQuery, _):
         for _note in notes_data:
             user_id = _note.get("auth_user_id")
             user_obj = users_map.get(user_id)
-            if not user_obj:
-                continue
+            disp_u = (user_obj.first_name if user_obj and user_obj.first_name else None) or _note.get("auth_name") or str(user_id)
             counter += 1
-            user_name = html.escape(str(user_obj.first_name or "User"))
+            user_name = html.escape(str(disp_u))
             admin_id = _note.get("admin_id")
             admin_name = html.escape(str(_note.get("admin_name") or "Admin"))
             entry = f"{counter}➤ {user_name}[<code>{user_id}</code>]\n   {_['auth_8']} {admin_name}[<code>{admin_id}</code>]\n\n"

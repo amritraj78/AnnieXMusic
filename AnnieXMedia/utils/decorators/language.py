@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import functools
 import html
 from pyrogram.enums import ParseMode
 from pyrogram.types import LinkPreviewOptions
@@ -10,6 +11,7 @@ from strings import get_string
 
 
 def language(mystic):
+    @functools.wraps(mystic)
     async def wrapper(_, message, **kwargs):
         if await is_maintenance() is False:
             if not message.from_user or message.from_user.id not in SUDOERS:
@@ -34,6 +36,7 @@ def language(mystic):
 
 
 def languageCB(mystic):
+    @functools.wraps(mystic)
     async def wrapper(_, CallbackQuery, **kwargs):
         if await is_maintenance() is False:
             if not CallbackQuery.from_user or CallbackQuery.from_user.id not in SUDOERS:
@@ -58,6 +61,7 @@ def languageCB(mystic):
 
 
 def LanguageStart(mystic):
+    @functools.wraps(mystic)
     async def wrapper(_, message, **kwargs):
         try:
             chat = getattr(message, "chat", None)

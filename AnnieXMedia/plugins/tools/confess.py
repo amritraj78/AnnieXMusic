@@ -7,7 +7,7 @@ import time
 from typing import Dict, Tuple
 
 from pyrogram import filters
-from pyrogram.enums import ChatType, ParseMode
+from pyrogram.enums import ChatMemberStatus, ChatType, ParseMode
 from pyrogram.types import Message
 
 import config
@@ -84,7 +84,14 @@ async def cmd_confess(_, message: Message):
             )
         body = tokens[1].strip()
         try:
-            await app.get_chat_member(target_group_id, uid)
+            member = await app.get_chat_member(target_group_id, uid)
+            if member.status not in (
+                ChatMemberStatus.OWNER,
+                ChatMemberStatus.ADMINISTRATOR,
+                ChatMemberStatus.MEMBER,
+                ChatMemberStatus.RESTRICTED,
+            ) or not getattr(member, "is_member", True):
+                return await message.reply_text("❌ <b>ʏᴏᴜ ᴍᴜsᴛ ʙᴇ ᴀ ᴍᴇᴍʙᴇʀ ᴏғ ᴛʜᴀᴛ ɢʀᴏᴜᴘ ᴛᴏ sᴇɴᴅ ᴀ ᴄᴏɴғᴇssɪᴏɴ.</b>", parse_mode=ParseMode.HTML)
         except Exception:
             return await message.reply_text("❌ <b>ʏᴏᴜ ᴍᴜsᴛ ʙᴇ ᴀ ᴍᴇᴍʙᴇʀ ᴏғ ᴛʜᴀᴛ ɢʀᴏᴜᴘ ᴛᴏ sᴇɴᴅ ᴀ ᴄᴏɴғᴇssɪᴏɴ.</b>", parse_mode=ParseMode.HTML)
     else:

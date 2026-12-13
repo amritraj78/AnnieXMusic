@@ -73,3 +73,9 @@ async def cancel_all_tasks(timeout: float = 4.0) -> None:
     for t in list(_bg_tasks):
         if t.done():
             _bg_tasks.discard(t)
+    try:
+        from AnnieXMedia.core.track_cache import cancel_bg_tasks
+
+        await cancel_bg_tasks(timeout=2.0)
+    except Exception:
+        pass

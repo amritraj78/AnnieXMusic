@@ -4,6 +4,7 @@ import html
 import os
 import uuid
 from collections import OrderedDict
+from functools import lru_cache
 from pyrogram import filters, enums
 from pyrogram.enums import ParseMode
 from pyrogram.types import CallbackQuery, ChatMemberUpdated, InlineKeyboardButton, InlineKeyboardMarkup, Message
@@ -40,12 +41,19 @@ MAX_TRACKED_CHATS = 2000
 
 last_messages: OrderedDict[int, list] = OrderedDict()
 
-def cached_bg():
+@lru_cache(maxsize=1)
+def _cached_bg_base():
     from PIL import Image
 
     with Image.open(BG_PATH) as raw_bg:
         return raw_bg.convert("RGBA")
 
+
+def cached_bg():
+    return _cached_bg_base().copy()
+
+
+@lru_cache(maxsize=4)
 def cached_font(size=65):
     from PIL import ImageFont
 
@@ -158,8 +166,9 @@ async def cb_welcome_toggle(client, cb: CallbackQuery):
     parts = cb.data.split("|")
     cid, target = int(parts[1]), parts[2] == "1"
     uid = cb.from_user.id if cb.from_user else 0
-    is_anon = bool(cb.message and cb.message.sender_chat and cb.message.chat and cb.message.sender_chat.id == cb.message.chat.id)
-    if not is_anon and uid not in SUDOERS:
+    if uid not in SUDOERS:
+        if not uid:
+            return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
         try:
             u = await client.get_chat_member(cid, uid)
             if u.status not in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER):
@@ -216,16 +225,16 @@ async def welcome(client, update: ChatMemberUpdated):
     if user.id == me.id:
         return
 
-    try:
-        await client.get_chat_member(cid, me.id)
-    except Exception:
-        return
-
     if not await is_on(cid):
         if await auto_on(cid):
             await safe_send(client.send_message, cid, "<b>ᴡᴇʟᴄᴏᴍᴇ ᴍᴇꜱꜱᴀɢᴇꜱ ʀᴇ-ᴇɴᴀʙʟᴇᴅ.</b>", parse_mode=ParseMode.HTML)
         else:
             return
+
+    try:
+        await client.get_chat_member(cid, me.id)
+    except Exception:
+        return
 
     burst = await bump(cid, TIME_WINDOW)
     if burst >= JOIN_THRESHOLD:
@@ -244,7 +253,15 @@ async def welcome(client, update: ChatMemberUpdated):
         file_id = user.photo.big_file_id
 
     tok = uuid.uuid4().hex[:8]
-    avatar = await safe_send(client.download_media, file_id, file_name=f"downloads/pp_{user.id}_{tok}.png") if file_id else None
+    avatar_coro = (
+        safe_send(client.download_media, file_id, file_name=f"downloads/pp_{user.id}_{tok}.png")
+        if file_id
+        else asyncio.sleep(0, result=None)
+    )
+    avatar, members_raw = await asyncio.gather(
+        avatar_coro,
+        safe_send(client.get_chat_members_count, cid),
+    )
     if not avatar:
         avatar = FALLBACK_PIC
 
@@ -257,15 +274,23 @@ async def welcome(client, update: ChatMemberUpdated):
         except Exception:
             img = FALLBACK_PIC if os.path.isfile(FALLBACK_PIC) else None
 
-        members = await safe_send(client.get_chat_members_count, cid) or "?"
+        members = members_raw or "?"
 
         caption = CAPTION_TXT.format(
-            chat_title=html.escape(update.chat.title or "Chat"),
+            chat_title=html.escape((update.chat.title or "Chat")[:120]),
             mention=user.mention,
             uid=user.id,
-            uname=html.escape(user.username or "No Username"),
+            uname=html.escape((user.username or "No Username")[:64]),
             count=members
         )
+        if len(caption) > 1024:
+            caption = CAPTION_TXT.format(
+                chat_title=html.escape((update.chat.title or "Chat")[:60]),
+                mention=html.escape((user.first_name or "User")[:48]),
+                uid=user.id,
+                uname=html.escape((user.username or "No Username")[:32]),
+                count=members,
+            )[:1024]
         kb = InlineKeyboardMarkup([
             [InlineKeyboardButton(BTN_VIEW, url=f"tg://openmessage?user_id={user.id}")],
             [InlineKeyboardButton(BTN_ADD, url=f"https://t.me/{me.username}?startgroup=true")],

@@ -63,6 +63,11 @@ blockedwords_cache = {}
 autodj_cache = {}
 welcomesong_cache = {}
 cleanplay_cache = {}
+_authusers_cache: Dict[int, Dict[str, dict]] = {}
+_banned_cache: Dict[int, bool] = {}
+_gbanned_cache: Dict[int, bool] = {}
+_served_users_cache: set[int] = set()
+_served_chats_cache: set[int] = set()
 autolyrics_cache = {}
 _autoupdate_cache = None
 _AUTOUPDATE_KEY = "autoupdate_flag"
@@ -549,22 +554,22 @@ async def set_all_global_auto(enabled: bool) -> dict[str, bool]:
     for cache in _AUTO_CACHE_MAP.values():
         cache.clear()
     _sync_call_playback_cache(None)
-    await (autoend_on() if val else autoend_off())
-    await (autoupdate_on() if val else autoupdate_off())
-    await (add_on(2) if val else add_off(2))
+    await asyncio.gather(
+        autoend_on() if val else autoend_off(),
+        autoupdate_on() if val else autoupdate_off(),
+        add_on(2) if val else add_off(2),
+    )
     try:
-        await chatprefsdb.update_one(
-            {"chat_id": _GLOBAL_AUTO_ID}, {"$set": state}, upsert=True
-        )
-        await chatprefsdb.update_many(
-            {"chat_id": {"$ne": _GLOBAL_AUTO_ID}}, {"$set": fields}
-        )
-        await autoplaydb.update_many({}, {"$set": {"enabled": val}})
         from AnnieXMedia.mongo.welcomedb import set_all_welcome_state
         from AnnieXMedia.mongo.pretenderdb import set_all_imposter_state
 
-        await set_all_welcome_state(val)
-        await set_all_imposter_state(val)
+        await asyncio.gather(
+            chatprefsdb.update_one({"chat_id": _GLOBAL_AUTO_ID}, {"$set": state}, upsert=True),
+            chatprefsdb.update_many({"chat_id": {"$ne": _GLOBAL_AUTO_ID}}, {"$set": fields}),
+            autoplaydb.update_many({}, {"$set": {"enabled": val}}),
+            set_all_welcome_state(val),
+            set_all_imposter_state(val),
+        )
     except Exception as exc:
         _db_heal(exc, "set_all_global_auto")
     return state
@@ -928,14 +933,14 @@ async def set_all_chat_auto(chat_id: int, enabled: bool) -> dict[str, bool]:
             cache.clear()
         cache[chat_id] = val
     try:
-        await chatprefsdb.update_one(
-            {"chat_id": chat_id}, {"$set": fields}, upsert=True
-        )
         from AnnieXMedia.mongo.welcomedb import set_state
         from AnnieXMedia.mongo.pretenderdb import impo_on, impo_off
 
-        await set_state(chat_id, "on" if val else "off")
-        await (impo_on(chat_id) if val else impo_off(chat_id))
+        await asyncio.gather(
+            chatprefsdb.update_one({"chat_id": chat_id}, {"$set": fields}, upsert=True),
+            set_state(chat_id, "on" if val else "off"),
+            impo_on(chat_id) if val else impo_off(chat_id),
+        )
     except Exception as exc:
         _db_heal(exc, "set_all_chat_auto")
     _sync_call_playback_cache(chat_id, field="autolevel", value=val)
@@ -978,27 +983,25 @@ async def enable_all_existing_chats_auto() -> int:
             cache[k] = True
     vquality_cache.clear()
     _sync_call_playback_cache(None)
-    await autoend_on()
-    await autoupdate_on()
-    await add_on(2)
+    await asyncio.gather(autoend_on(), autoupdate_on(), add_on(2))
     modified = 0
     try:
-        await chatprefsdb.update_one(
-            {"chat_id": _GLOBAL_AUTO_ID},
-            {"$set": {k: True for k in _ALL_GLOBAL_AUTO_KEYS}},
-            upsert=True,
-        )
-        res1 = await chatprefsdb.update_many(
-            {"chat_id": {"$ne": _GLOBAL_AUTO_ID}}, {"$set": fields}
-        )
-        modified += int(getattr(res1, "matched_count", 0) or getattr(res1, "modified_count", 0) or 0)
-        res2 = await autoplaydb.update_many({}, {"$set": {"enabled": True}})
-        modified += int(getattr(res2, "matched_count", 0) or getattr(res2, "modified_count", 0) or 0)
         from AnnieXMedia.mongo.welcomedb import set_all_welcome_state
         from AnnieXMedia.mongo.pretenderdb import set_all_imposter_state
 
-        await set_all_welcome_state(True)
-        await set_all_imposter_state(True)
+        _, res1, res2, _, _ = await asyncio.gather(
+            chatprefsdb.update_one(
+                {"chat_id": _GLOBAL_AUTO_ID},
+                {"$set": {k: True for k in _ALL_GLOBAL_AUTO_KEYS}},
+                upsert=True,
+            ),
+            chatprefsdb.update_many({"chat_id": {"$ne": _GLOBAL_AUTO_ID}}, {"$set": fields}),
+            autoplaydb.update_many({}, {"$set": {"enabled": True}}),
+            set_all_welcome_state(True),
+            set_all_imposter_state(True),
+        )
+        modified += int(getattr(res1, "matched_count", 0) or getattr(res1, "modified_count", 0) or 0)
+        modified += int(getattr(res2, "matched_count", 0) or getattr(res2, "modified_count", 0) or 0)
     except Exception as exc:
         _db_heal(exc, "enable_all_existing_chats_auto")
     return modified
@@ -1178,10 +1181,7 @@ async def remove_active_video_chat(chat_id: int):
 
 
 async def check_nonadmin_chat(chat_id: int) -> bool:
-    user = await authdb.find_one({"chat_id": chat_id})
-    if not user:
-        return False
-    return True
+    return await is_nonadmin_chat(chat_id)
 
 
 async def is_nonadmin_chat(chat_id: int) -> bool:
@@ -1289,9 +1289,15 @@ async def maintenance_on():
 
 
 async def is_served_user(user_id: int) -> bool:
+    if user_id in _served_users_cache:
+        return True
     try:
         user = await usersdb.find_one({"user_id": user_id})
-        return bool(user)
+        if user:
+            if len(_served_users_cache) < 8192:
+                _served_users_cache.add(user_id)
+            return True
+        return False
     except Exception as exc:
         _db_heal(exc, "is_served_user")
         return False
@@ -1316,10 +1322,15 @@ async def get_served_users_count() -> int:
 
 
 async def add_served_user(user_id: int):
+    if user_id in _served_users_cache:
+        return None
     try:
-        return await usersdb.update_one(
+        res = await usersdb.update_one(
             {"user_id": user_id}, {"$set": {"user_id": user_id}}, upsert=True
         )
+        if len(_served_users_cache) < 8192:
+            _served_users_cache.add(user_id)
+        return res
     except Exception as exc:
         _db_heal(exc, "add_served_user")
 
@@ -1343,24 +1354,36 @@ async def get_served_chats_count() -> int:
 
 
 async def is_served_chat(chat_id: int) -> bool:
+    if chat_id in _served_chats_cache:
+        return True
     try:
         chat = await chatsdb.find_one({"chat_id": chat_id})
-        return bool(chat)
+        if chat:
+            if len(_served_chats_cache) < 4096:
+                _served_chats_cache.add(chat_id)
+            return True
+        return False
     except Exception as exc:
         _db_heal(exc, "is_served_chat")
         return False
 
 
 async def add_served_chat(chat_id: int):
+    if chat_id in _served_chats_cache:
+        return None
     try:
-        return await chatsdb.update_one(
+        res = await chatsdb.update_one(
             {"chat_id": chat_id}, {"$set": {"chat_id": chat_id}}, upsert=True
         )
+        if len(_served_chats_cache) < 4096:
+            _served_chats_cache.add(chat_id)
+        return res
     except Exception as exc:
         _db_heal(exc, "add_served_chat")
 
 
 async def remove_served_chat(chat_id: int):
+    _served_chats_cache.discard(chat_id)
     try:
         await chatsdb.delete_many({"chat_id": chat_id})
     except Exception as exc:
@@ -1398,15 +1421,20 @@ async def whitelist_chat(chat_id: int) -> bool:
         return False
 
 
-async def _get_authusers(chat_id: int) -> Dict[str, int]:
+async def _get_authusers(chat_id: int) -> Dict[str, dict]:
+    cached = _authusers_cache.get(chat_id)
+    if cached is not None:
+        return cached
     try:
         _notes = await authuserdb.find_one({"chat_id": chat_id})
     except Exception as exc:
         _db_heal(exc, "_get_authusers")
         return {}
-    if not isinstance(_notes, dict):
-        return {}
-    return _notes.get("notes") or {}
+    notes = _notes.get("notes") or {} if isinstance(_notes, dict) else {}
+    if len(_authusers_cache) > 2048:
+        _authusers_cache.clear()
+    _authusers_cache[chat_id] = notes
+    return notes
 
 
 async def get_authuser_names(chat_id: int) -> List[str]:
@@ -1422,6 +1450,7 @@ async def get_authuser(chat_id: int, name: str) -> Union[bool, dict]:
 
 async def save_authuser(chat_id: int, name: str, note: dict):
     safe_name = str(name).replace(".", "")
+    _authusers_cache.pop(chat_id, None)
     try:
         await authuserdb.update_one(
             {"chat_id": chat_id}, {"$set": {f"notes.{safe_name}": note}}, upsert=True
@@ -1432,6 +1461,7 @@ async def save_authuser(chat_id: int, name: str, note: dict):
 
 async def delete_authuser(chat_id: int, name: str) -> bool:
     safe_name = str(name).replace(".", "")
+    _authusers_cache.pop(chat_id, None)
     try:
         res = await authuserdb.update_one(
             {"chat_id": chat_id, f"notes.{safe_name}": {"$exists": True}},
@@ -1455,15 +1485,23 @@ async def get_gbanned() -> list:
 
 
 async def is_gbanned_user(user_id: int) -> bool:
+    cached = _gbanned_cache.get(user_id)
+    if cached is not None:
+        return cached
     try:
         user = await gbansdb.find_one({"user_id": user_id})
-        return bool(user)
+        val = bool(user)
+        if len(_gbanned_cache) > 4096:
+            _gbanned_cache.clear()
+        _gbanned_cache[user_id] = val
+        return val
     except Exception as exc:
         _db_heal(exc, "is_gbanned_user")
         return False
 
 
 async def add_gban_user(user_id: int) -> bool:
+    _gbanned_cache[user_id] = True
     try:
         await gbansdb.update_one(
             {"user_id": user_id}, {"$set": {"user_id": user_id}}, upsert=True
@@ -1475,6 +1513,7 @@ async def add_gban_user(user_id: int) -> bool:
 
 
 async def remove_gban_user(user_id: int) -> bool:
+    _gbanned_cache[user_id] = False
     try:
         await gbansdb.delete_many({"user_id": user_id})
         return True
@@ -1537,15 +1576,23 @@ async def get_banned_count() -> int:
 
 
 async def is_banned_user(user_id: int) -> bool:
+    cached = _banned_cache.get(user_id)
+    if cached is not None:
+        return cached
     try:
         user = await blockeddb.find_one({"user_id": user_id})
-        return bool(user)
+        val = bool(user)
+        if len(_banned_cache) > 4096:
+            _banned_cache.clear()
+        _banned_cache[user_id] = val
+        return val
     except Exception as exc:
         _db_heal(exc, "is_banned_user")
         return False
 
 
 async def add_banned_user(user_id: int) -> bool:
+    _banned_cache[user_id] = True
     try:
         await blockeddb.update_one(
             {"user_id": user_id}, {"$set": {"user_id": user_id}}, upsert=True
@@ -1557,6 +1604,7 @@ async def add_banned_user(user_id: int) -> bool:
 
 
 async def remove_banned_user(user_id: int) -> bool:
+    _banned_cache[user_id] = False
     try:
         await blockeddb.delete_many({"user_id": user_id})
         return True
@@ -1573,6 +1621,11 @@ async def reset_runtime_caches_after_restore() -> None:
     _autoupdate_cache = None
     _onoff_cache.clear()
     maintenance.clear()
+    _authusers_cache.clear()
+    _banned_cache.clear()
+    _gbanned_cache.clear()
+    _served_users_cache.clear()
+    _served_chats_cache.clear()
     for cache in (
         assistantdict,
         autoplay,
@@ -1610,13 +1663,15 @@ async def reset_runtime_caches_after_restore() -> None:
         from AnnieXMedia.misc import SUDOERS
         from config import BANNED_USERS, OWNER_ID
 
-        sudoers = await get_sudoers()
+        sudoers, g_ids, b_ids = await asyncio.gather(
+            get_sudoers(),
+            get_gbanned(),
+            get_banned_users(),
+        )
         SUDOERS.clear()
         SUDOERS.add(OWNER_ID)
         for uid in sudoers:
             SUDOERS.add(int(uid))
-        g_ids = await get_gbanned()
-        b_ids = await get_banned_users()
         BANNED_USERS.clear()
         for uid in list(g_ids) + list(b_ids):
             BANNED_USERS.add(int(uid))

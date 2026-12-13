@@ -23,7 +23,7 @@ _invite_links: dict[int, str] = {}
 async def _approve_join(chat_id: int, user_id: int) -> Tuple[bool, Optional[str]]:
     try:
         await app.approve_chat_join_request(chat_id, user_id)
-        await asyncio.sleep(2.0)
+        await asyncio.sleep(0.35)
         return True, None
     except Exception as exc:
         return False, f"Failed to approve assistant join request ({type(exc).__name__})."
@@ -36,6 +36,13 @@ async def _ensure_ub_connected(userbot) -> None:
                 await asyncio.wait_for(userbot.start(), timeout=15.0)
             else:
                 await asyncio.wait_for(userbot.connect(), timeout=12.0)
+    if getattr(userbot, "is_connected", False) and not getattr(userbot, "id", None):
+        with contextlib.suppress(Exception):
+            me = await asyncio.wait_for(userbot.get_me(), timeout=10.0)
+            if me:
+                userbot.id = me.id
+                userbot.name = f"{me.first_name or ''} {me.last_name or ''}".strip() or "Assistant"
+                userbot.username = getattr(me, "username", None)
 
 
 def _assistant_slot_index(userbot) -> Optional[int]:
@@ -129,7 +136,6 @@ async def ensure_assistant_in_chat(chat_id: int, _allow_failover: bool = True) -
 
     for attempt in range(2):
         try:
-            await asyncio.sleep(0.5)
             await userbot.join_chat(invitelink)
             break
         except UserAlreadyParticipant:

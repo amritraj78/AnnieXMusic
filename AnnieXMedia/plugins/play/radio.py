@@ -110,28 +110,49 @@ async def _start_radio_station(
                 await status_msg.edit_text(f"❌ <code>{html.escape(err_ass or 'Assistant unavailable.')}</code>", parse_mode=ParseMode.HTML)
             return
 
+    from AnnieXMedia.utils.database import is_active_chat
+    from AnnieXMedia.utils.stream.queue import put_queue
+
     queued_titles = []
+    first_started = await is_active_chat(chat_id)
     for item in picked:
         try:
-            details, _vid = await YouTube.track(item["id"], videoid=item["id"])
-            if not details.get("duration_min"):
+            details, vid = await YouTube.track(item["id"], videoid=item["id"])
+            dur_str = str(details.get("duration_min") or "")
+            if not dur_str:
                 continue
-            dur_sec = time_to_seconds(details["duration_min"])
+            dur_sec = time_to_seconds(dur_str)
             if dur_sec and dur_sec > config.DURATION_LIMIT:
                 continue
-            await stream(
-                _,
-                status_msg,
-                user_id,
-                details,
-                chat_id,
-                user_name,
-                orig_cid,
-                video=False,
-                streamtype="youtube",
-                extra={"dedication": f"📻 {st['label']}"},
-            )
-            queued_titles.append(str(details.get("title") or item.get("title") or "Track")[:38])
+            t_title = str(details.get("title") or item.get("title") or "Track")[:120]
+            if not first_started and not queued_titles:
+                await stream(
+                    _,
+                    status_msg,
+                    user_id,
+                    details,
+                    chat_id,
+                    user_name,
+                    orig_cid,
+                    video=False,
+                    streamtype="youtube",
+                    extra={"dedication": f"📻 {st['label']}"},
+                )
+                first_started = True
+            else:
+                await put_queue(
+                    chat_id,
+                    orig_cid,
+                    f"vid_{vid}",
+                    t_title.title(),
+                    dur_str,
+                    user_name,
+                    vid,
+                    user_id,
+                    "audio",
+                    extra={"dedication": f"📻 {st['label']}", "thumb": str(details.get("thumb") or "")},
+                )
+            queued_titles.append(t_title[:38])
         except Exception:
             if not queued_titles:
                 continue
@@ -200,6 +221,8 @@ async def cmd_radio(_, message: Message):
 async def cb_radio_play(_, callback: CallbackQuery):
     if not callback.from_user or not callback.message or not callback.message.chat:
         return await callback.answer()
+    if await is_maintenance() is False and callback.from_user.id not in SUDOERS:
+        return await callback.answer("Bot is under maintenance.", show_alert=True)
     chat_id = callback.message.chat.id
     lang = await get_lang(chat_id)
     _ = get_string(lang)

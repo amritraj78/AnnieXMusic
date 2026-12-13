@@ -30,6 +30,7 @@ from AnnieXMedia import app
 from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.permissions import get_group_owner, mention
+from AnnieXMedia.utils.security import redact_secrets
 from config import OWNER_ID
 
 MASS_CMDS = ["kickall", "banall", "unbanall", "muteall", "unmuteall", "unpinall"]
@@ -137,7 +138,11 @@ async def handle_mass_confirm(client: Client, callback: CallbackQuery):
             await callback.message.edit(f"✅ `{cmd}` completed.")
         except Exception as e:
             try:
-                await callback.message.edit(f"❌ Error during `{cmd}`:\n{e}")
+                await callback.message.edit(
+                    f"❌ Error during <code>{html.escape(cmd)}</code>:\n"
+                    f"<code>{html.escape(redact_secrets(str(e)))}</code>",
+                    parse_mode=ParseMode.HTML,
+                )
             except Exception:
                 pass
         finally:
@@ -224,8 +229,19 @@ async def _do_unbanall(client, chat_id: int):
 async def _do_muteall(client, chat_id: int):
     muted, errors = 0, 0
     perms = ChatPermissions()
-    async for m in client.get_chat_members(chat_id, filter=ChatMembersFilter.RESTRICTED):
-        if not m.user or m.user.is_bot or m.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
+    me_id = client.me.id if getattr(client, "me", None) else None
+    async for m in client.get_chat_members(chat_id):
+        if (
+            not m.user
+            or m.user.is_bot
+            or m.user.id == me_id
+            or m.status in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER)
+        ):
+            continue
+        if (
+            m.status == ChatMemberStatus.RESTRICTED
+            and getattr(m.permissions, "can_send_messages", None) is False
+        ):
             continue
         try:
             await client.restrict_chat_member(chat_id, m.user.id, perms)
@@ -273,4 +289,8 @@ async def _do_unpinall(client, chat_id: int):
         await client.unpin_all_chat_messages(chat_id)
         await client.send_message(chat_id, "Unpinned all messages.")
     except Exception as e:
-        await client.send_message(chat_id, f"Failed to unpin messages:\n{e}")
+        await client.send_message(
+            chat_id,
+            f"Failed to unpin messages:\n<code>{html.escape(redact_secrets(str(e)))}</code>",
+            parse_mode=ParseMode.HTML,
+        )

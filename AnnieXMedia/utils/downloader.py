@@ -11,7 +11,7 @@ import tempfile
 import time
 import uuid
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlparse
 
 import aiofiles
 import aiohttp
@@ -21,7 +21,7 @@ from AnnieXMedia.core import http_pool as _http_pool
 from AnnieXMedia.core.http_pool import get_http_session
 
 close_http_session = _http_pool.close_http_session
-from AnnieXMedia.core.security import is_safe_http_url, safe_path_under, sanitize_ext, sanitize_id_token
+from AnnieXMedia.core.security import is_safe_http_url, resolve_safe_target, safe_path_under, sanitize_ext, sanitize_id_token
 from AnnieXMedia.utils.cookie_handler import get_valid_cookie_file
 from AnnieXMedia.utils.tuning import CHUNK_SIZE, LOW_RESOURCE_HOST, SEM
 from config import API_KEY, API_URL, VIDEO_API_URL
@@ -79,7 +79,7 @@ def extract_video_id(link: str) -> str:
     if "v=" in s:
         cand = s.split("v=", 1)[1].split("&", 1)[0].split("#", 1)[0]
         return cand if YOUTUBE_ID_RE.match(cand) else ""
-    last = s.split("/")[-1].split("?", 1)[0].split("#", 1)[0]
+    last = s.rstrip("/").split("/")[-1].split("?", 1)[0].split("#", 1)[0]
     return last if YOUTUBE_ID_RE.match(last) else ""
 
 
@@ -146,11 +146,24 @@ async def _stream_http_to_file(
         current_url = url
         total = 0
         for _hop in range(5):
-            if not await is_safe_http_url(current_url):
+            ok_hop, hop_host, pinned_ip = await resolve_safe_target(current_url)
+            if not ok_hop or not hop_host or not pinned_ip:
                 return None
+            parsed_hop = urlparse(current_url)
+            hop_hdrs = dict(headers or {})
+            req_url = current_url
+            if _hop > 0 and parsed_hop.netloc.lower() != urlparse(url).netloc.lower():
+                for hk in list(hop_hdrs.keys()):
+                    if hk.lower() in ("authorization", "cookie", "x-api-key"):
+                        hop_hdrs.pop(hk, None)
+            if parsed_hop.scheme == "http":
+                ip_h = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+                port_s = f":{parsed_hop.port}" if parsed_hop.port else ""
+                req_url = parsed_hop._replace(netloc=f"{ip_h}{port_s}").geturl()
+                hop_hdrs["Host"] = f"{parsed_hop.hostname}{port_s}"
             async with session.get(
-                current_url,
-                headers=headers,
+                req_url,
+                headers=hop_hdrs,
                 allow_redirects=False,
                 timeout=aiohttp.ClientTimeout(total=timeout_sec),
             ) as resp:
@@ -440,23 +453,23 @@ async def _search_audius_best(queries: List[str], raw_title: str) -> Optional[Tu
     session = await get_http_session()
     best: Optional[Tuple[float, Dict]] = None
 
-    for q in queries[:3]:
+    async def _query_one(q: str):
         try:
             async with session.get(
                 f"{_AUDIUS_API}/v1/tracks/search",
                 params={"query": q, "app_name": "AnnieXMusic"},
-                timeout=aiohttp.ClientTimeout(total=10),
+                timeout=aiohttp.ClientTimeout(total=8),
             ) as resp:
                 if resp.status != 200:
-                    continue
+                    return q, []
                 payload = await resp.json(content_type=None)
+                tracks = payload.get("data") if isinstance(payload, dict) else None
+                return q, tracks if isinstance(tracks, list) else []
         except Exception:
-            continue
+            return q, []
 
-        tracks = payload.get("data") if isinstance(payload, dict) else None
-        if not isinstance(tracks, list):
-            continue
-
+    results = await asyncio.gather(*(_query_one(q) for q in queries[:3]))
+    for q, tracks in results:
         for track in tracks[:10]:
             if not isinstance(track, dict) or track.get("is_streamable") is False:
                 continue
@@ -472,9 +485,6 @@ async def _search_audius_best(queries: List[str], raw_title: str) -> Optional[Tu
             sc = _score_track_candidate(q, raw_title, title, dur, artist)
             if best is None or sc > best[0]:
                 best = (sc, track)
-
-        if best and best[0] >= 2.0:
-            break
 
     return best
 
@@ -503,7 +513,7 @@ async def _download_audius_track(vid: str, track: Dict) -> Optional[str]:
     tid = track.get("id")
     if not tid:
         return None
-    stream_url = f"{_AUDIUS_API}/v1/tracks/{tid}/stream?app_name=AnnieXMusic"
+    stream_url = f"{_AUDIUS_API}/v1/tracks/{quote(str(tid), safe='')}/stream?app_name=AnnieXMusic"
     return await _download_http_audio(vid, "mp3", stream_url)
 
 
@@ -736,15 +746,41 @@ def _soundcloud_fallback_sync(vid: str, queries: List[str], raw_title: str) -> O
 
     dl_opts = get_ytdlp_base_opts()
     dl_opts.pop("cookiefile", None)
-    dl_opts["outtmpl"] = f"{DOWNLOAD_DIR}/{vid}.%(ext)s"
+    safe_target_url = best[1]
+    from AnnieXMedia.core.security import _resolve_safe_host
+
+    ok_sc, _, _ = _resolve_safe_host(safe_target_url)
+    if not ok_sc:
+        return None
+    work_dir = os.path.join(DOWNLOAD_DIR, f".tmp_sc_{uuid.uuid4().hex[:8]}")
+    os.makedirs(work_dir, exist_ok=True)
+    dl_opts["outtmpl"] = f"{work_dir}/{vid}.%(ext)s"
     dl_opts["format"] = "bestaudio/best"
+    tmp_dest = None
     try:
         with YoutubeDL(dl_opts) as ydl:
-            info = ydl.extract_info(best[1], download=True)
-            return get_final_path_from_info(info, vid_override=vid)
+            info = ydl.extract_info(safe_target_url, download=True)
+            src_path = get_final_path_from_info(info, vid_override=vid, search_dir=work_dir)
+            if not src_path:
+                return None
+            ext = sanitize_ext(os.path.splitext(src_path)[1].lstrip(".") or "mp3")
+            safe_dest = safe_path_under(DOWNLOAD_DIR, f"{vid}.{ext}")
+            safe_tmp = safe_path_under(DOWNLOAD_DIR, f".tmp.{vid}.{uuid.uuid4().hex[:6]}.{ext}")
+            if safe_dest is None or safe_tmp is None:
+                return None
+            tmp_dest = str(safe_tmp)
+            shutil.move(src_path, tmp_dest)
+            os.replace(tmp_dest, str(safe_dest))
+            tmp_dest = None
+            return str(safe_dest)
     except Exception as e:
         LOGGER.warning(f"SoundCloud fallback download error for {vid}: {e}")
         return None
+    finally:
+        if tmp_dest and os.path.exists(tmp_dest):
+            with contextlib.suppress(OSError):
+                os.remove(tmp_dest)
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def _dailymotion_fallback_sync(
@@ -788,19 +824,45 @@ def _dailymotion_fallback_sync(
     dl_opts = get_ytdlp_base_opts()
     dl_opts.pop("cookiefile", None)
     vid_tag = f"{vid}.v" if media_type == "video" else vid
-    dl_opts["outtmpl"] = f"{DOWNLOAD_DIR}/{vid_tag}.%(ext)s"
+    safe_target_url = best[1]
+    from AnnieXMedia.core.security import _resolve_safe_host
+
+    ok_dm, _, _ = _resolve_safe_host(safe_target_url)
+    if not ok_dm:
+        return None
+    work_dir = os.path.join(DOWNLOAD_DIR, f".tmp_dm_{uuid.uuid4().hex[:8]}")
+    os.makedirs(work_dir, exist_ok=True)
+    dl_opts["outtmpl"] = f"{work_dir}/{vid_tag}.%(ext)s"
     dl_opts["format"] = (
         "bestaudio/best"
         if media_type == "audio"
         else "best[height<=?720][width<=?1280]/bestvideo[height<=?720]+bestaudio/best"
     )
+    tmp_dest = None
     try:
         with YoutubeDL(dl_opts) as ydl:
-            info = ydl.extract_info(best[1], download=True)
-            return get_final_path_from_info(info, vid_override=vid_tag)
+            info = ydl.extract_info(safe_target_url, download=True)
+            src_path = get_final_path_from_info(info, vid_override=vid_tag, search_dir=work_dir)
+            if not src_path:
+                return None
+            ext = sanitize_ext(os.path.splitext(src_path)[1].lstrip(".") or ("mp4" if media_type == "video" else "m4a"))
+            safe_dest = safe_path_under(DOWNLOAD_DIR, f"{vid_tag}.{ext}")
+            safe_tmp = safe_path_under(DOWNLOAD_DIR, f".tmp.{vid_tag}.{uuid.uuid4().hex[:6]}.{ext}")
+            if safe_dest is None or safe_tmp is None:
+                return None
+            tmp_dest = str(safe_tmp)
+            shutil.move(src_path, tmp_dest)
+            os.replace(tmp_dest, str(safe_dest))
+            tmp_dest = None
+            return str(safe_dest)
     except Exception as e:
         LOGGER.warning(f"Dailymotion {media_type} fallback error for {vid}: {e}")
         return None
+    finally:
+        if tmp_dest and os.path.exists(tmp_dest):
+            with contextlib.suppress(OSError):
+                os.remove(tmp_dest)
+        shutil.rmtree(work_dir, ignore_errors=True)
 
 
 async def _fallback_download_audio(vid: str, title: str) -> Optional[Tuple[str, str]]:
@@ -826,7 +888,7 @@ async def _fallback_download_audio(vid: str, title: str) -> Optional[Tuple[str, 
     ranked.sort(key=lambda item: item[0], reverse=True)
 
     for _, raw_score, source_label, cand in ranked:
-        if raw_score < 1.8:
+        if raw_score < 0.0:
             continue
         downloader = _download_jiosaavn_track if source_label.startswith("JioSaavn") else _download_audius_track
         if path := await downloader(vid, cand):
@@ -836,12 +898,6 @@ async def _fallback_download_audio(vid: str, title: str) -> Optional[Tuple[str, 
     if sc_path:
         return sc_path, "SoundCloud-Search"
 
-    for _, raw_score, source_label, cand in ranked:
-        if 0.0 <= raw_score < 1.8:
-            downloader = _download_jiosaavn_track if source_label.startswith("JioSaavn") else _download_audius_track
-            if path := await downloader(vid, cand):
-                return path, source_label
-
     dm_path = await run_sync_with_semaphore(_dailymotion_fallback_sync, vid, queries, title, "audio")
     if dm_path:
         return dm_path, "Dailymotion-Audio"
@@ -849,7 +905,7 @@ async def _fallback_download_audio(vid: str, title: str) -> Optional[Tuple[str, 
     return None
 
 
-def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio") -> Optional[str]:
+def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio", cache_id: str = "") -> Optional[str]:
     base_opts = get_ytdlp_base_opts()
     is_yt = bool(re.match(r"^https?://(?:[\w-]+\.)?(?:youtube\.com|youtu\.be)/", link.lower()))
     if not is_yt:
@@ -881,6 +937,7 @@ def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio") -> 
                         )
                         vid_id = (
                             extract_video_id(link)
+                            or cache_id
                             or raw_info_id
                             or hashlib.sha256(link.encode("utf-8", "ignore")).hexdigest()[:16]
                         )
@@ -897,13 +954,17 @@ def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio") -> 
                         if os.path.exists(dest_path) and os.path.getsize(dest_path) >= 2048:
                             return dest_path
                         tmp_dest = str(safe_tmp)
-                        shutil.move(src_path, tmp_dest)
-                        if os.path.exists(dest_path) and os.path.getsize(dest_path) >= 2048:
-                            with contextlib.suppress(OSError):
-                                os.remove(tmp_dest)
+                        try:
+                            shutil.move(src_path, tmp_dest)
+                            if os.path.exists(dest_path) and os.path.getsize(dest_path) >= 2048:
+                                return dest_path
+                            os.replace(tmp_dest, dest_path)
+                            tmp_dest = None
                             return dest_path
-                        os.replace(tmp_dest, dest_path)
-                        return dest_path
+                        finally:
+                            if tmp_dest and os.path.exists(tmp_dest):
+                                with contextlib.suppress(OSError):
+                                    os.remove(tmp_dest)
             except Exception as e:
                 last_err = e
                 err_low = str(e).lower()
@@ -1023,8 +1084,8 @@ async def _download_with_fallback(
     vid: str,
     title: str,
     api_coro_or_factory,
+    cache_id: str = "",
 ) -> Optional[str]:
-    has_cookies = bool(get_cookie_file())
     is_yt = bool(vid)
     skip_yt = (
         is_yt
@@ -1051,7 +1112,7 @@ async def _download_with_fallback(
                 pass
     else:
         ytdlp_task = asyncio.create_task(
-            run_sync_with_semaphore(download_with_ytdlp_sync, link, fmt, media_type)
+            run_sync_with_semaphore(download_with_ytdlp_sync, link, fmt, media_type, cache_id)
         )
         api_coro = _spawn_api_coro()
         api_task = asyncio.create_task(api_coro) if api_coro is not None else None
@@ -1069,7 +1130,7 @@ async def _download_with_fallback(
         if media_type == "audio":
             # Tier 2.5: Try an alternative YouTube audio/lyrics upload only when YouTube is not bot-blocking us
             clean_q = _strip_noise(title)
-            if clean_q and (has_cookies or get_yt_bot_cooldown_sec() == 0):
+            if clean_q and get_yt_bot_cooldown_sec() == 0:
                 try:
                     from youtubesearchpython.aio import VideosSearch
 
@@ -1111,13 +1172,15 @@ async def _download_with_fallback(
 
 
 async def yt_dlp_download(link: str, type: str, title: str = "", cache_id: str = "") -> Optional[str]:
-    if not link or not await is_safe_http_url(link):
+    if not link:
         return None
     vid = extract_video_id(link)
-    if cached := find_cached_file(vid, media_type=type):
+    if cached := find_cached_file(vid or cache_id, media_type=type):
         if title:
             LOGGER.info(f"Track '{title}' - Served from cache")
         return cached
+    if not await is_safe_http_url(link):
+        return None
 
     dedup_id = vid or cache_id or hashlib.sha256(link.encode("utf-8", "ignore")).hexdigest()[:16]
     if type == "audio":
@@ -1130,6 +1193,7 @@ async def yt_dlp_download(link: str, type: str, title: str = "", cache_id: str =
                 vid,
                 title,
                 lambda: api_download_audio(link) if USE_AUDIO_API else None,
+                cache_id=cache_id,
             ),
         )
         if res and not vid and cache_id:

@@ -9,6 +9,7 @@ from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 from AnnieXMedia import app
 from AnnieXMedia.utils.admin_filters import admin_filter
 from AnnieXMedia.utils.errors import capture_err
+from config import BANNED_USERS
 
 # ------------------- Utility Functions ------------------- #
 
@@ -43,6 +44,12 @@ def admin_mention(message: Message) -> str:
         return html.escape(message.sender_chat.title or "Admin")
     return "Admin"
 
+def _replied_msg(message: Message):
+    rep = getattr(message, "reply_to_message", None)
+    if rep and not getattr(rep, "forum_topic_created", None):
+        return rep
+    return None
+
 def _view_btn(msg: Message):
     try:
         link = getattr(msg, "link", None) or ""
@@ -54,25 +61,26 @@ def _view_btn(msg: Message):
 
 # ------------------- Pin Message ------------------- #
 
-@app.on_message(filters.command("pin") & admin_filter)
+@app.on_message(filters.command("pin") & admin_filter & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def pin(_, message: Message):
     if not is_group(message):
         return await message.reply_text("<b>ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!</b>", parse_mode=ParseMode.HTML)
 
-    if not message.reply_to_message:
+    replied = _replied_msg(message)
+    if not replied:
         return await message.reply_text("<b>ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ ᴘɪɴ ɪᴛ!</b>", parse_mode=ParseMode.HTML)
 
     if not await has_permission(message, "can_pin_messages"):
         return await message.reply_text("<b>ʏᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴘɪɴ ᴍᴇssᴀɢᴇs.</b>", parse_mode=ParseMode.HTML)
 
     try:
-        await message.reply_to_message.pin()
+        await replied.pin()
         chat_title = html.escape(message.chat.title or "Group")
         await message.reply_text(
             f"<b>sᴜᴄᴄᴇssғᴜʟʟʏ ᴘɪɴɴᴇᴅ ᴍᴇssᴀɢᴇ!</b>\n\n<b>ᴄʜᴀᴛ:</b> {chat_title}\n<b>ᴀᴅᴍɪɴ:</b> {admin_mention(message)}",
             parse_mode=ParseMode.HTML,
-            reply_markup=_view_btn(message.reply_to_message),
+            reply_markup=_view_btn(replied),
         )
     except Exception as e:
         await message.reply_text(
@@ -82,25 +90,26 @@ async def pin(_, message: Message):
 
 # ------------------- Unpin Message ------------------- #
 
-@app.on_message(filters.command("unpin") & admin_filter)
+@app.on_message(filters.command("unpin") & admin_filter & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def unpin(_, message: Message):
     if not is_group(message):
         return await message.reply_text("<b>ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!</b>", parse_mode=ParseMode.HTML)
 
-    if not message.reply_to_message:
+    replied = _replied_msg(message)
+    if not replied:
         return await message.reply_text("<b>ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇssᴀɢᴇ ᴛᴏ ᴜɴᴘɪɴ ɪᴛ!</b>", parse_mode=ParseMode.HTML)
 
     if not await has_permission(message, "can_pin_messages"):
         return await message.reply_text("<b>ʏᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴜɴᴘɪɴ ᴍᴇssᴀɢᴇs.</b>", parse_mode=ParseMode.HTML)
 
     try:
-        await message.reply_to_message.unpin()
+        await replied.unpin()
         chat_title = html.escape(message.chat.title or "Group")
         await message.reply_text(
             f"<b>sᴜᴄᴄᴇssғᴜʟʟʏ ᴜɴᴘɪɴɴᴇᴅ ᴍᴇssᴀɢᴇ!</b>\n\n<b>ᴄʜᴀᴛ:</b> {chat_title}\n<b>ᴀᴅᴍɪɴ:</b> {admin_mention(message)}",
             parse_mode=ParseMode.HTML,
-            reply_markup=_view_btn(message.reply_to_message),
+            reply_markup=_view_btn(replied),
         )
     except Exception as e:
         await message.reply_text(
@@ -110,17 +119,17 @@ async def unpin(_, message: Message):
 
 # ------------------- Set / Remove Photo, Title, Description ------------------- #
 
-@app.on_message(filters.command("setphoto") & admin_filter)
+@app.on_message(filters.command("setphoto") & admin_filter & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def set_photo(_, message: Message):
     if not is_group(message):
         return await message.reply_text("<b>ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!</b>", parse_mode=ParseMode.HTML)
-    if not message.reply_to_message:
+    target = _replied_msg(message)
+    if not target:
         return await message.reply_text("<b>ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴘʜᴏᴛᴏ ᴏʀ ᴅᴏᴄᴜᴍᴇɴᴛ.</b>", parse_mode=ParseMode.HTML)
     if not await has_permission(message, "can_change_info"):
         return await message.reply_text("<b>ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.</b>", parse_mode=ParseMode.HTML)
 
-    target = message.reply_to_message
     file_id = None
     is_doc_img = False
 
@@ -161,7 +170,7 @@ async def set_photo(_, message: Message):
             with contextlib.suppress(OSError):
                 os.remove(tmp_path)
 
-@app.on_message(filters.command("removephoto") & admin_filter)
+@app.on_message(filters.command("removephoto") & admin_filter & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def remove_photo(_, message: Message):
     if not is_group(message):
@@ -180,7 +189,7 @@ async def remove_photo(_, message: Message):
             parse_mode=ParseMode.HTML,
         )
 
-@app.on_message(filters.command("settitle") & admin_filter)
+@app.on_message(filters.command("settitle") & admin_filter & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def set_title(_, message: Message):
     if not is_group(message):
@@ -189,11 +198,12 @@ async def set_title(_, message: Message):
         return await message.reply_text("<b>ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.</b>", parse_mode=ParseMode.HTML)
 
     title = None
+    replied = _replied_msg(message)
     if len(message.command) > 1:
         parts = (message.text or message.caption or "").split(None, 1)
         title = parts[1].strip() if len(parts) > 1 else None
-    elif message.reply_to_message and getattr(message.reply_to_message, "text", None):
-        title = message.reply_to_message.text.strip()
+    elif replied and getattr(replied, "text", None):
+        title = replied.text.strip()
 
     if not title:
         return await message.reply_text("<b>ᴘʟᴇᴀsᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ɴᴇᴡ ᴛɪᴛʟᴇ.</b>", parse_mode=ParseMode.HTML)
@@ -211,7 +221,7 @@ async def set_title(_, message: Message):
         )
 
 
-@app.on_message(filters.command(["setdescription", "setdiscription"]) & admin_filter)
+@app.on_message(filters.command(["setdescription", "setdiscription"]) & admin_filter & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def set_description(_, message: Message):
     if not is_group(message):
@@ -220,11 +230,12 @@ async def set_description(_, message: Message):
         return await message.reply_text("<b>ʏᴏᴜ ʟᴀᴄᴋ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴄʜᴀɴɢᴇ ɢʀᴏᴜᴘ ɪɴғᴏ.</b>", parse_mode=ParseMode.HTML)
 
     desc = None
+    replied = _replied_msg(message)
     if len(message.command) > 1:
         parts = (message.text or message.caption or "").split(None, 1)
         desc = parts[1].strip() if len(parts) > 1 else None
-    elif message.reply_to_message and getattr(message.reply_to_message, "text", None):
-        desc = message.reply_to_message.text.strip()
+    elif replied and getattr(replied, "text", None):
+        desc = replied.text.strip()
 
     if not desc:
         return await message.reply_text("<b>ᴘʟᴇᴀsᴇ ᴘʀᴏᴠɪᴅᴇ ᴀ ɴᴇᴡ ᴅᴇsᴄʀɪᴘᴛɪᴏɴ.</b>", parse_mode=ParseMode.HTML)

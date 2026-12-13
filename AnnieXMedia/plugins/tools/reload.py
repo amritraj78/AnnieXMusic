@@ -3,7 +3,7 @@ import asyncio
 import time
 
 from pyrogram import filters
-from pyrogram.enums import ChatMembersFilter
+from pyrogram.enums import ChatMembersFilter, ChatMemberStatus
 from pyrogram.types import Message
 
 from AnnieXMedia import app
@@ -35,7 +35,10 @@ async def reload_admin_cache(client, message: Message, _):
 
         new_admins = []
         async for user in app.get_chat_members(message.chat.id, filter=ChatMembersFilter.ADMINISTRATORS):
-            if user.user and user.privileges and user.privileges.can_manage_video_chats:
+            if user.user and (
+                user.status == ChatMemberStatus.OWNER
+                or (user.privileges and user.privileges.can_manage_video_chats)
+            ):
                 new_admins.append(user.user.id)
 
         authusers = await get_authuser_names(message.chat.id)

@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 import json
 import platform
@@ -89,6 +90,20 @@ from config import BANNED_USERS, time_to_seconds
 from strings import get_string
 
 _YOUTUBE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{11}$")
+_DURATION_RE = re.compile(r"^\d{1,3}(?::\d{2}){1,3}$")
+
+
+async def _is_user_banned(uid: int) -> bool:
+    if not uid:
+        return False
+    if uid in BANNED_USERS:
+        return True
+    b_res, g_res = await asyncio.gather(
+        is_banned_user(uid),
+        is_gbanned_user(uid),
+        return_exceptions=True,
+    )
+    return bool((b_res is True) or (g_res is True))
 playlistsdb = mongodb.user_playlists
 _RATE_BUCKETS: Dict[Tuple[Any, str], List[float]] = {}
 _CHAT_ACCESS_CACHE: Dict[Tuple[int, int], Tuple[float, Tuple[bool, bool, str]]] = {}
@@ -244,28 +259,34 @@ async def get_leaderboard_data(
 ) -> Dict[str, Any]:
     g = game if game in GAME_LABELS else "beats"
     limit = max(1, min(int(limit), 50))
-    top_rows: List[Dict[str, Any]] = []
-    cursor = game_scoresdb.find({"game": g}).sort([("score", -1), ("updated_at", 1)]).limit(limit)
-    idx = 0
-    async for doc in cursor:
-        idx += 1
-        top_rows.append(
-            {
-                "rank": idx,
-                "user_id": int(doc.get("user_id") or 0),
-                "name": str(doc.get("name") or "Player")[:40],
-                "username": str(doc.get("username") or ""),
-                "score": int(doc.get("score") or 0),
-            }
-        )
+    async def _fetch_top() -> List[Dict[str, Any]]:
+        rows: List[Dict[str, Any]] = []
+        cursor = game_scoresdb.find({"game": g}).sort([("score", -1), ("updated_at", 1)]).limit(limit)
+        i = 0
+        async for doc in cursor:
+            i += 1
+            rows.append(
+                {
+                    "rank": i,
+                    "user_id": int(doc.get("user_id") or 0),
+                    "name": str(doc.get("name") or "Player")[:40],
+                    "username": str(doc.get("username") or ""),
+                    "score": int(doc.get("score") or 0),
+                }
+            )
+        return rows
 
-    personal = None
-    if user_id:
+    async def _fetch_personal() -> Optional[Dict[str, Any]]:
+        if not user_id:
+            return None
         my_doc = await game_scoresdb.find_one({"user_id": user_id, "game": g})
-        if my_doc:
-            my_score = int(my_doc.get("score") or 0)
-            higher = await game_scoresdb.count_documents({"game": g, "score": {"$gt": my_score}})
-            personal = {"score": my_score, "rank": higher + 1}
+        if not my_doc:
+            return None
+        my_score = int(my_doc.get("score") or 0)
+        higher = await game_scoresdb.count_documents({"game": g, "score": {"$gt": my_score}})
+        return {"score": my_score, "rank": higher + 1}
+
+    top_rows, personal = await asyncio.gather(_fetch_top(), _fetch_personal())
 
     return {
         "game": g,
@@ -306,7 +327,7 @@ def _serialize_track(item: Dict[str, Any]) -> Dict[str, Any]:
         "by": raw_by or "User",
         "vidid": "" if is_mystery else str(item.get("vidid") or ""),
         "streamtype": str(item.get("streamtype") or "audio"),
-        "dedication": str(item.get("dedication") or ""),
+        "dedication": html.unescape(str(item.get("dedication") or "")),
         "mystery": is_mystery,
     }
 
@@ -331,72 +352,108 @@ async def _build_overview_payload_for(
 
     active_ids = list(await get_active_chats())
     sessions: List[Dict[str, Any]] = []
-    if user:
-        extra = [config.LOGGER_ID] if (is_sudo and config.LOGGER_ID < 0) else []
-        candidate_ids = [int(c) for c in list(dict.fromkeys(active_ids + extra))[:25]]
-        checks = await asyncio.gather(
-            *(_is_chat_admin(cid, uid) for cid in candidate_ids),
-            return_exceptions=True,
-        )
-        for cid, chk in zip(candidate_ids, checks):
-            if isinstance(chk, Exception):
-                continue
-            is_member, can_ctrl, chat_title = chk
-            if not is_member:
-                continue
-            q_items = db.get(cid) or []
-            is_active = cid in active_ids and bool(q_items)
-            fx_cfg = get_audio_settings(cid)
-            vq_mode = await get_video_quality(cid)
-            fq_lim = await get_fairqueue_limit(cid)
-            req_mode = await is_request_mode(cid)
-            q_total_sec = sum(
-                max(0, int(t.get("seconds") or 0))
-                for t in q_items[1:]
-                if isinstance(t, dict)
-            )
-            from AnnieXMedia.core.reactions import get_reaction_counts
-
-            sessions.append(
-                {
-                    "chat_id": cid,
-                    "title": chat_title,
-                    "active": is_active,
-                    "playing": await is_music_playing(cid) if is_active else False,
-                    "loop": await get_loop(cid) if is_active else 0,
-                    "autoplay": await is_autoplay(cid),
-                    "fx": fx_cfg["fx"],
-                    "volume": fx_cfg["volume"],
-                    "speed": fx_cfg.get("speed", 1.0),
-                    "vquality": vq_mode,
-                    "fairqueue": fq_lim,
-                    "request_mode": req_mode,
-                    "autolevel": await is_autolevel(cid),
-                    "autotrim": await is_autotrim(cid),
-                    "autodj": await is_autodj(cid),
-                    "clean_mode": await is_clean_mode(cid),
-                    "clean_player": await is_clean_player(cid),
-                    "welcome_song": await is_welcome_song(cid),
-                    "autolyrics": await is_autolyrics(cid),
-                    "is_247": await is_247(cid),
-                    "sleep_sec": get_sleep_remaining(cid),
-                    "current": _serialize_track(q_items[0]) if q_items else None,
-                    "reactions": get_reaction_counts(cid, q_items[0]) if q_items else {},
-                    "queue": [_serialize_track(t) for t in q_items[1:25]] if len(q_items) > 1 else [],
-                    "queue_count": len(q_items),
-                    "queue_total_sec": q_total_sec,
-                    "can_control": can_ctrl,
-                }
-            )
-
     arcade_prof = None
-    if user and uid > 0:
+
+    async def _load_arcade() -> Optional[Dict[str, Any]]:
+        if not user or uid <= 0:
+            return None
         try:
             from AnnieXMedia.core.charts import get_arcade_profile
 
-            arcade_prof = await get_arcade_profile(uid)
+            return await get_arcade_profile(uid)
         except Exception:
-            arcade_prof = None
+            return None
+
+    async def _build_session_item(cid: int, chk) -> Optional[Dict[str, Any]]:
+        if isinstance(chk, Exception):
+            return None
+        is_member, can_ctrl, chat_title = chk
+        if not is_member:
+            return None
+        q_items = db.get(cid) or []
+        is_active = cid in active_ids and bool(q_items)
+        fx_cfg = get_audio_settings(cid)
+        q_total_sec = sum(max(0, int(t.get("seconds") or 0)) for t in q_items[1:] if isinstance(t, dict))
+        from AnnieXMedia.core.reactions import get_reaction_counts
+
+        async def _false() -> bool:
+            return False
+
+        async def _zero() -> int:
+            return 0
+
+        (
+            vq_mode,
+            fq_lim,
+            req_mode,
+            playing_now,
+            loop_val,
+            ap_on,
+            al_on,
+            at_on,
+            adj_on,
+            cm_on,
+            cp_on,
+            ws_on,
+            alyr_on,
+            m247_on,
+        ) = await asyncio.gather(
+            get_video_quality(cid),
+            get_fairqueue_limit(cid),
+            is_request_mode(cid),
+            is_music_playing(cid) if is_active else _false(),
+            get_loop(cid) if is_active else _zero(),
+            is_autoplay(cid),
+            is_autolevel(cid),
+            is_autotrim(cid),
+            is_autodj(cid),
+            is_clean_mode(cid),
+            is_clean_player(cid),
+            is_welcome_song(cid),
+            is_autolyrics(cid),
+            is_247(cid),
+        )
+        return {
+            "chat_id": cid,
+            "title": chat_title,
+            "active": is_active,
+            "playing": playing_now,
+            "loop": loop_val,
+            "autoplay": ap_on,
+            "fx": fx_cfg["fx"],
+            "volume": fx_cfg["volume"],
+            "speed": fx_cfg.get("speed", 1.0),
+            "vquality": vq_mode,
+            "fairqueue": fq_lim,
+            "request_mode": req_mode,
+            "autolevel": al_on,
+            "autotrim": at_on,
+            "autodj": adj_on,
+            "clean_mode": cm_on,
+            "clean_player": cp_on,
+            "welcome_song": ws_on,
+            "autolyrics": alyr_on,
+            "is_247": m247_on,
+            "sleep_sec": get_sleep_remaining(cid),
+            "current": _serialize_track(q_items[0]) if q_items else None,
+            "reactions": get_reaction_counts(cid, q_items[0]) if q_items else {},
+            "queue": [_serialize_track(t) for t in q_items[1:25]] if len(q_items) > 1 else [],
+            "queue_count": len(q_items),
+            "queue_total_sec": q_total_sec,
+            "can_control": can_ctrl,
+        }
+
+    if user:
+        extra = [config.LOGGER_ID] if (is_sudo and config.LOGGER_ID < 0) else []
+        candidate_ids = [int(c) for c in list(dict.fromkeys(active_ids + extra))[:25]]
+        arcade_prof, checks = await asyncio.gather(
+            _load_arcade(),
+            asyncio.gather(*(_is_chat_admin(cid, uid) for cid in candidate_ids), return_exceptions=True),
+        )
+        built = await asyncio.gather(*(_build_session_item(cid, chk) for cid, chk in zip(candidate_ids, checks)))
+        sessions = [s for s in built if s is not None]
+
+    snap = get_health_snapshot()
 
     return {
         "authenticated": bool(user),
@@ -424,12 +481,12 @@ async def _build_overview_payload_for(
             "cached_tracks": cached_tracks,
             "cache_hits": cache_stats["tg_hits"] + cache_stats["disk_hits"],
             "self_heal": (
-                get_health_snapshot()
+                snap
                 if is_sudo
                 else {
-                    "bot_connected": bool(get_health_snapshot().get("bot_connected")),
-                    "db_ok": bool(get_health_snapshot().get("db_ok")),
-                    "recoveries": int(get_health_snapshot().get("recoveries", 0) or 0),
+                    "bot_connected": bool(snap.get("bot_connected")),
+                    "db_ok": bool(snap.get("db_ok")),
+                    "recoveries": int(snap.get("recoveries", 0) or 0),
                 }
             ),
         },
@@ -441,6 +498,8 @@ async def _handle_overview(headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]
     auth = _auth_user(headers)
     user = auth["user"] if auth else None
     uid = int(user["id"]) if user else 0
+    if uid and await _is_user_banned(uid):
+        return 403, {"error": "Account banned."}
     is_sudo = bool(uid and (uid == config.OWNER_ID or uid in SUDOERS))
 
     subject = uid or headers.get("x-client-ip") or "anon"
@@ -462,6 +521,8 @@ async def build_sse_overview_snapshot(headers: Dict[str, str], query_str: str = 
         return None
     user = auth["user"]
     uid = int(user["id"])
+    if await _is_user_banned(uid):
+        return None
     is_sudo = bool(uid == config.OWNER_ID or uid in SUDOERS)
     return await _build_overview_payload_for(user, uid, is_sudo)
 
@@ -470,6 +531,8 @@ async def _handle_search(query_str: str, headers: Dict[str, str]) -> Tuple[int, 
     auth = _auth_user(headers)
     if not auth:
         return 401, {"error": "Open this Mini App inside Telegram to search and queue tracks."}
+    if await _is_user_banned(int(auth["user"]["id"])):
+        return 403, {"error": "Account banned."}
     uid = int(auth["user"]["id"])
     if not _check_rate_limit(uid, "search", 20, 60.0):
         return 429, {"error": "Too many search requests. Please wait a moment."}
@@ -544,7 +607,7 @@ async def _verify_play_access(
     user = auth["user"]
     uid = int(user["id"])
 
-    if uid in BANNED_USERS or await is_banned_user(uid) or await is_gbanned_user(uid):
+    if await _is_user_banned(uid):
         return None, (403, {"error": "You are banned from using this bot."})
     if not _check_rate_limit(uid, "play", 8, 60.0):
         return None, (429, {"error": "Too many play requests. Please slow down."})
@@ -717,60 +780,65 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
         extra_meta = {"dedication": dedication_html} if dedication_html else None
 
         try:
+            stored_ref = file_path if (direct is not False or str(file_path).startswith(("http://", "https://"))) else f"vid_{vidid}"
             if await is_active_chat(chat_id):
-                await put_queue(
-                    chat_id,
-                    chat_id,
-                    file_path if direct else f"vid_{vidid}",
-                    title,
-                    duration_min,
-                    user_mention,
-                    vidid,
-                    uid,
-                    stream_label,
-                    extra=extra_meta,
-                )
-                q_now = db.get(chat_id) or []
-                if play_next and can_ctrl and len(q_now) > 2:
-                    item = q_now.pop(-1)
-                    q_now.insert(1, item)
-                    pos = 1
-                    schedule_snapshot_save(chat_id, force=True)
-                    schedule_prefetch_next(chat_id)
-                else:
-                    pos = max(len(q_now) - 1, 1)
+                async with StreamController._lock_for(chat_id):
+                    await put_queue(
+                        chat_id,
+                        chat_id,
+                        stored_ref,
+                        title,
+                        duration_min,
+                        user_mention,
+                        vidid,
+                        uid,
+                        stream_label,
+                        extra=extra_meta,
+                    )
+                    q_now = db.get(chat_id) or []
+                    if play_next and can_ctrl and len(q_now) > 2:
+                        item = q_now.pop(-1)
+                        q_now.insert(1, item)
+                        pos = 1
+                        schedule_snapshot_save(chat_id, force=True)
+                        schedule_prefetch_next(chat_id)
+                    else:
+                        pos = max(len(q_now) - 1, 1)
                 try:
                     await app.send_message(
                         chat_id=chat_id,
                         text=_["queue_4"].format(pos, html.escape(title[:27]), safe_dur, user_mention),
+                        parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(aq_markup(_, chat_id)),
                     )
                 except Exception:
                     pass
                 return 200, {"ok": True, "status": "queued", "position": pos, "title": title}
 
-            db[chat_id] = []
+            async with StreamController._lock_for(chat_id):
+                db[chat_id] = []
             await StreamController.join_call(
                 chat_id, chat_id, file_path, video=is_video, image=thumb_url
             )
             try:
-                await put_queue(
-                    chat_id,
-                    chat_id,
-                    file_path if direct else f"vid_{vidid}",
-                    title,
-                    duration_min,
-                    user_mention,
-                    vidid,
-                    uid,
-                    stream_label,
-                    extra=extra_meta,
-                )
+                async with StreamController._lock_for(chat_id):
+                    await put_queue(
+                        chat_id,
+                        chat_id,
+                        stored_ref,
+                        title,
+                        duration_min,
+                        user_mention,
+                        vidid,
+                        uid,
+                        stream_label,
+                        extra=extra_meta,
+                    )
+                    if db.get(chat_id) and isinstance(db[chat_id][0], dict):
+                        db[chat_id][0]["played_started_at"] = time.time()
             except Exception:
                 await StreamController.stop_stream(chat_id)
                 raise
-            if db.get(chat_id) and isinstance(db[chat_id][0], dict):
-                db[chat_id][0]["played_started_at"] = time.time()
             await _send_now_playing_card(
                 chat_id, vidid, title, str(duration_min), user_mention, _, dedication=dedication_html
             )
@@ -994,8 +1062,17 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
                 if not resolved:
                     return 400, {"error": "Could not resolve seekable stream."}
                 file_path = resolved
-                if direct and db.get(chat_id) and isinstance(db[chat_id][0], dict):
-                    db[chat_id][0]["file"] = resolved
+                if direct is not False:
+                    async with StreamController._lock_for(chat_id):
+                        q_chk = db.get(chat_id) or []
+                        if q_chk and isinstance(q_chk[0], dict) and str(q_chk[0].get("vidid") or "") == head_vid:
+                            old_f = q_chk[0].get("file")
+                            if old_f and old_f != resolved and old_f in config.autoclean:
+                                with contextlib.suppress(ValueError):
+                                    config.autoclean.remove(old_f)
+                            q_chk[0]["file"] = resolved
+                            if not str(resolved).startswith(("http://", "https://")) and resolved not in config.autoclean:
+                                config.autoclean.append(resolved)
             elif "index_" in file_path:
                 file_path = head_vid
             await StreamController.seek_stream(
@@ -1106,6 +1183,8 @@ async def _handle_game_score(headers: Dict[str, str], body: Dict[str, Any]) -> T
     else:
         return 401, {"error": "Open inside Telegram to save leaderboard scores."}
 
+    if await _is_user_banned(uid):
+        return 403, {"error": "Account banned."}
     if not _check_rate_limit(uid, "score", 20, 60.0):
         return 429, {"error": "Too many score submissions. Please wait a moment."}
 
@@ -1137,14 +1216,15 @@ async def _handle_game_score(headers: Dict[str, str], body: Dict[str, Any]) -> T
             pass
 
     profile = None
-    try:
-        from AnnieXMedia.core.charts import update_arcade_profile
+    if score > 0:
+        try:
+            from AnnieXMedia.core.charts import update_arcade_profile
 
-        profile = await update_arcade_profile(
-            uid, name, game, score, is_new_best=(score > prev_best and score > 0)
-        )
-    except Exception:
-        profile = None
+            profile = await update_arcade_profile(
+                uid, name, game, score, is_new_best=(score > prev_best)
+            )
+        except Exception:
+            profile = None
 
     lb = await get_leaderboard_data(game, limit=15, user_id=uid)
     return 200, {"ok": True, **lb, "profile": profile}
@@ -1173,6 +1253,8 @@ async def _handle_playlists_get(headers: Dict[str, str]) -> Tuple[int, Dict[str,
     if not auth:
         return 401, {"error": "Open inside Telegram to access your Saved Tracks."}
     uid = int(auth["user"]["id"])
+    if await _is_user_banned(uid):
+        return 403, {"error": "Account banned."}
     if not _check_rate_limit(uid, "pl_read", 30, 60.0):
         return 429, {"error": "Too many playlist requests. Slow down."}
     doc = await playlistsdb.find_one({"user_id": uid})
@@ -1185,12 +1267,15 @@ async def _handle_playlist_save(headers: Dict[str, str], body: Dict[str, Any]) -
     if not auth:
         return 401, {"error": "Telegram authentication required."}
     uid = int(auth["user"]["id"])
+    if await _is_user_banned(uid):
+        return 403, {"error": "Account banned."}
     if not _check_rate_limit(uid, "pl_write", 30, 60.0):
         return 429, {"error": "Too many playlist edits. Slow down."}
 
     vidid = str(body.get("vidid") or "").strip()
     title = str(body.get("title") or "").strip()[:120]
-    duration = str(body.get("duration") or "0:00").strip()[:16]
+    raw_dur = str(body.get("duration") or "3:30").strip()[:16]
+    duration = raw_dur if _DURATION_RE.match(raw_dur) else "3:30"
     thumb = str(body.get("thumb") or "").strip()[:260]
     if not _YOUTUBE_ID_RE.match(vidid) or not title:
         return 400, {"error": "Valid YouTube track vidid and title are required."}
@@ -1225,6 +1310,8 @@ async def _handle_playlist_delete(headers: Dict[str, str], body: Dict[str, Any])
     if not auth:
         return 401, {"error": "Telegram authentication required."}
     uid = int(auth["user"]["id"])
+    if await _is_user_banned(uid):
+        return 403, {"error": "Account banned."}
     if not _check_rate_limit(uid, "pl_write", 30, 60.0):
         return 429, {"error": "Too many playlist edits. Slow down."}
     vidid = str(body.get("vidid") or "").strip()
@@ -1250,6 +1337,7 @@ async def enqueue_track_batch(
     *,
     max_count: int = 10,
     original_chat_id: Optional[int] = None,
+    bypass_fairqueue: bool = False,
 ) -> Tuple[int, Optional[str]]:
     """Shared VC batch-queuing helper for Mini App, /toptracks, and /playplaylist."""
     orig_cid = original_chat_id or chat_id
@@ -1264,6 +1352,12 @@ async def enqueue_track_batch(
 
         for item in tracks[:max_count]:
             if len(db.get(chat_id) or []) >= config.MAX_QUEUE_SIZE:
+                break
+            try:
+                await check_queue_constraints(chat_id, uid, bypass_fairqueue=(bypass_fairqueue or uid in SUDOERS))
+            except Exception as q_exc:
+                if queued_count == 0:
+                    return 0, str(q_exc)[:220]
                 break
             if not isinstance(item, dict):
                 continue
@@ -1289,7 +1383,8 @@ async def enqueue_track_batch(
             if uid not in SUDOERS and await is_track_blocked_for_chat(orig_cid, t_title, t_dur_sec or 0):
                 continue
             if await is_active_chat(chat_id):
-                await put_queue(chat_id, orig_cid, f"vid_{vid}", t_title, t_dur, user_mention, vid, uid, "audio")
+                async with StreamController._lock_for(chat_id):
+                    await put_queue(chat_id, orig_cid, f"vid_{vid}", t_title, t_dur, user_mention, vid, uid, "audio")
                 queued_count += 1
             else:
                 try:
@@ -1298,30 +1393,33 @@ async def enqueue_track_batch(
                     continue
                 if not file_path:
                     continue
-                db[chat_id] = []
+                async with StreamController._lock_for(chat_id):
+                    db[chat_id] = []
                 try:
                     await StreamController.join_call(chat_id, orig_cid, file_path, video=False)
                 except Exception as exc:
                     if type(exc).__name__ != "AssistantErr":
                         report_and_heal_error(exc, source="batch_join", chat_id=chat_id)
                     return queued_count, redact_secrets(str(exc))[:240]
+                stored_ref = file_path if (direct is not False or str(file_path).startswith(("http://", "https://"))) else f"vid_{vid}"
                 try:
-                    await put_queue(
-                        chat_id,
-                        orig_cid,
-                        file_path if direct else f"vid_{vid}",
-                        t_title,
-                        t_dur,
-                        user_mention,
-                        vid,
-                        uid,
-                        "audio",
-                    )
+                    async with StreamController._lock_for(chat_id):
+                        await put_queue(
+                            chat_id,
+                            orig_cid,
+                            stored_ref,
+                            t_title,
+                            t_dur,
+                            user_mention,
+                            vid,
+                            uid,
+                            "audio",
+                        )
+                        if db.get(chat_id) and isinstance(db[chat_id][0], dict):
+                            db[chat_id][0]["played_started_at"] = time.time()
                 except Exception:
                     await StreamController.stop_stream(chat_id)
                     raise
-                if db.get(chat_id) and isinstance(db[chat_id][0], dict):
-                    db[chat_id][0]["played_started_at"] = time.time()
                 await _send_now_playing_card(orig_cid, vid, t_title, t_dur, user_mention, _, vc_chat_id=chat_id)
                 queued_count += 1
 
@@ -1511,6 +1609,10 @@ async def _handle_gplaylist_get(query_str: str, headers: Dict[str, str]) -> Tupl
     if not auth:
         return 401, {"error": "Telegram authentication required."}
     uid = int(auth["user"]["id"])
+    if await _is_user_banned(uid):
+        return 403, {"error": "Account banned."}
+    if not _check_rate_limit(uid, "gpl_read", 30, 60.0):
+        return 429, {"error": "Too many playlist requests."}
     params = parse_qs(query_str)
     chat_id = await _parse_target_chat((params.get("chat_id") or [""])[0])
     if not chat_id or chat_id >= 0:
@@ -1560,6 +1662,10 @@ async def _handle_quests_get(headers: Dict[str, str]) -> Tuple[int, Dict[str, An
     if not auth:
         return 401, {"error": "Telegram authentication required."}
     uid = int(auth["user"]["id"])
+    if await _is_user_banned(uid):
+        return 403, {"error": "Account banned."}
+    if not _check_rate_limit(uid, "quests_read", 30, 60.0):
+        return 429, {"error": "Too many quest requests."}
     return 200, {"ok": True, **(await get_user_quests(uid))}
 
 
@@ -1647,7 +1753,7 @@ async def _handle_similar(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
 
 
 async def _handle_musicdna(query_str: str, headers: Dict[str, str]) -> Tuple[int, Dict[str, Any]]:
-    from AnnieXMedia.core.charts import arcade_profilesdb, group_chartsdb, user_statsdb
+    from AnnieXMedia.core.charts import get_arcade_profile, group_chartsdb, user_statsdb
     from AnnieXMedia.core.party_sync import rare_title_for_xp
     from AnnieXMedia.plugins.tools.social_extra import classify_music_aura
 
@@ -1655,17 +1761,30 @@ async def _handle_musicdna(query_str: str, headers: Dict[str, str]) -> Tuple[int
     if not auth:
         return 401, {"error": "Telegram authentication required."}
     uid = int(auth["user"]["id"])
+    if await _is_user_banned(uid):
+        return 403, {"error": "Account banned."}
+    if not _check_rate_limit(uid, "dna", 30, 60.0):
+        return 429, {"error": "Too many Music DNA requests."}
+
     params = parse_qs(query_str)
     chat_id = await _parse_target_chat((params.get("chat_id") or [""])[0])
+    if chat_id and chat_id < 0:
+        is_mem, _, _ = await _is_chat_admin(chat_id, uid)
+        if not is_mem:
+            return 403, {"error": "You must be a member of that group."}
 
     stat_q: Dict[str, Any] = {"user_id": uid}
     if chat_id and chat_id < 0:
         stat_q["chat_id"] = chat_id
-    u_stat = await user_statsdb.find_one(stat_q) or {}
-    arc = await arcade_profilesdb.find_one({"user_id": uid}) or {}
-    pl_doc = await playlistsdb.find_one({"user_id": uid}) or {}
     chart_q = {"chat_id": chat_id} if (chat_id and chat_id < 0) else {}
-    top_docs = await group_chartsdb.find(chart_q).sort("plays", -1).limit(5).to_list(length=5)
+    u_stat_raw, arc, pl_doc_raw, top_docs = await asyncio.gather(
+        user_statsdb.find_one(stat_q),
+        get_arcade_profile(uid),
+        playlistsdb.find_one({"user_id": uid}),
+        group_chartsdb.find(chart_q).sort("plays", -1).limit(5).to_list(length=5),
+    )
+    u_stat = u_stat_raw or {}
+    pl_doc = pl_doc_raw or {}
 
     saved_titles = [str(t.get("title") or "")[:64] for t in (pl_doc.get("tracks") or []) if isinstance(t, dict)]
     chart_titles = [str(d.get("title") or "")[:64] for d in top_docs if isinstance(d, dict)]

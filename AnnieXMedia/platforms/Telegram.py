@@ -207,11 +207,13 @@ class TeleAPI:
             return False
         finally:
             tg_download_tasks.pop(mystic.id, None)
-            if not dl_succeeded and os.path.exists(part_path):
+            if not dl_succeeded:
                 def _rm_part():
-                    try:
-                        os.remove(part_path)
-                    except OSError:
-                        pass
+                    for p_rm in (part_path, f"{part_path}.temp"):
+                        if os.path.exists(p_rm):
+                            try:
+                                os.remove(p_rm)
+                            except OSError:
+                                pass
                 await asyncio.to_thread(_rm_part)
         return dl_succeeded

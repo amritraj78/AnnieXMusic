@@ -28,6 +28,7 @@ from config import BANNED_USERS
 from strings import get_string
 
 _VOTESKIP_STATE: Dict[int, dict] = {}
+_VOTESKIP_INFLIGHT: Set[int] = set()
 
 
 def _track_token(track: dict) -> str:
@@ -47,21 +48,27 @@ def _vote_markup(chat_id: int, tok: str, count: int, needed: int) -> InlineKeybo
 
 
 async def _trigger_voted_skip(chat_id: int, orig_chat_id: int, track_title: str, voters_count: int) -> None:
-    clear_voteskip(chat_id)
-    assistant = await group_assistant(StreamController, chat_id)
-    if assistant is None:
+    if chat_id in _VOTESKIP_INFLIGHT:
         return
-    await set_loop(chat_id, 0)
-    await StreamController.play(assistant, chat_id)
-    if await is_active_chat(chat_id):
-        await music_on(chat_id)
-    safe_t = html.escape(str(track_title or "Track")[:42])
-    with contextlib.suppress(Exception):
-        await app.send_message(
-            orig_chat_id,
-            f"🗳️ <b>ᴠᴏᴛᴇ sᴋɪᴘ ᴘᴀssᴇᴅ!</b> (<code>{voters_count} ᴠᴏᴛᴇs</code>)\n• <b>sᴋɪᴘᴘᴇᴅ :</b> <code>{safe_t}</code>",
-            parse_mode=ParseMode.HTML,
-        )
+    _VOTESKIP_INFLIGHT.add(chat_id)
+    try:
+        clear_voteskip(chat_id)
+        assistant = await group_assistant(StreamController, chat_id)
+        if assistant is None:
+            return
+        await set_loop(chat_id, 0)
+        await StreamController.play(assistant, chat_id)
+        if await is_active_chat(chat_id):
+            await music_on(chat_id)
+        safe_t = html.escape(str(track_title or "Track")[:42])
+        with contextlib.suppress(Exception):
+            await app.send_message(
+                orig_chat_id,
+                f"🗳️ <b>ᴠᴏᴛᴇ sᴋɪᴘ ᴘᴀssᴇᴅ!</b> (<code>{voters_count} ᴠᴏᴛᴇs</code>)\n• <b>sᴋɪᴘᴘᴇᴅ :</b> <code>{safe_t}</code>",
+                parse_mode=ParseMode.HTML,
+            )
+    finally:
+        _VOTESKIP_INFLIGHT.discard(chat_id)
 
 
 @app.on_message(filters.command(["voteskip", "cvoteskip"]) & filters.group & ~BANNED_USERS)
@@ -141,6 +148,8 @@ async def cb_voteskip(client, callback: CallbackQuery):
     playing = db.get(chat_id)
     if not await is_active_chat(chat_id) or not playing or _track_token(playing[0]) != tok:
         return await callback.answer("⏰ Track already changed.", show_alert=True)
+    if chat_id in _VOTESKIP_INFLIGHT:
+        return await callback.answer("⏭️ Skip already in progress...")
 
     st = _VOTESKIP_STATE.get(chat_id)
     if not st or st.get("tok") != tok:
@@ -176,5 +185,5 @@ async def cb_voteskip(client, callback: CallbackQuery):
             f"• <b>ᴛʀᴀᴄᴋ :</b> <code>{html.escape(title)}</code>\n"
             f"• <b>ᴘʀᴏɢʀᴇss :</b> <code>{len(voters)}/{needed} ᴠᴏᴛᴇs</code>",
             parse_mode=ParseMode.HTML,
-            reply_markup=_vote_markup(chat_id, tok, len(voters), needed) if len(voters) > 0 else close_markup(_),
+            reply_markup=_vote_markup(chat_id, tok, len(voters), needed),
         )

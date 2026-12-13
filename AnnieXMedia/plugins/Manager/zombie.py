@@ -18,6 +18,7 @@ from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.misc import SUDOERS
 from AnnieXMedia.utils.admin_check import is_admin
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
+from config import BANNED_USERS
 
 chatQueue: set[int] = set()
 stopProcess: dict[int, bool] = {}
@@ -60,7 +61,7 @@ async def scan_deleted_members(chat_id: int) -> List:
         async for member in app.get_chat_members(chat_id):
             if member.user and member.user.is_deleted:
                 users.append(member.user)
-    except (ChannelInvalid, ChatAdminRequired, UserNotParticipant):
+    except (ChannelInvalid, ChatAdminRequired, UserNotParticipant, RPCError):
         return []
     return users
 
@@ -71,7 +72,7 @@ async def scan_bots(chat_id: int) -> List:
         async for member in app.get_chat_members(chat_id, filter=enums.ChatMembersFilter.BOTS):
             if member.user and member.user.id != bot_id:
                 bots.append(member.user)
-    except (ChannelInvalid, ChatAdminRequired, UserNotParticipant):
+    except (ChannelInvalid, ChatAdminRequired, UserNotParticipant, RPCError):
         return []
     return bots
 
@@ -113,7 +114,7 @@ def generate_group_keyboard(chat_id: int):
         [InlineKeyboardButton("Cancel", callback_data="cancel_zombies")]
     ])
 
-@app.on_message(filters.command(["zombies"]) & (filters.private | filters.group))
+@app.on_message(filters.command(["zombies"]) & (filters.private | filters.group) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def zombie_handler(_: Client, message: Message):
     user_id = message.from_user.id if message.from_user else 0
@@ -166,8 +167,10 @@ async def zombie_channel_scan(_: Client, message: Message, channel_id: int, user
             parse_mode=enums.ParseMode.HTML
         )
 
-    zombies = await scan_deleted_members(channel_id)
-    bots = await scan_bots(channel_id)
+    zombies, bots = await asyncio.gather(
+        scan_deleted_members(channel_id),
+        scan_bots(channel_id),
+    )
 
     keyboard = generate_channel_keyboard(channel_id, user_id)
 
@@ -252,7 +255,7 @@ async def _run_ban_cleanup(chat_id: int, status, users: List, start_lbl: str, do
         stopProcess.pop(chat_id, None)
 
 
-@app.on_callback_query(filters.regex(r"^clean_zombies:"))
+@app.on_callback_query(filters.regex(r"^clean_zombies:") & ~BANNED_USERS)
 @capture_callback_err
 async def clean_zombies_channel(_: Client, cq: CallbackQuery):
     try:
@@ -308,7 +311,7 @@ async def clean_zombies_channel(_: Client, cq: CallbackQuery):
             stopProcess.pop(chat_id, None)
 
 
-@app.on_callback_query(filters.regex(r"^clean_bots:"))
+@app.on_callback_query(filters.regex(r"^clean_bots:") & ~BANNED_USERS)
 @capture_callback_err
 async def clean_bots_channel(_: Client, cq: CallbackQuery):
     try:
@@ -363,7 +366,7 @@ async def clean_bots_channel(_: Client, cq: CallbackQuery):
             chatQueue.discard(chat_id)
             stopProcess.pop(chat_id, None)
 
-@app.on_callback_query(filters.regex(r"^close_panel:"))
+@app.on_callback_query(filters.regex(r"^close_panel:") & ~BANNED_USERS)
 @capture_callback_err
 async def close_panel(_: Client, cq: CallbackQuery):
     try:
@@ -382,7 +385,7 @@ async def close_panel(_: Client, cq: CallbackQuery):
         except Exception:
             pass
 
-@app.on_callback_query(filters.regex(r"^confirm_zombies:"))
+@app.on_callback_query(filters.regex(r"^confirm_zombies:") & ~BANNED_USERS)
 @capture_callback_err
 async def execute_zombie_cleanup(_: Client, cq: CallbackQuery):
     try:
@@ -427,7 +430,7 @@ async def execute_zombie_cleanup(_: Client, cq: CallbackQuery):
             chatQueue.discard(chat_id)
             stopProcess.pop(chat_id, None)
 
-@app.on_callback_query(filters.regex(r"^cancel_zombies$"))
+@app.on_callback_query(filters.regex(r"^cancel_zombies$") & ~BANNED_USERS)
 @capture_callback_err
 async def cancel_zombie_cleanup(_: Client, cq: CallbackQuery):
     if not cq.message:

@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import html
+from collections import OrderedDict
 from pyrogram import filters
 from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -9,7 +10,29 @@ from AnnieXMedia import app
 from config import BANNED_USERS
 
 
-@app.on_message(filters.command(["font", "fonts"]) & ~BANNED_USERS)
+_SOURCE_TEXT: OrderedDict[tuple[int, int], str] = OrderedDict()
+_MAX_SOURCE_CACHE = 1000
+
+
+def _remember_source(chat_id: int, msg_id: int, text: str) -> None:
+    key = (chat_id, msg_id)
+    _SOURCE_TEXT[key] = text
+    _SOURCE_TEXT.move_to_end(key)
+    while len(_SOURCE_TEXT) > _MAX_SOURCE_CACHE:
+        _SOURCE_TEXT.popitem(last=False)
+
+
+def _format_code_safe(stylized: str) -> str:
+    limit = min(len(stylized), 3900)
+    while limit > 0:
+        rendered = f"<code>{html.escape(stylized[:limit])}</code>"
+        if len(rendered) <= 4096:
+            return rendered
+        limit = max(0, limit - 64)
+    return "<code></code>"
+
+
+@app.on_message(filters.command(["font", "fonts"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def style_buttons(c, m, cb=False):
     if cb:
@@ -77,11 +100,13 @@ async def style_buttons(c, m, cb=False):
         except Exception:
             pass
     else:
-        await m.reply_text(
-            f"<code>{html.escape(text)}</code>",
+        sent = await m.reply_text(
+            _format_code_safe(text),
             reply_markup=InlineKeyboardMarkup(buttons),
             parse_mode=ParseMode.HTML,
         )
+        if sent and m.chat:
+            _remember_source(m.chat.id, sent.id, text)
 
 
 
@@ -187,25 +212,30 @@ async def style(c, m):
         return await m.message.reply("❌ Unknown style type.")
 
     text = None
+    msg_chat_id = m.message.chat.id if m.message.chat else None
+    if msg_chat_id is not None:
+        text = _SOURCE_TEXT.get((msg_chat_id, m.message.id))
     replied = m.message.reply_to_message
     replied_txt = (
         (replied.text or replied.caption)
         if replied and not getattr(replied, "forum_topic_created", None)
         else None
     )
-    if replied_txt:
+    if not text and replied_txt:
         parts = replied_txt.split(None, 1)
         text = parts[1] if len(parts) > 1 and replied_txt.startswith(("/", ".")) else replied_txt
-    elif m.message.text or m.message.caption:
+    elif not text and (m.message.text or m.message.caption):
         text = m.message.text or m.message.caption or ""
+    if text and msg_chat_id is not None:
+        _remember_source(msg_chat_id, m.message.id, text)
 
     if not text:
         return await m.message.reply("❌ No text found to stylize.")
 
-    stylized = cls(text)[:3900]
+    stylized = cls(text)
     try:
         await m.message.edit_text(
-            f"<code>{html.escape(stylized)}</code>",
+            _format_code_safe(stylized),
             reply_markup=m.message.reply_markup,
             parse_mode=ParseMode.HTML,
         )

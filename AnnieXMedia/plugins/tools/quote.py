@@ -233,7 +233,7 @@ async def pyrogram_to_quotly(messages, is_reply):
         timeout=aiohttp.ClientTimeout(total=20),
     ) as r:
         if r.status < 400:
-            raw = await r.read()
+            raw = await r.content.read(_MAX_QUOTE_BYTES + 1)
             if len(raw) > _MAX_QUOTE_BYTES:
                 raise QuotlyException("Generated quote exceeds size limit.")
             return raw
@@ -298,7 +298,8 @@ async def msg_quotly_cmd(self: Client, ctx: Message):
                 if i and not getattr(i, "empty", False) and not getattr(i, "media", None)
             ]
         if not messages:
-            await processing_msg.delete()
+            with contextlib.suppress(Exception):
+                await processing_msg.delete()
             return await ctx.reply_text("❌ No text messages found to quote.")
     except Exception:
         with contextlib.suppress(Exception):

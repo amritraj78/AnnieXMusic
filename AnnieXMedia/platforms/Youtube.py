@@ -137,11 +137,11 @@ class YouTubeAPI:
 
         low = s.lower()
         if "youtu.be/" in low:
-            tail = s.split("/")[-1].split("?")[0]
+            tail = s.split("?", 1)[0].rstrip("/").split("/")[-1]
             if YOUTUBE_ID_RE.match(tail):
                 return self.base_url + tail
         elif "youtube.com/shorts/" in low or "youtube.com/live/" in low:
-            tail = s.split("/")[-1].split("?")[0]
+            tail = s.split("?", 1)[0].rstrip("/").split("/")[-1]
             if YOUTUBE_ID_RE.match(tail):
                 return self.base_url + tail
 
@@ -182,7 +182,7 @@ class YouTubeAPI:
     # === Metadata Fetching ===
     async def _fetch_video_info(self, query: str, *, use_cache: bool = True) -> Optional[Dict]:
         q = self._prepare_link(query)
-        if use_cache and not q.startswith("http"):
+        if use_cache:
             res = await cached_youtube_search(q)
             return res[0] if res else None
         data = await asyncio.wait_for(VideosSearch(q, limit=1).next(), timeout=10.0)
@@ -209,25 +209,34 @@ class YouTubeAPI:
         self, prepared_link: str, search_err: Optional[Exception] = None
     ) -> Dict:
         """Resolve YouTube metadata via oEmbed + cached search or yt-dlp JSON when search API fails."""
+        vid = extract_video_id(prepared_link)
         oembed = await self._fetch_oembed_info(prepared_link) if prepared_link.startswith("http") else None
         if oembed:
             search_res = await cached_youtube_search(oembed["title"])
-            if search_res:
+            if search_res and (not vid or search_res[0].get("id") == vid):
                 return search_res[0]
-            vid = extract_video_id(prepared_link)
-            return {
-                "id": vid or "",
-                "title": oembed["title"],
-                "webpage_url": prepared_link,
-                "duration": None,
-                "thumbnail": oembed.get("thumbnail_url", ""),
-            }
         if not await self.exists(prepared_link) or not await is_safe_http_url(prepared_link):
+            if oembed:
+                return {
+                    "id": vid or "",
+                    "title": oembed["title"],
+                    "webpage_url": prepared_link,
+                    "duration": None,
+                    "thumbnail": oembed.get("thumbnail_url", ""),
+                }
             raise ValueError(f"Unsupported or invalid YouTube target: '{prepared_link[:80]}'")
         stdout, stderr = await _exec_proc(
             "yt-dlp", *(_cookies_args()), "--dump-json", "--no-warnings", "--", prepared_link
         )
         if not stdout:
+            if oembed:
+                return {
+                    "id": vid or "",
+                    "title": oembed["title"],
+                    "webpage_url": prepared_link,
+                    "duration": None,
+                    "thumbnail": oembed.get("thumbnail_url", ""),
+                }
             stderr_msg = stderr.decode("utf-8", errors="replace").strip() if stderr else "Empty response"
             raise ValueError(
                 f"Both methods failed for '{prepared_link}':\n"
@@ -271,10 +280,9 @@ class YouTubeAPI:
             dt = seconds_to_min(ds)
         else:
             ds = int(time_to_seconds(dt)) if dt else 0
-        thumb = (
-            info.get("thumbnail")
-            or (info.get("thumbnails") or [{}])[-1].get("url", "")
-        ).split("?")[0]
+        thumbs = info.get("thumbnails") or []
+        last_thumb = thumbs[-1] if isinstance(thumbs, list) and thumbs and isinstance(thumbs[-1], dict) else {}
+        thumb = (info.get("thumbnail") or last_thumb.get("url", "")).split("?")[0]
 
         return info.get("title", ""), dt if isinstance(dt, str) else None, ds, thumb, info.get("id", "")
 
@@ -291,9 +299,10 @@ class YouTubeAPI:
     @capture_internal_err
     async def thumbnail(self, link: str, videoid: Union[str, bool, None] = None) -> str:
         info = await self._fetch_video_info(self._prepare_link(link, videoid))
+        thumbs = info.get("thumbnails") or []
+        last_thumb = thumbs[-1] if isinstance(thumbs, list) and thumbs and isinstance(thumbs[-1], dict) else {}
         return (
-            info.get("thumbnail")
-            or (info.get("thumbnails") or [{}])[-1].get("url", "")
+            info.get("thumbnail") or last_thumb.get("url", "")
         ).split("?")[0] if info else ""
 
     async def _fetch_oembed_info(self, url: str) -> Optional[Dict]:
@@ -325,10 +334,9 @@ class YouTubeAPI:
         except Exception as search_err:
             info = await self._fallback_video_info(prepared_link, search_err)
 
-        thumb = (
-            info.get("thumbnail")
-            or (info.get("thumbnails") or [{}])[-1].get("url", "")
-        ).split("?")[0]
+        thumbs = info.get("thumbnails") or []
+        last_thumb = thumbs[-1] if isinstance(thumbs, list) and thumbs and isinstance(thumbs[-1], dict) else {}
+        thumb = (info.get("thumbnail") or last_thumb.get("url", "")).split("?")[0]
 
         details = {
             "title": info.get("title", ""),
@@ -518,6 +526,7 @@ class YouTubeAPI:
         video: Union[bool, str, None] = None,
         videoid: Union[str, bool, None] = None,
         title: Optional[str] = None,
+        is_live: Optional[bool] = None,
     ) -> Union[Tuple[str, Optional[bool]], Tuple[None, None]]:
         link = self._prepare_link(link, videoid)
         vid = extract_video_id(link)
@@ -533,7 +542,8 @@ class YouTubeAPI:
         resolved_title = await self._resolve_title(link, title)
 
         if video:
-            if await self.is_live(link):
+            live_stream = is_live if is_live is not None else await self.is_live(link)
+            if live_stream:
                 status, stream_url = await self.video(link)
                 if status == 1:
                     return stream_url, None
@@ -558,8 +568,9 @@ class YouTubeAPI:
                     "--",
                     link,
                 )
-                if stdout:
-                    return stdout.decode("utf-8", errors="replace").split("\n")[0], None
+                out_url = stdout.decode("utf-8", errors="replace").strip().split("\n")[0].strip() if stdout else ""
+                if out_url:
+                    return out_url, None
             p = await yt_dlp_download(link, type="video", title=resolved_title)
             if p:
                 reset_download_failures()

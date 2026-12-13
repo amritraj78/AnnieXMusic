@@ -43,6 +43,7 @@ async def send_large_error(text: str, caption: str, filename: str):
 
     safe_name = os.path.basename(filename or "error_log")
     path = os.path.join("cache", f"{safe_name}_{uuid.uuid4().hex[:6]}.txt")
+    safe_cap = caption if len(caption) <= 1024 else "❌ Error Log (Fallback)"
     try:
         await asyncio.to_thread(os.makedirs, "cache", exist_ok=True)
         async with aiofiles.open(path, "w", encoding="utf-8") as f:
@@ -50,7 +51,7 @@ async def send_large_error(text: str, caption: str, filename: str):
         await app.send_document(
             LOGGER_ID,
             path,
-            caption=caption[:1024] or "❌ Error Log (Fallback)",
+            caption=safe_cap or "❌ Error Log (Fallback)",
             parse_mode=ParseMode.HTML,
         )
     except Exception:
@@ -115,7 +116,7 @@ async def log_ignored_error(err, tb, label, extras=None):
     lines = [
         f"\n--- Ignored Error | {label} @ {timestamp} ---",
         f"Type: {type(err).__name__}",
-        *(f"{key}: {val}" for key, val in (extras or {}).items()),
+        *(f"{key}: {redact_secrets(str(val))}" for key, val in (extras or {}).items()),
         "Traceback:",
         tb.strip(),
         "------------------------------------------\n"

@@ -108,98 +108,106 @@ async def cmd_roulette(_, message: Message):
     if vc_cid in _ACTIVE_ROULETTE:
         return await message.reply_text("🎰 <b>ᴀ ᴍʏꜱᴛᴇʀʏ ʀᴏᴜʟᴇᴛᴛᴇ ʀᴏᴜɴᴅ ɪꜱ ᴀʟʀᴇᴀᴅʏ ᴀᴄᴛɪᴠᴇ!</b>", parse_mode=ParseMode.HTML)
 
+    if len(_ACTIVE_ROULETTE) > 256:
+        _ACTIVE_ROULETTE.clear()
+    sentinel = {"round_id": "preparing", "orig_cid": orig_cid, "created_at": time.time()}
+    _ACTIVE_ROULETTE[vc_cid] = sentinel
+
     arg = message.command[1].strip().lower() if len(message.command or []) > 1 else ""
     mood_q = _MOOD_POOLS.get(arg) or (f"{arg} hit songs" if arg else random.choice(list(_MOOD_POOLS.values())))
 
-    status = await message.reply_text("🎰 <b>sᴘɪɴɴɪɴɢ ᴍʏsᴛᴇʀʏ sᴏɴɢ ʀᴏᴜʟᴇᴛᴛᴇ...</b>", parse_mode=ParseMode.HTML)
     try:
-        res = await asyncio.wait_for(VideosSearch(mood_q, limit=10).next(), timeout=10.0)
-        items = [it for it in ((res or {}).get("result") or []) if isinstance(it, dict) and it.get("id") and it.get("title")]
-    except Exception:
-        items = []
+        status = await message.reply_text("🎰 <b>sᴘɪɴɴɪɴɢ ᴍʏsᴛᴇʀʏ sᴏɴɢ ʀᴏᴜʟᴇᴛᴛᴇ...</b>", parse_mode=ParseMode.HTML)
+        try:
+            res = await asyncio.wait_for(VideosSearch(mood_q, limit=10).next(), timeout=10.0)
+            items = [it for it in ((res or {}).get("result") or []) if isinstance(it, dict) and it.get("id") and it.get("title")]
+        except Exception:
+            items = []
 
-    if len(items) < 4:
-        return await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ғᴇᴛᴄʜ ᴇɴᴏᴜɢʜ ʀᴏᴜʟᴇᴛᴛᴇ ᴛʀᴀᴄᴋs ʀɪɢʜᴛ ɴᴏᴡ.</b>", parse_mode=ParseMode.HTML)
+        if len(items) < 4:
+            return await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ғᴇᴛᴄʜ ᴇɴᴏᴜɢʜ ʀᴏᴜʟᴇᴛᴛᴇ ᴛʀᴀᴄᴋs ʀɪɢʜᴛ ɴᴏᴡ.</b>", parse_mode=ParseMode.HTML)
 
-    random.shuffle(items)
-    chosen = items[0]
-    decoys = [_short_title(x.get("title", "Mystery Hit")) for x in items[1:4]]
+        random.shuffle(items)
+        chosen = items[0]
+        decoys = [_short_title(x.get("title", "Mystery Hit")) for x in items[1:4]]
 
-    try:
-        details, vid = await YouTube.track(chosen["id"], videoid=chosen["id"])
-    except Exception:
-        return await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ʟᴏᴀᴅ ʀᴏᴜʟᴇᴛᴛᴇ ᴛʀᴀᴄᴋ.</b>", parse_mode=ParseMode.HTML)
+        try:
+            details, vid = await YouTube.track(chosen["id"], videoid=chosen["id"])
+        except Exception:
+            return await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ʟᴏᴀᴅ ʀᴏᴜʟᴇᴛᴛᴇ ᴛʀᴀᴄᴋ.</b>", parse_mode=ParseMode.HTML)
 
-    if not details.get("duration_min"):
-        return await status.edit_text("⚠️ <b>ʀᴏᴜʟᴇᴛᴛᴇ ᴘɪᴄᴋᴇᴅ ᴀ ʟɪᴠᴇ sᴛʀᴇᴀᴍ — ᴛʀʏ ᴀɢᴀɪɴ.</b>", parse_mode=ParseMode.HTML)
-    dur_sec = time_to_seconds(details["duration_min"])
-    if dur_sec and dur_sec > config.DURATION_LIMIT:
-        return await status.edit_text(_["play_6"].format(config.DURATION_LIMIT_MIN, app.mention), parse_mode=ParseMode.HTML)
+        if not details.get("duration_min"):
+            return await status.edit_text("⚠️ <b>ʀᴏᴜʟᴇᴛᴛᴇ ᴘɪᴄᴋᴇᴅ ᴀ ʟɪᴠᴇ sᴛʀᴇᴀᴍ — ᴛʀʏ ᴀɢᴀɪɴ.</b>", parse_mode=ParseMode.HTML)
+        dur_sec = time_to_seconds(details["duration_min"])
+        if dur_sec and dur_sec > config.DURATION_LIMIT:
+            return await status.edit_text(_["play_6"].format(config.DURATION_LIMIT_MIN, app.mention), parse_mode=ParseMode.HTML)
 
-    ok_ass, err_ass = await ensure_assistant_in_chat(vc_cid)
-    if not ok_ass:
-        return await status.edit_text(f"❌ <code>{html.escape(err_ass or 'Assistant unavailable')}</code>", parse_mode=ParseMode.HTML)
+        ok_ass, err_ass = await ensure_assistant_in_chat(vc_cid)
+        if not ok_ass:
+            return await status.edit_text(f"❌ <code>{html.escape(err_ass or 'Assistant unavailable')}</code>", parse_mode=ParseMode.HTML)
 
-    answer_title = _short_title(details.get("title") or chosen.get("title") or "Unknown Song")
-    options = decoys + [answer_title]
-    random.shuffle(options)
-    correct_idx = options.index(answer_title)
-    round_id = uuid.uuid4().hex[:8]
+        answer_title = _short_title(details.get("title") or chosen.get("title") or "Unknown Song")
+        options = decoys + [answer_title]
+        random.shuffle(options)
+        correct_idx = options.index(answer_title)
+        round_id = uuid.uuid4().hex[:8]
 
-    try:
-        await stream(
-            _,
-            status,
-            uid,
-            details,
-            vc_cid,
-            "🎰 Mystery Roulette",
-            orig_cid,
-            video=False,
-            streamtype="youtube",
-            extra={
-                "mystery": True,
-                "dedication": "🎰 Mystery Song Roulette — Guess to win +25 XP!",
-                "insert_next": True,
-            },
+        try:
+            await stream(
+                _,
+                status,
+                uid,
+                details,
+                vc_cid,
+                "🎰 Mystery Roulette",
+                orig_cid,
+                video=False,
+                streamtype="youtube",
+                extra={
+                    "mystery": True,
+                    "dedication": "🎰 Mystery Song Roulette — Guess to win +25 XP!",
+                    "insert_next": True,
+                },
+            )
+        except Exception as exc:
+            err = str(exc) if type(exc).__name__ == "AssistantErr" else _["general_2"].format(type(exc).__name__)
+            return await status.edit_text(err, parse_mode=ParseMode.HTML)
+
+        with contextlib.suppress(Exception):
+            await status.delete()
+
+        q_len = len(db.get(vc_cid) or [])
+        hint_note = (
+            "🎧 ʟɪꜱᴛᴇɴ ᴛᴏ ᴛʜᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴀɴᴅ ɢᴜᴇꜱꜱ ᴛʜᴇ ꜱᴏɴɢ!"
+            if q_len <= 1
+            else "⏳ ǫᴜᴇᴜᴇᴅ ɴᴇxᴛ ᴀꜱ #1 — ɢᴜᴇꜱꜱ ᴡʜᴇɴ ɪᴛ ᴘʟᴀʏꜱ!"
         )
-    except Exception as exc:
-        err = str(exc) if type(exc).__name__ == "AssistantErr" else _["general_2"].format(type(exc).__name__)
-        return await status.edit_text(err, parse_mode=ParseMode.HTML)
+        prompt_msg = await app.send_message(
+            orig_cid,
+            f"🎰 <b>ᴍʏꜱᴛᴇʀʏ ꜱᴏɴɢ ʀᴏᴜʟᴇᴛᴛᴇ</b>\n\n"
+            f"{hint_note}\n"
+            f"• <b>ʀᴇᴡᴀʀᴅ :</b> <code>+25 xᴘ</code> ꜰᴏʀ ꜰɪʀꜱᴛ ᴄᴏʀʀᴇᴄᴛ ɢᴜᴇꜱꜱ!\n"
+            f"• <b>ᴛɪᴍᴇʀ :</b> <code>45s</code> · ᴛɪᴛʟᴇ ʜɪᴅᴅᴇɴ ɪɴ /queue &amp; ᴍɪɴɪ ᴀᴘᴘ.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_roulette_markup(vc_cid, round_id, options),
+        )
 
-    with contextlib.suppress(Exception):
-        await status.delete()
-
-    q_len = len(db.get(vc_cid) or [])
-    hint_note = (
-        "🎧 ʟɪꜱᴛᴇɴ ᴛᴏ ᴛʜᴇ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ ᴀɴᴅ ɢᴜᴇꜱꜱ ᴛʜᴇ ꜱᴏɴɢ!"
-        if q_len <= 1
-        else "⏳ ǫᴜᴇᴜᴇᴅ ɴᴇxᴛ ᴀꜱ #1 — ɢᴜᴇꜱꜱ ᴡʜᴇɴ ɪᴛ ᴘʟᴀʏꜱ!"
-    )
-    prompt_msg = await app.send_message(
-        orig_cid,
-        f"🎰 <b>ᴍʏꜱᴛᴇʀʏ ꜱᴏɴɢ ʀᴏᴜʟᴇᴛᴛᴇ</b>\n\n"
-        f"{hint_note}\n"
-        f"• <b>ʀᴇᴡᴀʀᴅ :</b> <code>+25 xᴘ</code> ꜰᴏʀ ꜰɪʀꜱᴛ ᴄᴏʀʀᴇᴄᴛ ɢᴜᴇꜱꜱ!\n"
-        f"• <b>ᴛɪᴍᴇʀ :</b> <code>45s</code> · ᴛɪᴛʟᴇ ʜɪᴅᴅᴇɴ ɪɴ /queue &amp; ᴍɪɴɪ ᴀᴘᴘ.",
-        parse_mode=ParseMode.HTML,
-        reply_markup=_roulette_markup(vc_cid, round_id, options),
-    )
-
-    if len(_ACTIVE_ROULETTE) > 256:
-        _ACTIVE_ROULETTE.clear()
-    roul_task = spawn_task(_auto_reveal_roulette(vc_cid, orig_cid, round_id), name=f"roul_{vc_cid}_{round_id}")
-    _ACTIVE_ROULETTE[vc_cid] = {
-        "round_id": round_id,
-        "vidid": vid,
-        "answer_title": answer_title,
-        "correct_idx": correct_idx,
-        "options": options,
-        "guessed_users": set(),
-        "msg": prompt_msg,
-        "created_at": time.time(),
-        "task": roul_task,
-    }
+        roul_task = spawn_task(_auto_reveal_roulette(vc_cid, orig_cid, round_id), name=f"roul_{vc_cid}_{round_id}")
+        _ACTIVE_ROULETTE[vc_cid] = {
+            "round_id": round_id,
+            "orig_cid": orig_cid,
+            "vidid": vid,
+            "answer_title": answer_title,
+            "correct_idx": correct_idx,
+            "options": options,
+            "guessed_users": set(),
+            "msg": prompt_msg,
+            "created_at": time.time(),
+            "task": roul_task,
+        }
+    finally:
+        if _ACTIVE_ROULETTE.get(vc_cid) is sentinel:
+            _ACTIVE_ROULETTE.pop(vc_cid, None)
 
 
 @app.on_callback_query(filters.regex(r"^roul(?:_rev)?\|") & ~BANNED_USERS)
@@ -216,7 +224,7 @@ async def cb_roulette(_, callback: CallbackQuery):
 
     st = _ACTIVE_ROULETTE.get(vc_cid)
     round_id = parts[2] if len(parts) > 2 else ""
-    if not st or st.get("round_id") != round_id:
+    if not st or st.get("round_id") != round_id or st.get("orig_cid") != callback.message.chat.id:
         return await callback.answer("⏰ ᴛʜɪꜱ ᴍʏꜱᴛᴇʀʏ ʀᴏᴜʟᴇᴛᴛᴇ ʀᴏᴜɴᴅ ᴀʟʀᴇᴀᴅʏ ᴇɴᴅᴇᴅ.", show_alert=True)
 
     uid = callback.from_user.id

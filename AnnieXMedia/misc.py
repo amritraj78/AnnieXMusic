@@ -22,7 +22,7 @@ def is_heroku():
         return True
     if any(os.getenv(k) for k in ("KOYEB_APP_NAME", "KOYEB_SERVICE_ID", "RENDER_SERVICE_ID", "RAILWAY_ENVIRONMENT")):
         return False
-    return "heroku" in socket.getfqdn()
+    return "heroku" in socket.gethostname().lower()
 
 
 def dbb():

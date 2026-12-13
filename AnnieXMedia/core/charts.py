@@ -18,6 +18,8 @@ arcade_profilesdb = mongodb.arcade_profiles
 
 _DEDUP_PLAY_TS: Dict[tuple[int, str], float] = {}
 _TRACK_LIKE_CACHE: Dict[tuple[int, str, int], float] = {}
+_ARCADE_CACHE: Dict[int, tuple[float, Dict[str, Any]]] = {}
+_ARCADE_CACHE_TTL = 15.0
 _TAG_STRIP_RE = re.compile(r"<[^>]+>")
 
 
@@ -54,8 +56,8 @@ async def record_track_play_stats(chat_id: int, track: Optional[Dict[str, Any]])
     dur_sec = max(0, min(int(track.get("seconds") or 0), 3600))
     now_int = int(now)
 
-    with contextlib.suppress(Exception):
-        await group_chartsdb.update_one(
+    tasks = [
+        group_chartsdb.update_one(
             {"chat_id": int(chat_id), "vidid": vid},
             {
                 "$inc": {"plays": 1},
@@ -69,14 +71,15 @@ async def record_track_play_stats(chat_id: int, track: Optional[Dict[str, Any]])
             },
             upsert=True,
         )
+    ]
 
     uid = 0
     with contextlib.suppress(TypeError, ValueError):
         uid = int(track.get("user_id") or 0)
     if uid > 0:
         uname = _clean_plain_name(str(track.get("by") or ""), fallback=f"User {uid}")
-        with contextlib.suppress(Exception):
-            await user_statsdb.update_one(
+        tasks.append(
+            user_statsdb.update_one(
                 {"chat_id": int(chat_id), "user_id": uid},
                 {
                     "$inc": {"tracks_played": 1, "listen_sec": dur_sec or 180},
@@ -84,6 +87,8 @@ async def record_track_play_stats(chat_id: int, track: Optional[Dict[str, Any]])
                 },
                 upsert=True,
             )
+        )
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def schedule_record_play(chat_id: int, track: Optional[Dict[str, Any]]) -> None:
@@ -104,29 +109,35 @@ async def toggle_track_vibe(chat_id: int, track: Optional[Dict[str, Any]], user_
     uid = int(user_id)
     now_int = int(time.time())
 
-    doc = await group_chartsdb.find_one({"chat_id": int(chat_id), "vidid": vid})
-    liked_by = list((doc or {}).get("liked_by") or []) if isinstance(doc, dict) else []
-    if uid in liked_by:
+    flt = {"chat_id": int(chat_id), "vidid": vid}
+    res_pull = await group_chartsdb.update_one(
+        {**flt, "liked_by": uid},
+        {"$pull": {"liked_by": uid}, "$inc": {"likes": -1}},
+    )
+    if getattr(res_pull, "modified_count", 0) > 0:
         liked = False
-        await group_chartsdb.update_one(
-            {"chat_id": int(chat_id), "vidid": vid},
-            {"$pull": {"liked_by": uid}, "$inc": {"likes": -1}},
-        )
-        new_likes = max(0, int((doc or {}).get("likes") or len(liked_by)) - 1)
     else:
-        liked = True
         await group_chartsdb.update_one(
-            {"chat_id": int(chat_id), "vidid": vid},
+            flt,
+            {"$setOnInsert": {"plays": 1, "likes": 0, "liked_by": [], "title": title, "dur": dur}},
+            upsert=True,
+        )
+        await group_chartsdb.update_one(
+            {**flt, "liked_by": {"$ne": uid}},
             {
                 "$addToSet": {"liked_by": uid},
                 "$inc": {"likes": 1},
                 "$set": {"title": title, "dur": dur, "last_played_at": now_int},
-                "$setOnInsert": {"plays": 1},
             },
-            upsert=True,
         )
-        new_likes = max(1, int((doc or {}).get("likes") or len(liked_by)) + 1)
+        liked = True
 
+    doc = await group_chartsdb.find_one(flt)
+    raw_likes = (doc or {}).get("likes")
+    liked_by = (doc or {}).get("liked_by") or []
+    new_likes = max(0, int(raw_likes if raw_likes is not None else len(liked_by)))
+    if new_likes == 0 and liked:
+        new_likes = 1
     plays = int((doc or {}).get("plays") or 1)
     return {"liked": liked, "likes": new_likes, "plays": plays, "title": title}
 
@@ -144,34 +155,41 @@ async def get_group_top_tracks(chat_id: int, limit: int = 10) -> List[Dict[str, 
 
 async def get_wrapped_summary(chat_id: int, user_id: int) -> Dict[str, Any]:
     """Build Group & User Music Wrapped summary alongside Arcade XP/streak."""
-    top_tracks = await get_group_top_tracks(chat_id, limit=5)
-    total_plays = sum(int(d.get("plays") or 0) for d in top_tracks)
-    total_likes = sum(int(d.get("likes") or 0) for d in top_tracks)
-
-    group_tracks = 0
-    group_sec = 0
-    top_dj: Optional[Dict[str, Any]] = None
-    user_doc: Optional[Dict[str, Any]] = None
-    with contextlib.suppress(Exception):
-        # Gather full group chart count cleanly
-        all_charts = group_chartsdb.find({"chat_id": int(chat_id)}, projection={"plays": 1, "likes": 1}).limit(500)
+    async def _scan_charts():
         gp, gl = 0, 0
-        async for ch in all_charts:
-            gp += int(ch.get("plays") or 0)
-            gl += int(ch.get("likes") or 0)
-        total_plays = max(total_plays, gp)
-        total_likes = max(total_likes, gl)
+        with contextlib.suppress(Exception):
+            cur = group_chartsdb.find({"chat_id": int(chat_id)}, projection={"plays": 1, "likes": 1}).limit(500)
+            async for ch in cur:
+                gp += int(ch.get("plays") or 0)
+                gl += int(ch.get("likes") or 0)
+        return gp, gl
 
-        djs = user_statsdb.find({"chat_id": int(chat_id)}).sort([("tracks_played", -1)]).limit(100)
-        async for u in djs:
-            group_tracks += int(u.get("tracks_played") or 0)
-            group_sec += int(u.get("listen_sec") or 0)
-            if top_dj is None:
-                top_dj = u
-            if user_id and int(u.get("user_id") or 0) == int(user_id):
-                user_doc = u
+    async def _scan_djs():
+        g_tracks, g_sec = 0, 0
+        t_dj: Optional[Dict[str, Any]] = None
+        u_doc: Optional[Dict[str, Any]] = None
+        with contextlib.suppress(Exception):
+            cur = user_statsdb.find({"chat_id": int(chat_id)}).sort([("tracks_played", -1)]).limit(100)
+            async for u in cur:
+                g_tracks += int(u.get("tracks_played") or 0)
+                g_sec += int(u.get("listen_sec") or 0)
+                if t_dj is None:
+                    t_dj = u
+                if user_id and int(u.get("user_id") or 0) == int(user_id):
+                    u_doc = u
+        return g_tracks, g_sec, t_dj, u_doc
 
-    arc = await get_arcade_profile(user_id) if user_id else {"xp": 0, "level": 1, "streak_days": 0, "games_played": 0, "quiz_wins": 0}
+    async def _default_arc():
+        return {"xp": 0, "level": 1, "streak_days": 0, "games_played": 0, "quiz_wins": 0}
+
+    top_tracks, (gp, gl), (group_tracks, group_sec, top_dj, user_doc), arc = await asyncio.gather(
+        get_group_top_tracks(chat_id, limit=5),
+        _scan_charts(),
+        _scan_djs(),
+        get_arcade_profile(user_id) if user_id else _default_arc(),
+    )
+    total_plays = max(sum(int(d.get("plays") or 0) for d in top_tracks), gp)
+    total_likes = max(sum(int(d.get("likes") or 0) for d in top_tracks), gl)
     return {
         "top_tracks": top_tracks,
         "group_plays": max(total_plays, group_tracks),
@@ -199,11 +217,16 @@ def _xp_to_level(xp: int) -> int:
 async def get_arcade_profile(user_id: int) -> Dict[str, Any]:
     if not user_id:
         return {"xp": 0, "level": 1, "streak_days": 0, "games_played": 0, "quiz_wins": 0}
+    uid = int(user_id)
+    now_m = time.monotonic()
+    cached = _ARCADE_CACHE.get(uid)
+    if cached and (now_m - cached[0]) < _ARCADE_CACHE_TTL:
+        return dict(cached[1])
     doc = None
     with contextlib.suppress(Exception):
-        doc = await arcade_profilesdb.find_one({"user_id": int(user_id)})
+        doc = await arcade_profilesdb.find_one({"user_id": uid})
     xp = int((doc or {}).get("xp") or 0)
-    return {
+    res = {
         "xp": xp,
         "level": _xp_to_level(xp),
         "title": rare_title_for_xp(xp),
@@ -212,6 +235,10 @@ async def get_arcade_profile(user_id: int) -> Dict[str, Any]:
         "quiz_wins": int((doc or {}).get("quiz_wins") or 0),
         "last_play_day": str((doc or {}).get("last_play_day") or ""),
     }
+    if len(_ARCADE_CACHE) > 2048:
+        _ARCADE_CACHE.clear()
+    _ARCADE_CACHE[uid] = (now_m, dict(res))
+    return res
 
 
 async def update_arcade_profile(
@@ -250,6 +277,7 @@ async def update_arcade_profile(
     prev_xp = int((doc or {}).get("xp") or 0)
     new_xp = prev_xp + xp_gained
 
+    _ARCADE_CACHE.pop(int(user_id), None)
     with contextlib.suppress(Exception):
         await arcade_profilesdb.update_one(
             {"user_id": int(user_id)},
@@ -259,10 +287,13 @@ async def update_arcade_profile(
                     "last_game": str(game)[:24],
                     "last_play_day": today,
                     "streak_days": next_streak,
-                    "xp": new_xp,
                     "updated_at": int(now.timestamp()),
                 },
-                "$inc": {"games_played": 1, "quiz_wins": 1 if quiz_win else 0},
+                "$inc": {
+                    "xp": xp_gained,
+                    "games_played": 1,
+                    "quiz_wins": 1 if quiz_win else 0,
+                },
             },
             upsert=True,
         )

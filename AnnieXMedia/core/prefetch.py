@@ -170,6 +170,10 @@ async def _prefetch_worker(chat_id: int, vidid: str, item: Dict[str, Any]) -> No
                             and entry.get("vidid") == vidid
                             and str(entry.get("streamtype") or "audio") == stream_mode
                         ):
+                            old_file = entry.get("file")
+                            if old_file and old_file != local and old_file in config.autoclean:
+                                with contextlib.suppress(ValueError):
+                                    config.autoclean.remove(old_file)
                             entry["prefetched_file"] = local
                             entry["file"] = local
                             if local not in config.autoclean:

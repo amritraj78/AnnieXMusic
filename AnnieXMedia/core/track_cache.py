@@ -219,8 +219,20 @@ async def download_from_tg_cache(vidid: str, is_video: bool = False, title: str 
         stats["misses"] += 1
         return None
 
+    allowed_exts = ("mp4", "mkv", "webm") if is_video else ("mp3", "m4a", "webm", "ogg", "opus", "mp4", "mkv")
+    default_ext = "mp4" if is_video else "webm"
+    ext = sanitize_ext(doc.get("ext") or default_ext, allowed=allowed_exts, default=default_ext)
+    suffix = ".v" if is_video else ""
+    safe_target = safe_path_under(DOWNLOAD_DIR, f"{vid}{suffix}.{ext}")
+    if safe_target is None:
+        stats["misses"] += 1
+        return None
+    final_path = str(safe_target)
+    part_path = f"{final_path}.tgpart"
+
     key = _cache_key(vid, is_video)
     existing_fut: Optional[asyncio.Future] = None
+    fut: Optional[asyncio.Future] = None
     async with _inflight_lock:
         if key in _tg_inflight:
             existing_fut = _tg_inflight[key]
@@ -237,15 +249,6 @@ async def download_from_tg_cache(vidid: str, is_video: bool = False, title: str 
             return None
 
     result_path: Optional[str] = None
-    allowed_exts = ("mp4", "mkv", "webm") if is_video else ("mp3", "m4a", "webm", "ogg", "opus", "mp4", "mkv")
-    default_ext = "mp4" if is_video else "webm"
-    ext = sanitize_ext(doc.get("ext") or default_ext, allowed=allowed_exts, default=default_ext)
-    suffix = ".v" if is_video else ""
-    safe_target = safe_path_under(DOWNLOAD_DIR, f"{vid}{suffix}.{ext}")
-    if safe_target is None:
-        return None
-    final_path = str(safe_target)
-    part_path = f"{final_path}.tgpart"
     try:
         await asyncio.to_thread(os.makedirs, DOWNLOAD_DIR, exist_ok=True)
         dl = await asyncio.wait_for(
@@ -271,7 +274,7 @@ async def download_from_tg_cache(vidid: str, is_video: bool = False, title: str 
         with contextlib.suppress(OSError):
             if os.path.isfile(part_path):
                 await asyncio.to_thread(os.remove, part_path)
-        if not fut.done():
+        if fut is not None and not fut.done():
             fut.set_result(result_path)
         async with _inflight_lock:
             _tg_inflight.pop(key, None)
@@ -441,6 +444,23 @@ async def offload_downloads_to_tg_and_mongo(
     if not candidates or not config.LOGGER_ID:
         return summary
 
+    # Batch check MongoDB cache status in a single $in query
+    batch_vids = list({vid for _fp, vid, _v in candidates})
+    existing_keys: set[str] = set()
+    for fpath, vid, is_video in candidates:
+        k = _cache_key(vid, is_video)
+        if k in _mem_cache:
+            existing_keys.add(k)
+    missing_vids = [v for v in batch_vids if _cache_key(v, False) not in existing_keys or _cache_key(v, True) not in existing_keys]
+    if missing_vids:
+        with contextlib.suppress(Exception):
+            cur = track_cachedb.find({"vidid": {"$in": missing_vids}}, projection={"vidid": 1, "mode": 1})
+            async for doc in cur:
+                v = str(doc.get("vidid") or "")
+                is_v = str(doc.get("mode") or "") == "video"
+                if v:
+                    existing_keys.add(_cache_key(v, is_v))
+
     deadline = time.monotonic() + max(5.0, float(deadline_sec))
     attempted = 0
     for fpath, vid, is_video in candidates:
@@ -450,7 +470,7 @@ async def offload_downloads_to_tg_and_mongo(
         if key in _uploading_keys:
             summary["skipped"] += 1
             continue
-        if await get_cached_track(vid, is_video=is_video):
+        if key in existing_keys or await get_cached_track(vid, is_video=is_video):
             summary["already_cached"] += 1
             continue
         _uploading_keys.add(key)
@@ -486,6 +506,10 @@ async def resolve_missing_local_file(entry: Optional[Dict[str, Any]], queued: st
         except Exception:
             path = None
     if path:
+        old_file = entry.get("file")
+        if old_file and old_file != path and old_file in config.autoclean:
+            with contextlib.suppress(ValueError):
+                config.autoclean.remove(old_file)
         entry["file"] = path
         if not str(path).startswith(("http://", "https://")) and path not in config.autoclean:
             config.autoclean.append(path)
@@ -525,6 +549,17 @@ def schedule_cache_upload(
     except RuntimeError:
         _uploading_keys.discard(key)
         unpin_path(file_path)
+
+
+async def cancel_bg_tasks(timeout: float = 3.0) -> None:
+    """Cancel any pending Telegram upload tasks cleanly during shutdown."""
+    pending = [t for t in list(_bg_tasks) if not t.done()]
+    for t in pending:
+        t.cancel()
+    if pending:
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), timeout=timeout)
+    _bg_tasks.clear()
 
 
 async def prune_stale_mongo_cache(max_age_days: int = 30, batch_limit: int = 500) -> int:

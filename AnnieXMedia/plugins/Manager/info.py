@@ -70,9 +70,11 @@ async def _send_whois(message: Message, _retried: bool = False):
             "🔍 <b>ɢᴀᴛʜᴇʀɪɴɢ ᴜsᴇʀ ɪɴғᴏ...</b>",
             parse_mode=enums.ParseMode.HTML,
         )
-        await asyncio.sleep(0.5)
 
-        chat_user = await app.get_chat(user.id)
+        try:
+            chat_user = await app.get_chat(user.id)
+        except Exception:
+            chat_user = None
 
         name = html.escape(get_full_name(user))
         username = f"@{html.escape(user.username)}" if user.username else "ɴ/ᴀ"
@@ -101,19 +103,32 @@ async def _send_whois(message: Message, _retried: bool = False):
             f"➣ <b>ʙɪᴏ:</b> <code>{bio}</code>"
         )
 
-        profile_url = f"https://t.me/{user.username}" if user.username else f"tg://user?id={user.id}"
-        buttons = InlineKeyboardMarkup([[
-            InlineKeyboardButton("👤 ᴠɪᴇᴡ ᴘʀᴏғɪʟᴇ", url=profile_url),
-            InlineKeyboardButton("📞 ᴘʜᴏɴᴇ", url="tg://settings")
-        ]])
+        if user.username:
+            buttons = InlineKeyboardMarkup([[
+                InlineKeyboardButton("👤 ᴠɪᴇᴡ ᴘʀᴏғɪʟᴇ", url=f"https://t.me/{user.username}"),
+            ]])
+        else:
+            buttons = InlineKeyboardMarkup([[
+                InlineKeyboardButton("👤 ᴠɪᴇᴡ ᴘʀᴏғɪʟᴇ", url=f"tg://openmessage?user_id={user.id}"),
+            ]])
 
-        await app.edit_message_text(
-            chat_id=message.chat.id,
-            message_id=loading.id,
-            text=text,
-            parse_mode=enums.ParseMode.HTML,
-            reply_markup=buttons
-        )
+        try:
+            await app.edit_message_text(
+                chat_id=message.chat.id,
+                message_id=loading.id,
+                text=text,
+                parse_mode=enums.ParseMode.HTML,
+                reply_markup=buttons,
+            )
+        except RPCError as btn_err:
+            if "BUTTON_" not in str(btn_err).upper():
+                raise
+            await app.edit_message_text(
+                chat_id=message.chat.id,
+                message_id=loading.id,
+                text=text,
+                parse_mode=enums.ParseMode.HTML,
+            )
 
     except PeerIdInvalid:
         await _send_or_edit("🥀 ɪ ᴄᴏᴜʟᴅɴ'ᴛ ꜰɪɴᴅ ᴛʜᴀᴛ ᴜsᴇʀ.")
@@ -133,7 +148,7 @@ async def _send_whois(message: Message, _retried: bool = False):
         await _send_or_edit(f"🥀 ᴇʀʀᴏʀ:\n<code>{html.escape(str(e))}</code>")
 
 
-@app.on_message(filters.command(["info", "userinfo", "whois"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["info", "userinfo", "whois"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def whois_handler(_, message: Message):
     return await _send_whois(message, _retried=False)

@@ -82,30 +82,40 @@ async def join_watcher(_, message: Message):
             return
 
         chat = message.chat
-        try:
-            await add_served_chat(chat.id)
-        except Exception:
-            pass
-        try:
-            invite_link = await app.export_chat_invite_link(chat.id)
-        except Exception:
-            invite_link = None
+
+        async def _safe_add():
+            try:
+                await add_served_chat(chat.id)
+            except Exception:
+                pass
+
+        async def _safe_invite():
+            try:
+                return await app.export_chat_invite_link(chat.id)
+            except Exception:
+                return None
+
+        async def _safe_count():
+            try:
+                return await app.get_chat_members_count(chat.id)
+            except errors.FloodWait as fw:
+                await asyncio.sleep(min(int(fw.value), 60) + 1)
+                try:
+                    return await app.get_chat_members_count(chat.id)
+                except Exception:
+                    return "?"
+            except Exception:
+                return "?"
+
+        _, invite_link, member_count = await asyncio.gather(
+            _safe_add(),
+            _safe_invite(),
+            _safe_count(),
+        )
 
         for member in message.new_chat_members:
             if member.id != BOT_ID:
                 continue
-
-            member_count = "?"
-            try:
-                member_count = await app.get_chat_members_count(chat.id)
-            except errors.FloodWait as fw:
-                await asyncio.sleep(min(int(fw.value), 60) + 1)
-                try:
-                    member_count = await app.get_chat_members_count(chat.id)
-                except Exception:
-                    member_count = "?"
-            except Exception:
-                pass
 
             safe_title = html.escape((chat.title or "Unknown")[:150])
             chat_user = f"@{html.escape(chat.username)}" if chat.username else "Private"

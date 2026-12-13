@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import html
 import os
+import re
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -145,13 +146,16 @@ async def sync_chat_video_quality(chat_id: int, orig_chat_id: Optional[int] = No
     return mode
 
 
+_TIME_STR_RE = re.compile(r"^\d{1,3}(?::\d{2}){1,3}$")
+
+
 async def sync_chat_audio_flags(chat_id: int, orig_chat_id: Optional[int] = None) -> dict[str, bool]:
     """Load persisted autolevel (dynaudnorm) and autotrim flags for FFmpeg filter chain."""
-    al = await is_autolevel(chat_id)
-    tr = await is_autotrim(chat_id)
+    al, tr = await asyncio.gather(is_autolevel(chat_id), is_autotrim(chat_id))
     if orig_chat_id and orig_chat_id != chat_id:
-        al = al and await is_autolevel(orig_chat_id)
-        tr = tr and await is_autotrim(orig_chat_id)
+        al2, tr2 = await asyncio.gather(is_autolevel(orig_chat_id), is_autotrim(orig_chat_id))
+        al = al and al2
+        tr = tr and tr2
     if len(chat_audio_flags) > 2048:
         chat_audio_flags.clear()
     flags = {"autolevel": bool(al), "trim": bool(tr)}
@@ -639,7 +643,8 @@ class Call:
         else:
             with contextlib.suppress(Exception):
                 await app.send_message(notify_chat_id, text=err_text)
-        return await self._abort_failed_track(client, chat_id)
+        client_for_retry = None if is_permanent_auth_error(exc) else client
+        return await self._abort_failed_track(client_for_retry, chat_id)
 
     @capture_internal_err
     async def pause_stream(self, chat_id: int) -> None:
@@ -648,6 +653,8 @@ class Call:
             if assistant is None:
                 return
             await assistant.pause(chat_id)
+            if db.get(chat_id) and isinstance(db[chat_id][0], dict):
+                db[chat_id][0]["_paused_at"] = time.time()
             with contextlib.suppress(Exception):
                 from AnnieXMedia.core.party_sync import schedule_mirror_event
 
@@ -660,6 +667,12 @@ class Call:
             if assistant is None:
                 return
             await assistant.resume(chat_id)
+            if db.get(chat_id) and isinstance(db[chat_id][0], dict):
+                paused_at = float(db[chat_id][0].pop("_paused_at", 0.0) or 0.0)
+                if paused_at > 0 and db[chat_id][0].get("played_started_at"):
+                    db[chat_id][0]["played_started_at"] += max(0.0, time.time() - paused_at)
+                elif not db[chat_id][0].get("played_started_at"):
+                    db[chat_id][0]["played_started_at"] = time.time()
             with contextlib.suppress(Exception):
                 from AnnieXMedia.core.party_sync import schedule_mirror_event
 
@@ -758,7 +771,7 @@ class Call:
     async def seek_stream(self, chat_id: int, file_path: str, to_seek: str, duration: str, mode: str) -> None:
         to_s = str(to_seek).strip()
         dur_s = str(duration).strip()
-        if not to_s or to_s.startswith("-") or not dur_s or dur_s.startswith("-"):
+        if not _TIME_STR_RE.match(to_s) or not _TIME_STR_RE.match(dur_s):
             raise AssistantErr("Invalid seek bounds.")
         async with self._lock_for(chat_id):
             assistant = await group_assistant(self, chat_id)
@@ -785,24 +798,32 @@ class Call:
         if len(chat_video_quality) > 2048:
             chat_video_quality.clear()
         chat_video_quality[chat_id] = clean
-        playing = db.get(chat_id) or []
-        if playing and isinstance(playing[0], dict) and str(playing[0].get("streamtype") or "") == "video":
-            async with self._lock_for(chat_id):
-                assistant = await group_assistant(self, chat_id)
-                if assistant is not None:
-                    track = playing[0]
-                    src, direct, _is_live = await resolve_track_source(track, is_video=True, prefer_download=True)
-                    if src:
-                        if direct and "vid_" in str(track.get("file") or ""):
-                            track["file"] = src
-                        is_playing_now = await is_music_playing(chat_id)
-                        elapsed = get_track_elapsed_seconds(track, is_playing=is_playing_now)
-                        dur_sec = max(0, int(track.get("seconds") or 0))
-                        base_p = f"-ss {seconds_to_min(elapsed)}" if (2 < elapsed < max(dur_sec - 4, 0)) else None
-                        stream = dynamic_media_stream(path=src, video=True, ffmpeg_params=base_p, chat_id=chat_id)
-                        self._mark_transition(chat_id)
-                        await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
-                        self._mark_transition(chat_id)
+        async with self._lock_for(chat_id):
+            playing = db.get(chat_id) or []
+            if not (playing and isinstance(playing[0], dict) and str(playing[0].get("streamtype") or "") == "video"):
+                return clean
+            assistant = await group_assistant(self, chat_id)
+            if assistant is not None:
+                track = playing[0]
+                old_file = str(track.get("file") or "")
+                src, direct, _is_live = await resolve_track_source(track, is_video=True, prefer_download=True)
+                if src and db.get(chat_id) and db[chat_id][0] is track:
+                    if direct and "vid_" in old_file:
+                        if old_file in config.autoclean:
+                            with contextlib.suppress(ValueError):
+                                config.autoclean.remove(old_file)
+                        track["file"] = src
+                        if not str(src).startswith(("http://", "https://")) and src not in config.autoclean:
+                            config.autoclean.append(src)
+                    is_playing_now = await is_music_playing(chat_id)
+                    elapsed = get_track_elapsed_seconds(track, is_playing=is_playing_now)
+                    dur_sec = max(0, int(track.get("seconds") or 0))
+                    base_p = f"-ss {seconds_to_min(elapsed)}" if (2 < elapsed < max(dur_sec - 4, 0)) else None
+                    stream = dynamic_media_stream(path=src, video=True, ffmpeg_params=base_p, chat_id=chat_id)
+                    self._mark_transition(chat_id)
+                    await asyncio.wait_for(assistant.play(chat_id, stream), timeout=45.0)
+                    self._mark_transition(chat_id)
+                    track["played_started_at"] = time.time()
         return clean
 
     @capture_internal_err
@@ -859,6 +880,7 @@ class Call:
                 n, live_link = await YouTube.video(vidid, True)
                 if n == 0 or not live_link:
                     chat_audio_fx[chat_id] = prev_cfg
+                    chat_audio_flags[chat_id] = prev_flags
                     raise AssistantErr("Could not reload live stream for audio settings.")
                 file_path = live_link
             elif "vid_" in file_path and is_valid_vidid(vidid):
@@ -867,10 +889,16 @@ class Call:
                 )
                 if not dl_path:
                     chat_audio_fx[chat_id] = prev_cfg
+                    chat_audio_flags[chat_id] = prev_flags
                     raise AssistantErr("Could not reload stream for audio settings.")
                 file_path = dl_path
                 if not str(dl_path).startswith(("http://", "https://")):
+                    if track.get("file") in config.autoclean:
+                        with contextlib.suppress(ValueError):
+                            config.autoclean.remove(track.get("file"))
                     track["file"] = dl_path
+                    if dl_path not in config.autoclean:
+                        config.autoclean.append(dl_path)
             elif "index_" in file_path:
                 file_path = vidid
 
@@ -878,6 +906,12 @@ class Call:
                 return {"fx": new_fx, "volume": new_vol, "speed": new_spd, **cur_flags}
 
             played = max(0, int(track.get("played") or 0))
+            prev_track_snap = {
+                "dur": track.get("dur"),
+                "seconds": track.get("seconds"),
+                "speed_path": track.get("speed_path"),
+                "speed": track.get("speed"),
+            }
             if track.get("speed_path") and abs(float(track.get("speed") or 1.0) - 1.0) >= 0.01:
                 played = max(0, int(played * float(track.get("speed") or 1.0)))
                 if track.get("old_dur"):
@@ -906,6 +940,8 @@ class Call:
             except Exception:
                 chat_audio_fx[chat_id] = prev_cfg
                 chat_audio_flags[chat_id] = prev_flags
+                for k, v in prev_track_snap.items():
+                    track[k] = v
                 raise
             self._mark_transition(chat_id)
             track["speed"] = new_spd
@@ -1009,6 +1045,8 @@ class Call:
                     "speed_path": out,
                     "speed": spd,
                 })
+                if out not in config.autoclean:
+                    config.autoclean.append(out)
             else:
                 raise AssistantErr("Stream mismatch during speedup.")
 
@@ -1123,9 +1161,17 @@ class Call:
     @capture_internal_err
     async def play(self, client, chat_id: int) -> None:
         async with self._lock_for(chat_id):
-            await self._play_unlocked(client, chat_id)
+            card_job = await self._play_unlocked(client, chat_id)
+        if card_job is not None:
+            orig_cid, track_ref, lang_map, bot_u = card_job
+            await send_now_playing_card(
+                orig_cid,
+                track_ref,
+                lang_map,
+                bot_username=bot_u,
+            )
 
-    async def _play_unlocked(self, client, chat_id: int) -> None:
+    async def _play_unlocked(self, client, chat_id: int):
         if client is None:
             client = await group_assistant(self, chat_id)
         if client is None:
@@ -1213,8 +1259,12 @@ class Call:
                 check[0]["speed"] = 1.0
 
             video = str(streamtype) == "video"
-            await sync_chat_video_quality(chat_id, original_chat_id)
-            await sync_chat_audio_flags(chat_id, original_chat_id)
+            language, _, _ = await asyncio.gather(
+                get_lang(chat_id),
+                sync_chat_video_quality(chat_id, original_chat_id),
+                sync_chat_audio_flags(chat_id, original_chat_id),
+            )
+            _ = get_string(language)
 
             mystic = None
             if "vid_" in queued:
@@ -1249,6 +1299,10 @@ class Call:
                 )
 
             if direct and "vid_" in str(queued) and chat_id in db and db[chat_id]:
+                old_q = db[chat_id][0].get("file")
+                if old_q and old_q != src and old_q in config.autoclean:
+                    with contextlib.suppress(ValueError):
+                        config.autoclean.remove(old_q)
                 db[chat_id][0]["file"] = src
                 if not str(src).startswith(("http://", "https://")) and src not in config.autoclean:
                     config.autoclean.append(src)
@@ -1256,14 +1310,10 @@ class Call:
                 with contextlib.suppress(Exception):
                     await mystic.delete()
 
+            card_job = None
             if chat_id in db and db[chat_id]:
                 db[chat_id][0]["_vc_chat_id"] = chat_id
-                await send_now_playing_card(
-                    original_chat_id,
-                    db[chat_id][0],
-                    _,
-                    bot_username=self._bot_username(),
-                )
+                card_job = (original_chat_id, db[chat_id][0], _, self._bot_username())
                 with contextlib.suppress(Exception):
                     from AnnieXMedia.core.party_sync import maybe_queue_autodj_bump, schedule_mirror_event
 
@@ -1280,27 +1330,29 @@ class Call:
             if chat_id in db and len(db[chat_id]) >= 2:
                 with contextlib.suppress(Exception):
                     schedule_prefetch_next(chat_id)
-
+            return card_job
 
     async def start(self) -> None:
         LOGGER(__name__).info("Starting PyTgCalls Clients...")
         self._ensure_clients()
-        for idx, client in enumerate((self.one, self.two, self.three, self.four, self.five), 1):
-            if client:
-                try:
-                    await client.start()
-                except Exception as exc:
-                    LOGGER(__name__).error(
-                        f"Failed to start PyTgCalls client {idx}: {_format_call_error(exc)}"
-                    )
+        clients = [(idx, c) for idx, c in enumerate((self.one, self.two, self.three, self.four, self.five), 1) if c]
+
+        async def _start_one(idx: int, c) -> None:
+            try:
+                await c.start()
+            except Exception as exc:
+                LOGGER(__name__).error(f"Failed to start PyTgCalls client {idx}: {_format_call_error(exc)}")
+
+        await asyncio.gather(*(_start_one(idx, c) for idx, c in clients))
 
     async def stop(self) -> None:
-        for client in (self.one, self.two, self.three, self.four, self.five):
-            if client:
-                try:
-                    await client.stop()
-                except Exception:
-                    pass
+        clients = [c for c in (self.one, self.two, self.three, self.four, self.five) if c]
+
+        async def _stop_one(c) -> None:
+            with contextlib.suppress(Exception):
+                await c.stop()
+
+        await asyncio.gather(*(_stop_one(c) for c in clients))
         self.active_calls.clear()
 
     @capture_internal_err

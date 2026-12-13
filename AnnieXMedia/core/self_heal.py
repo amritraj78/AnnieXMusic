@@ -430,8 +430,11 @@ async def _auto_resolve_error(exc: BaseException, source: str, chat_id: Optional
                     health_state["db_ok"] = False
             return
 
-        # 5. External HTTP pool errors (aiohttp/API) -> reset pooled HTTP session without restarting TG
-        if isinstance(exc, aiohttp.ClientError) or any(tok in src_low for tok in ("http", "lrclib", "carbon", "api:", "saavn", "audius")):
+        # 5. External HTTP transport errors -> reset pooled HTTP session without tearing down on app API handler errors
+        if isinstance(exc, (aiohttp.ClientError, asyncio.TimeoutError)) and (
+            isinstance(exc, aiohttp.ClientError)
+            or any(tok in src_low for tok in ("http", "lrclib", "carbon", "saavn", "audius", "youtube", "downloader"))
+        ):
             if _should_attempt_error_heal("http_pool_reset", cooldown=30.0):
                 with contextlib.suppress(Exception):
                     await close_http_session()
@@ -654,11 +657,42 @@ async def acquire_instance_lease(max_wait_sec: float = _LEASE_WAIT_SEC) -> None:
         "handover_to": "",
         "handover_at": 0.0,
     }
+    stale_cutoff = claim["updated_at"] - _LEASE_TTL_SEC
     with contextlib.suppress(Exception):
-        await asyncio.wait_for(
-            col.update_one({"_id": _LEASE_DOC_ID}, {"$set": claim}, upsert=True),
+        res = await asyncio.wait_for(
+            col.update_one(
+                {
+                    "_id": _LEASE_DOC_ID,
+                    "$or": [
+                        {"owner": _INSTANCE_ID},
+                        {"owner": {"$in": ["", None]}},
+                        {"updated_at": {"$lte": stale_cutoff}},
+                    ],
+                },
+                {"$set": claim},
+            ),
             timeout=4.0,
         )
+        if getattr(res, "matched_count", 0) == 0:
+            try:
+                await asyncio.wait_for(col.insert_one({"_id": _LEASE_DOC_ID, **claim}), timeout=4.0)
+            except Exception:
+                # Re-try conditional takeover once if concurrent boot lost insert race on stale record
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(
+                        col.update_one(
+                            {
+                                "_id": _LEASE_DOC_ID,
+                                "$or": [
+                                    {"owner": _INSTANCE_ID},
+                                    {"owner": {"$in": ["", None]}},
+                                    {"updated_at": {"$lte": time.time() - _LEASE_TTL_SEC}},
+                                ],
+                            },
+                            {"$set": claim},
+                        ),
+                        timeout=4.0,
+                    )
 
 
 async def renew_instance_lease() -> bool:
@@ -1301,6 +1335,18 @@ def _trim_all_runtime_caches(
         if isinstance(cfg_d, dict):
             trimmed += _trim_dict_to(cfg_d, 512 if aggressive else lim)
 
+    if isinstance(getattr(config, "autoclean", None), list) and len(config.autoclean) > 128:
+        kept_ac = [
+            p for p in config.autoclean
+            if p and not str(p).startswith(("vid_", "live_", "index_")) and (str(p).startswith(("http://", "https://")) or os.path.exists(str(p)))
+        ]
+        if len(kept_ac) > 256:
+            kept_ac = kept_ac[-256:]
+        removed_ac = len(config.autoclean) - len(kept_ac)
+        if removed_ac > 0:
+            config.autoclean[:] = kept_ac
+            trimmed += removed_ac
+
     with contextlib.suppress(Exception):
         from AnnieXMedia.plugins.admins.callback import checker, voter
 
@@ -1500,10 +1546,14 @@ async def format_storage_report(
         from AnnieXMedia.core.track_cache import get_last_cache_error, stats as tc_stats, track_cachedb
         from AnnieXMedia.core.mongo import mongodb, read_mongo_storage_stats
 
-        mongo_st = await read_mongo_storage_stats()
-        cached_tracks = int(await track_cachedb.count_documents({}))
-        backup_docs = int(await mongodb.storage_backups.count_documents({}))
-        latest = await mongodb.storage_backups.find_one({}, sort=[("created_at", -1)])
+        mongo_st, raw_ct, raw_bk, latest = await asyncio.gather(
+            read_mongo_storage_stats(),
+            track_cachedb.count_documents({}),
+            mongodb.storage_backups.count_documents({}),
+            mongodb.storage_backups.find_one({}, sort=[("created_at", -1)]),
+        )
+        cached_tracks = int(raw_ct or 0)
+        backup_docs = int(raw_bk or 0)
         if latest:
             last_backup_at = int(latest.get("created_at") or 0)
             last_zip = str(latest.get("zip_name") or "archive.zip")
@@ -2136,18 +2186,24 @@ async def _keep_alive_loop() -> None:
     local_url = f"http://127.0.0.1:{port}/health"
     public_url = f"{config.WEBAPP_URL}/health" if str(config.WEBAPP_URL).startswith("https://") else ""
 
+    local_failures = 0
     while _running:
         await asyncio.sleep(interval)
         try:
             session = await get_http_session()
             async with session.get(local_url, timeout=aiohttp.ClientTimeout(total=8)) as resp:
                 ok_local = resp.status == 200
-            if not ok_local:
-                from AnnieXMedia.core import server
+            if ok_local:
+                local_failures = 0
+            else:
+                local_failures += 1
+                if local_failures >= 2:
+                    from AnnieXMedia.core import server
 
-                await server.stop_web_server()
-                await server.start_web_server()
-                health_state["recoveries"] += 1
+                    await server.stop_web_server()
+                    await server.start_web_server()
+                    health_state["recoveries"] += 1
+                    local_failures = 0
             if public_url and await is_safe_http_url(public_url):
                 with contextlib.suppress(Exception):
                     async with session.get(public_url, timeout=aiohttp.ClientTimeout(total=10)):
@@ -2158,12 +2214,15 @@ async def _keep_alive_loop() -> None:
             raise
         except Exception:
             health_state["last_keepalive_ok"] = False
-            with contextlib.suppress(Exception):
-                from AnnieXMedia.core import server
+            local_failures += 1
+            if local_failures >= 2:
+                with contextlib.suppress(Exception):
+                    from AnnieXMedia.core import server
 
-                await server.stop_web_server()
-                await server.start_web_server()
-                health_state["recoveries"] += 1
+                    await server.stop_web_server()
+                    await server.start_web_server()
+                    health_state["recoveries"] += 1
+                    local_failures = 0
         finally:
             if _running and (_watchdog_task is None or _watchdog_task.done() or _lease_task is None or _lease_task.done()):
                 _ensure_watchdog_and_keepalive()

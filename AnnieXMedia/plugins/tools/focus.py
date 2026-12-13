@@ -9,7 +9,7 @@ import time
 from typing import Dict
 
 from pyrogram import filters
-from pyrogram.enums import ParseMode
+from pyrogram.enums import ChatMemberStatus, ParseMode
 from pyrogram.types import Message
 
 from AnnieXMedia import YouTube, app
@@ -188,8 +188,10 @@ async def cmd_quests(_, message: Message, _lang):
     if not message.from_user:
         return
     uid = message.from_user.id
-    q_data = await get_user_quests(uid)
-    prof = await get_arcade_profile(uid)
+    q_data, prof = await asyncio.gather(
+        get_user_quests(uid),
+        get_arcade_profile(uid),
+    )
     xp = int((prof or {}).get("xp") or 0)
     lv = int((prof or {}).get("level") or 1)
     title_badge = rare_title_for_xp(xp)
@@ -295,5 +297,29 @@ async def cmd_partylink(cli, message: Message, _, chat_id: int):
     if not arg.lstrip("-").isdigit():
         return await message.reply_text("❌ ᴘʀᴏᴠɪᴅᴇ ᴀ ᴠᴀʟɪᴅ ɢʀᴏᴜᴘ ᴄʜᴀᴛ ɪᴅ (e.g. <code>-1001234567890</code>).", parse_mode=ParseMode.HTML)
     partner_id = int(arg)
+    uid = message.from_user.id if message.from_user else 0
+    if uid not in SUDOERS:
+        if not uid:
+            return await message.reply_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ᴠᴇʀɪғʏ ᴘᴀʀᴛɴᴇʀ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴ ʀɪɢʜᴛs.</b>", parse_mode=ParseMode.HTML)
+        try:
+            member = await app.get_chat_member(partner_id, uid)
+            priv = getattr(member, "privileges", None)
+            if not (
+                member.status == ChatMemberStatus.OWNER
+                or (
+                    member.status == ChatMemberStatus.ADMINISTRATOR
+                    and priv
+                    and getattr(priv, "can_manage_video_chats", False)
+                )
+            ):
+                return await message.reply_text(
+                    "❌ <b>ʏᴏᴜ ᴍᴜsᴛ ʙᴇ ᴀ ᴠᴄ ᴀᴅᴍɪɴ ɪɴ ᴛʜᴇ ᴘᴀʀᴛɴᴇʀ ɢʀᴏᴜᴘ ᴛᴏ ʟɪɴᴋ ᴘᴀʀᴛɪᴇs.</b>",
+                    parse_mode=ParseMode.HTML,
+                )
+        except Exception:
+            return await message.reply_text(
+                "❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ᴠᴇʀɪғʏ ʏᴏᴜʀ ᴀᴅᴍɪɴ ʀɪɢʜᴛs ɪɴ ᴛʜᴇ ᴘᴀʀᴛɴᴇʀ ɢʀᴏᴜᴘ.</b>",
+                parse_mode=ParseMode.HTML,
+            )
     ok, msg = link_party(orig_cid, partner_id)
     return await message.reply_text(f"{'✅' if ok else '❌'} <code>{html.escape(msg)}</code>", parse_mode=ParseMode.HTML)

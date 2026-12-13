@@ -171,7 +171,9 @@ async def start_pm(client, message: Message, _):
                 thumbnail = str(thumb_cand.get("url") or "").split("?")[0]
                 channellink = (result.get("channel") or {}).get("link") or "https://youtube.com"
                 channel = html.escape(str((result.get("channel") or {}).get("name") or "Unknown")[:60])
-                link = result.get("link") or query
+                link = result.get("link") or ""
+                if not str(link).startswith(("http://", "https://")):
+                    link = config.SUPPORT_CHAT
                 published = html.escape(str(result.get("publishedTime") or "Unknown"))
 
                 searched_text = _["start_6"].format(title, duration, views, published, html.escape(str(channellink)), channel, app.mention)
@@ -306,12 +308,11 @@ async def start_gp(client, message: Message, _):
 @app.on_message(filters.new_chat_members, group=-1)
 @capture_err
 async def welcome(client, message: Message):
+    language = await get_lang(message.chat.id)
+    _ = get_string(language)
     for member in message.new_chat_members:
         try:
-            language = await get_lang(message.chat.id)
-            _ = get_string(language)
-
-            if await is_banned_user(member.id) or await is_gbanned_user(member.id):
+            if member.id in BANNED_USERS or await is_banned_user(member.id) or await is_gbanned_user(member.id):
                 try:
                     await message.chat.ban_member(member.id)
                 except Exception:

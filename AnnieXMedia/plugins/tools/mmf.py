@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 import os
 import textwrap
@@ -128,20 +129,22 @@ async def mmf(_, message: Message):
     file = None
     output_file = None
     try:
-        async with _MMF_SEM:
-            os.makedirs("cache", exist_ok=True)
-            file = await app.download_media(reply_message)
-            if not file or (os.path.exists(file) and os.path.getsize(file) > _MAX_MEDIA_BYTES):
-                return await msg.edit("❌ <b>Could not download image or file exceeds 20MB.</b>", parse_mode=ParseMode.HTML)
+        file = await app.download_media(reply_message)
+        if not file or (os.path.exists(file) and os.path.getsize(file) > _MAX_MEDIA_BYTES):
+            return await msg.edit("❌ <b>Could not download image or file exceeds 20MB.</b>", parse_mode=ParseMode.HTML)
 
-            output_file = f"cache/memify_{chat_id}_{message.id}_{uuid.uuid4().hex[:6]}.webp"
+        output_file = f"cache/memify_{chat_id}_{message.id}_{uuid.uuid4().hex[:6]}.webp"
+        async with _MMF_SEM:
+            await asyncio.to_thread(os.makedirs, "cache", exist_ok=True)
             await asyncio.to_thread(_sync_drawText, file, text, output_file)
         await app.send_document(chat_id, document=output_file)
-        await msg.delete()
+        with contextlib.suppress(Exception):
+            await msg.delete()
     except Exception as e:
-        await msg.edit(
-            f"❌ Failed to memify.\nError: <code>{html.escape(str(e))}</code>",
-            parse_mode=ParseMode.HTML,
-        )
+        with contextlib.suppress(Exception):
+            await msg.edit(
+                f"❌ Failed to memify.\nError: <code>{html.escape(str(e))}</code>",
+                parse_mode=ParseMode.HTML,
+            )
     finally:
         await asyncio.to_thread(_cleanup_paths, file, output_file)

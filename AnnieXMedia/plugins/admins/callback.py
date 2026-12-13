@@ -28,8 +28,9 @@ from AnnieXMedia.core.call import (
     get_audio_settings,
     get_track_elapsed_seconds,
     resolve_track_source,
+    send_now_playing_card,
 )
-from AnnieXMedia.core.party_sync import register_and_clean_previous_card
+from AnnieXMedia.core.party_sync import register_and_clean_previous_card, schedule_mirror_event
 from AnnieXMedia.core.prefetch import (
     queue_smart_autoplay_track,
     record_played_track,
@@ -452,9 +453,13 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
         if popped:
             await auto_clean(popped)
         playlist = db.get(chat_id)
-        if (not has_next or not playlist) and popped and await is_autoplay(chat_id):
-            await queue_smart_autoplay_track(chat_id, popped)
-            playlist = db.get(chat_id)
+        if (not has_next or not playlist) and popped:
+            ap_on = await is_autoplay(chat_id)
+            if not ap_on and callback.message and callback.message.chat and callback.message.chat.id != chat_id:
+                ap_on = await is_autoplay(callback.message.chat.id)
+            if ap_on:
+                await queue_smart_autoplay_track(chat_id, popped)
+                playlist = db.get(chat_id)
         if not playlist:
             with contextlib.suppress(Exception):
                 await callback.answer()
@@ -511,21 +516,20 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
                 await mystic.edit_text(err_msg, parse_mode=ParseMode.HTML)
         else:
             await callback.message.reply_text(err_msg, parse_mode=ParseMode.HTML, reply_markup=close_markup(_))
+        with contextlib.suppress(Exception):
+            await StreamController._abort_failed_track(await get_assistant(chat_id), chat_id, pop_front=True)
         return
 
-    image = None
-    if "index_" not in queued and videoid not in ("telegram", "soundcloud"):
-        with contextlib.suppress(Exception):
-            image = await YouTube.thumbnail(videoid, True)
-
     try:
-        await StreamController.skip_stream(chat_id, src, video=status, image=image)
+        await StreamController.skip_stream(chat_id, src, video=status, image=None)
     except Exception:
         if mystic:
             with contextlib.suppress(Exception):
                 await mystic.edit_text(_["call_6"])
         else:
             await callback.message.reply_text(_["call_6"])
+        with contextlib.suppress(Exception):
+            await StreamController._abort_failed_track(await get_assistant(chat_id), chat_id, pop_front=True)
         return
 
     await music_on(chat_id)
@@ -548,53 +552,14 @@ async def handle_skip_replay(callback: CallbackQuery, _, chat_id: int, command: 
         with contextlib.suppress(Exception):
             await mystic.delete()
 
-    buttons = stream_markup(_, chat_id)
-    if "index_" in queued:
-        run = await _reply_photo_safe(
-            callback.message,
-            photo=STREAM_IMG_URL,
-            caption=_["stream_2"].format(user),
-            reply_markup=InlineKeyboardMarkup(buttons),
+    if db.get(chat_id) and callback.message and callback.message.chat:
+        schedule_mirror_event(chat_id, "play", db[chat_id][0])
+        await send_now_playing_card(
+            callback.message.chat.id,
+            db[chat_id][0],
+            _,
+            bot_username=bot_user,
         )
-        card_kind = "tg"
-    elif videoid == "telegram":
-        run = await _reply_photo_safe(
-            callback.message,
-            photo=(TELEGRAM_AUDIO_URL if str(streamtype) == "audio" else TELEGRAM_VIDEO_URL),
-            caption=_["stream_1"].format(SUPPORT_CHAT, safe_short_title, duration, user),
-            reply_markup=InlineKeyboardMarkup(buttons),
-        )
-        card_kind = "tg"
-    elif videoid == "soundcloud":
-        run = await _reply_photo_safe(
-            callback.message,
-            photo=(SOUNCLOUD_IMG_URL if str(streamtype) == "audio" else TELEGRAM_VIDEO_URL),
-            caption=_["stream_1"].format(SUPPORT_CHAT, safe_short_title, duration, user),
-            reply_markup=InlineKeyboardMarkup(buttons),
-        )
-        card_kind = "tg"
-    else:
-        img = await get_thumb(
-            videoid,
-            meta={"title": title, "duration": duration, "thumb": db[chat_id][0].get("thumb")},
-        )
-        run = await _reply_photo_safe(
-            callback.message,
-            photo=img,
-            caption=_["stream_1"].format(f"https://t.me/{bot_user}?start=info_{videoid}", safe_short_title, duration, user),
-            reply_markup=InlineKeyboardMarkup(buttons),
-        )
-        card_kind = "tg" if "live_" in queued else "stream"
-
-    if db.get(chat_id):
-        db[chat_id][0]["mystic"] = run
-        db[chat_id][0]["markup"] = card_kind
-    if run and callback.message and callback.message.chat:
-        spawn_task(
-            register_and_clean_previous_card(callback.message.chat.id, run),
-            name=f"clean_np_cb_{callback.message.chat.id}",
-        )
-
     schedule_prefetch_next(chat_id)
 
 
@@ -764,8 +729,13 @@ async def close_menu(_, query: CallbackQuery):
                 f"✅ ᴄʟᴏꜱᴇᴅ ʙʏ : {user_mention}",
                 parse_mode=ParseMode.HTML,
             )
-            await asyncio.sleep(2)
-            await msg.delete()
+
+            async def _auto_rm(m):
+                await asyncio.sleep(2)
+                with contextlib.suppress(Exception):
+                    await m.delete()
+
+            spawn_task(_auto_rm(msg), name=f"close_rm_{chat.id}")
     except Exception:
         pass
 

@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 import os
 import tempfile
@@ -76,10 +77,11 @@ async def download_sticker(client, message):
         except Exception:
             pass
     except Exception as e:
-        await proc.edit(
-            f"❌ Failed to process sticker: <code>{html.escape(str(e))}</code>",
-            parse_mode=ParseMode.HTML,
-        )
+        with contextlib.suppress(Exception):
+            await proc.edit(
+                f"❌ Failed to process sticker: <code>{html.escape(str(e))}</code>",
+                parse_mode=ParseMode.HTML,
+            )
 
 
 @app.on_message(filters.command("packkang") & filters.reply & ~BANNED_USERS)
@@ -142,9 +144,11 @@ async def pack_clone(client, message):
             reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("view pack", url=f"https://t.me/addstickers/{short}")]]),
         )
     except StickersetInvalid:
-        await proc.edit("invalid sticker set")
+        with contextlib.suppress(Exception):
+            await proc.edit("invalid sticker set")
     except Exception as e:
-        await proc.edit(
-            f"error: <code>{html.escape(str(e))}</code>",
-            parse_mode=ParseMode.HTML,
-        )
+        with contextlib.suppress(Exception):
+            await proc.edit(
+                f"error: <code>{html.escape(str(e))}</code>",
+                parse_mode=ParseMode.HTML,
+            )

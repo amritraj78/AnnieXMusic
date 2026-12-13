@@ -87,6 +87,12 @@ async def _get_bot_member(client, chat_id: int):
 def _is_admin_status(status: enums.ChatMemberStatus) -> bool:
     return status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
 
+def _replied_msg(message: Message):
+    rep = getattr(message, "reply_to_message", None)
+    if rep and not getattr(rep, "forum_topic_created", None):
+        return rep
+    return None
+
 # ────────────────────────────────────────────────────────────
 # /ban
 # ────────────────────────────────────────────────────────────
@@ -94,7 +100,7 @@ def _is_admin_status(status: enums.ChatMemberStatus) -> bool:
 @capture_err
 @admin_required("can_restrict_members")
 async def ban_cmd(client, message: Message):
-    if len(message.command) == 1 and not message.reply_to_message:
+    if len(message.command) == 1 and not _replied_msg(message):
         return await message.reply_text(_usage("ban"))
 
     uid, name, reason = await extract_user_and_reason(message, client)
@@ -125,7 +131,7 @@ async def ban_cmd(client, message: Message):
 @capture_err
 @admin_required("can_restrict_members")
 async def unban_cmd(client, message: Message):
-    if len(message.command) == 1 and not message.reply_to_message:
+    if len(message.command) == 1 and not _replied_msg(message):
         return await message.reply_text(_usage("unban"))
 
     uid, name, reason = await extract_user_and_reason(message, client)
@@ -150,7 +156,7 @@ async def unban_cmd(client, message: Message):
 @capture_err
 @admin_required("can_restrict_members")
 async def mute_cmd(client, message: Message):
-    if len(message.command) == 1 and not message.reply_to_message:
+    if len(message.command) == 1 and not _replied_msg(message):
         return await message.reply_text(_usage("mute"))
 
     uid, name, reason = await extract_user_and_reason(message, client)
@@ -185,7 +191,7 @@ async def mute_cmd(client, message: Message):
 @capture_err
 @admin_required("can_restrict_members")
 async def unmute_cmd(client, message: Message):
-    if len(message.command) == 1 and not message.reply_to_message:
+    if len(message.command) == 1 and not _replied_msg(message):
         return await message.reply_text(_usage("unmute"))
 
     uid, name, reason = await extract_user_and_reason(message, client)
@@ -218,12 +224,13 @@ async def unmute_cmd(client, message: Message):
 @capture_err
 @admin_required("can_restrict_members")
 async def tmute_cmd(client, message: Message):
-    if ((not message.reply_to_message and len(message.command) < 3) or
-        (message.reply_to_message and len(message.command) < 2)):
+    rep = _replied_msg(message)
+    if ((not rep and len(message.command) < 3) or
+        (rep and len(message.command) < 2)):
         return await message.reply_text(_usage("tmute"))
 
     raw_text = (message.text or message.caption or "").strip()
-    if message.reply_to_message:
+    if rep:
         user = message.reply_to_message.from_user
         if not user:
             return await message.reply_text("I cannot mute a channel or anonymous admin.")
@@ -300,7 +307,7 @@ async def kick_cmd(client, message: Message):
 @capture_err
 @admin_required("can_restrict_members", "can_delete_messages")
 async def dban_cmd(client, message: Message):
-    if not message.reply_to_message:
+    if not _replied_msg(message):
         return await message.reply_text(_usage("dban"))
 
     user = message.reply_to_message.from_user
@@ -397,12 +404,13 @@ async def kickme_cmd(client, message: Message):
 @capture_err
 @admin_required("can_restrict_members")
 async def tban_cmd(client, message: Message):
-    if ((not message.reply_to_message and len(message.command) < 3) or
-        (message.reply_to_message and len(message.command) < 2)):
+    rep = _replied_msg(message)
+    if ((not rep and len(message.command) < 3) or
+        (rep and len(message.command) < 2)):
         return await message.reply_text(_usage("tban"))
 
     raw_text = (message.text or message.caption or "").strip()
-    if message.reply_to_message:
+    if rep:
         user = message.reply_to_message.from_user
         if not user:
             return await message.reply_text("I cannot ban a channel or anonymous admin.")

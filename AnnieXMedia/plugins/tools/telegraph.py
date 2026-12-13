@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 import json
 import os
@@ -145,10 +146,11 @@ async def telegraph_handler(_, message: Message):
 
     except Exception as e:
         safe_err = html.escape(redact_secrets(str(e)))
-        await status.edit(
-            f"❌ <b>Failed to process media:</b>\n<code>{safe_err}</code>",
-            parse_mode=ParseMode.HTML,
-        )
+        with contextlib.suppress(Exception):
+            await status.edit(
+                f"❌ <b>Failed to process media:</b>\n<code>{safe_err}</code>",
+                parse_mode=ParseMode.HTML,
+            )
 
     finally:
         if local_path and os.path.exists(local_path):

@@ -13,6 +13,27 @@ def _remove_if_file(path: str) -> None:
             pass
 
 
+def _is_path_in_active_queues(path_str: str) -> bool:
+    try:
+        from AnnieXMedia.misc import db
+
+        target = os.path.realpath(path_str)
+        for q in list(db.values()):
+            if not isinstance(q, list):
+                continue
+            for item in q:
+                if not isinstance(item, dict):
+                    continue
+                for fk in ("file", "speed_path", "prefetched_file"):
+                    val = item.get(fk)
+                    if val and not str(val).startswith(("http://", "https://", "vid_", "live_", "index_")):
+                        if os.path.realpath(str(val)) == target:
+                            return True
+    except Exception:
+        return False
+    return False
+
+
 async def _clean_entry(entry: dict):
     if not isinstance(entry, dict):
         return
@@ -29,8 +50,10 @@ async def _clean_entry(entry: dict):
                 continue
         except Exception:
             pass
+        rem_s = str(rem)
+        if _is_path_in_active_queues(rem_s):
+            continue
         if autoclean.count(rem) == 0:
-            rem_s = str(rem)
             if not rem_s.startswith(("http://", "https://")) and not os.path.basename(rem_s).startswith(("vid_", "live_", "index_")):
                 await asyncio.to_thread(_remove_if_file, rem_s)
 

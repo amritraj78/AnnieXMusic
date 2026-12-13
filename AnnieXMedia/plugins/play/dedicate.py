@@ -31,13 +31,14 @@ def _parse_dedication(message: Message) -> tuple[str, str]:
         and message.reply_to_message.from_user
     ):
         u = message.reply_to_message.from_user
-        recipient_html = u.mention or html.escape(u.first_name or "Someone Special")
+        disp_name = html.escape((u.first_name or "Someone Special")[:24])
+        recipient_html = f'<a href="tg://user?id={u.id}">{disp_name}</a>'
         # Strip leading @mention if also typed while replying
         body = re.sub(r"^@\w+\s+", "", body).strip()
     else:
         m = re.match(r"^(@\w+)\s+(.+)$", body)
         if m:
-            recipient_html = html.escape(m.group(1))
+            recipient_html = html.escape(m.group(1)[:36])
             body = m.group(2).strip()
 
     if not recipient_html:
@@ -46,7 +47,7 @@ def _parse_dedication(message: Message) -> tuple[str, str]:
     if "|" in body:
         song_part, note_part = body.split("|", 1)
         song_q = song_part.strip()
-        note = html.escape(note_part.strip()[:90])
+        note = html.escape(note_part.strip()[:45])
         ded_txt = f"{recipient_html} — <i>“{note}”</i>" if note else recipient_html
     else:
         song_q = body.strip()

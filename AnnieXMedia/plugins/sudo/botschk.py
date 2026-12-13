@@ -51,31 +51,41 @@ async def check_bots_command(client, message):
     max_body = 920 if is_media else 3900
 
     async with _botschk_lock:
+        valid_bots = []
+        pre_entries = {}
         for bot_username in bot_targets:
             safe_u = html.escape(str(bot_username or ""))
             try:
                 bot = await client_ub.get_users(bot_username)
                 if not getattr(bot, "is_bot", False):
-                    entry = f"╭⎋ @{safe_u}\n╰⊚ <b>sᴛᴀᴛᴜs: sᴋɪᴘᴘᴇᴅ (ɴᴏᴛ ᴀ ʙᴏᴛ)</b>\n\n"
-                    if len(response) + len(entry) < max_body:
-                        response += entry
+                    pre_entries[bot_username] = f"╭⎋ @{safe_u}\n╰⊚ <b>sᴛᴀᴛᴜs: sᴋɪᴘᴘᴇᴅ (ɴᴏᴛ ᴀ ʙᴏᴛ)</b>\n\n"
                     continue
-                await asyncio.sleep(0.5)
                 await client_ub.send_message(bot.id, "/start")
-                await asyncio.sleep(3)
+                valid_bots.append((bot_username, safe_u, bot))
+            except Exception:
+                pre_entries[bot_username] = f"╭⎋ @{safe_u}\n╰⊚ <b>sᴛᴀᴛᴜs: ᴇʀʀᴏʀ ❌</b>\n\n"
 
+        if valid_bots:
+            await asyncio.sleep(3)
+
+        bot_entries = {}
+        for bot_username, safe_u, bot in valid_bots:
+            try:
                 status = "ᴏғғʟɪɴᴇ ❄"
                 async for bot_message in client_ub.get_chat_history(bot.id, limit=1):
                     if bot_message.from_user and bot_message.from_user.id == bot.id:
                         status = "ᴏɴʟɪɴᴇ ✨"
                 bot_label = html.escape(str(getattr(bot, "first_name", None) or safe_u))
-                entry = (
+                bot_entries[bot_username] = (
                     f"╭⎋ <a href='tg://user?id={bot.id}'>{bot_label}</a>\n"
                     f"╰⊚ <b>sᴛᴀᴛᴜs: {status}</b>\n\n"
                 )
             except Exception:
-                entry = f"╭⎋ @{safe_u}\n╰⊚ <b>sᴛᴀᴛᴜs: ᴇʀʀᴏʀ ❌</b>\n\n"
-            if len(response) + len(entry) < max_body:
+                bot_entries[bot_username] = f"╭⎋ @{safe_u}\n╰⊚ <b>sᴛᴀᴛᴜs: ᴇʀʀᴏʀ ❌</b>\n\n"
+
+        for bot_username in bot_targets:
+            entry = pre_entries.get(bot_username) or bot_entries.get(bot_username, "")
+            if entry and len(response) + len(entry) < max_body:
                 response += entry
 
     last_checked_time = start_time.strftime("%Y-%m-%d")

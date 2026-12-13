@@ -53,7 +53,7 @@ def snapshot_protected_paths() -> set[str]:
 
 
 def _is_temp_transfer_file(name: str) -> bool:
-    return ".part" in name or name.endswith(_TEMP_EXTS)
+    return ".part" in name or name.startswith(".tmp.") or name.endswith(_TEMP_EXTS)
 
 
 def _prune_stale_subdirs(root: str, now: float, age_limit: int) -> int:
@@ -180,39 +180,27 @@ def prune_storage_cache(
     return removed
 
 
-def purge_stale_playback_dir() -> int:
-    """Remove leftover disk-reencoded speed files from playback/ on startup."""
-    removed = 0
-    if not os.path.isdir(PLAYBACK_DIR):
-        return 0
-    try:
-        for root, _, fnames in os.walk(PLAYBACK_DIR):
-            for fn in fnames:
-                fp = os.path.join(root, fn)
-                with contextlib.suppress(OSError):
-                    os.remove(fp)
-                    removed += 1
-    except OSError:
-        pass
-    return removed
-
-
 def _dir_size_and_count(path: str) -> tuple[int, int]:
     total_b = 0
     count = 0
     if not os.path.isdir(path):
         return 0, 0
-    try:
-        for root, _, fnames in os.walk(path):
-            for fn in fnames:
-                fp = os.path.join(root, fn)
-                try:
-                    total_b += os.path.getsize(fp)
-                    count += 1
-                except OSError:
-                    continue
-    except OSError:
-        pass
+    stack = [path]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total_b += entry.stat(follow_symlinks=False).st_size
+                            count += 1
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return total_b, count
 
 

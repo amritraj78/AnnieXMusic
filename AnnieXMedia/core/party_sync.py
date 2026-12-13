@@ -7,6 +7,7 @@ import html
 import os
 import re
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 
@@ -82,7 +83,7 @@ async def synth_dj_voice(text: str, voice: str = "en-IN-NeerjaExpressiveNeural")
         import edge_tts
 
         os.makedirs(CACHE_DIR, exist_ok=True)
-        part_path = f"{out_path}.part.mp3"
+        part_path = f"{out_path}.{uuid.uuid4().hex[:8]}.part.mp3"
         comm = edge_tts.Communicate(text=clean, voice=voice)
         await asyncio.wait_for(comm.save(part_path), timeout=20.0)
         if os.path.isfile(part_path) and os.path.getsize(part_path) > 512:
@@ -102,15 +103,21 @@ async def is_track_blocked_for_chat(
 ) -> Optional[str]:
     """Return matching blocked keyword if track violates chat clean filter or artist blocklist."""
     low = str(title or "").lower()
-    if duration_sec and int(duration_sec) > 7200 and await is_clean_mode(chat_id):
+    if not low and not duration_sec:
+        return None
+    clean_on, blocked = await asyncio.gather(
+        is_clean_mode(chat_id),
+        get_blocked_words(chat_id),
+    )
+    if duration_sec and int(duration_sec) > 7200 and clean_on:
         return "2+ hour loop"
     if not low:
         return None
-    if await is_clean_mode(chat_id):
+    if clean_on:
         for pat in _CLEAN_DEFAULT_WORDS:
             if pat in low:
                 return pat
-    for word in await get_blocked_words(chat_id):
+    for word in blocked:
         if word and word in low:
             return word
     return None
@@ -303,7 +310,9 @@ async def _mirror_to_partner(partner_cid: int, action: str, track: Optional[Dict
                 return
             await StreamController.join_call(partner_cid, partner_cid, src, video=False)
             from AnnieXMedia.misc import db
+            from AnnieXMedia.utils.stream.autoclear import auto_clean
 
+            prior_q = list(db.get(partner_cid) or ())
             async with StreamController._lock_for(partner_cid):
                 db[partner_cid] = []
                 await put_queue(
@@ -321,6 +330,9 @@ async def _mirror_to_partner(partner_cid: int, action: str, track: Optional[Dict
                 )
                 if db.get(partner_cid) and isinstance(db[partner_cid][0], dict):
                     db[partner_cid][0]["played_started_at"] = time.time()
+            for old in prior_q:
+                with contextlib.suppress(Exception):
+                    await auto_clean(old)
     except Exception as exc:
         log.debug(f"Party mirror '{action}' skipped for {partner_cid}: {exc}")
     finally:
@@ -372,7 +384,7 @@ async def _execute_scheduled_party(chat_id: int, query: str, creator_name: str) 
         if not ok:
             return
         _ = get_string(await get_lang(chat_id))
-        details, _ = await YouTube.track(query)
+        details, _vid = await YouTube.track(query)
         msg = await app.send_message(
             chat_id,
             f"🎉 <b>sᴄʜᴇᴅᴜʟᴇᴅ ʟɪsᴛᴇɴɪɴɢ ᴘᴀʀᴛʏ sᴛᴀʀᴛɪɴɢ!</b>\n• <b>ʜᴏsᴛ :</b> {html.escape(creator_name)}\n• <b>ᴛʀᴀᴄᴋ :</b> <code>{html.escape(str(details.get('title') or query)[:50])}</code>",

@@ -1,4 +1,5 @@
 # Authored By Certified Coders © 2025
+import asyncio
 import contextlib
 import html
 import os
@@ -91,6 +92,17 @@ async def _enforce_clean_filter(original_chat_id: int, title: str, duration_min,
         raise AssistantErr(f"🚫 ᴛʀᴀᴄᴋ ʙʟᴏᴄᴋᴇᴅ ʙʏ ɢʀᴏᴜᴘ ᴄʟᴇᴀɴ ғɪʟᴛᴇʀ (<code>{html.escape(blocked_kw)}</code>).")
 
 
+_STREAM_LOCKS: dict[int, asyncio.Lock] = {}
+
+
+def _stream_lock_for(chat_id: int) -> asyncio.Lock:
+    if len(_STREAM_LOCKS) > 512:
+        for k in list(_STREAM_LOCKS.keys()):
+            if not _STREAM_LOCKS[k].locked():
+                _STREAM_LOCKS.pop(k, None)
+    return _STREAM_LOCKS.setdefault(int(chat_id), asyncio.Lock())
+
+
 def _with_dedication(caption: str, extra: Optional[dict]) -> str:
     ded = str((extra or {}).get("dedication") or "").strip() if isinstance(extra, dict) else ""
     if not ded:
@@ -131,7 +143,7 @@ async def stream(
         forceplay=forceplay,
     )
 
-    if forceplay:
+    if forceplay and streamtype != "youtube":
         await StreamController.force_stop_stream(chat_id)
 
     if streamtype == "playlist":
@@ -141,15 +153,24 @@ async def stream(
         position = 0
         failed_downloads = 0
 
-        for search in result:
+        candidates = list(result[: config.PLAYLIST_FETCH_LIMIT])
+        pl_sem = asyncio.Semaphore(6)
+
+        async def _resolve_pl(q_item):
+            async with pl_sem:
+                return await YouTube.details(q_item, videoid=(None if spotify else q_item))
+
+        resolved_list = await asyncio.gather(
+            *(_resolve_pl(search) for search in candidates),
+            return_exceptions=True,
+        )
+
+        for res_item in resolved_list:
             if total_added >= config.PLAYLIST_FETCH_LIMIT:
                 break
-            try:
-                title, duration_min, duration_sec, thumbnail, vidid = await YouTube.details(
-                    search, videoid=search
-                )
-            except Exception:
+            if isinstance(res_item, Exception):
                 continue
+            title, duration_min, duration_sec, thumbnail, vidid = res_item
 
             if str(duration_min) == "None":
                 continue
@@ -160,37 +181,177 @@ async def stream(
             ):
                 continue
 
+            async with _stream_lock_for(chat_id):
+                if await is_active_chat(chat_id):
+                    await put_queue(
+                        chat_id,
+                        original_chat_id,
+                        f"vid_{vidid}",
+                        title,
+                        duration_min,
+                        safe_user,
+                        vidid,
+                        user_id,
+                        "video" if is_video else "audio",
+                    )
+                    position = max(len(db.get(chat_id) or []) - 1, 0)
+                    count += 1
+                    total_added += 1
+                    msg += f"{count}. {title[:70]}\n"
+                    msg += f"{_['play_20']} {position}\n\n"
+                else:
+                    if not forceplay:
+                        db[chat_id] = []
+                    try:
+                        file_path, direct = await YouTube.download(
+                            vidid, mystic, video=is_video, videoid=vidid, title=title, is_live=False
+                        )
+                    except Exception:
+                        failed_downloads += 1
+                        continue
+                    if not file_path:
+                        failed_downloads += 1
+                        continue
+
+                    thumb_task = asyncio.create_task(
+                        get_thumb(vidid, meta={"title": title, "duration": duration_min, "thumb": thumbnail})
+                    )
+                    await StreamController.join_call(
+                        chat_id,
+                        original_chat_id,
+                        file_path,
+                        video=is_video,
+                        image=thumbnail,
+                    )
+                    await put_queue(
+                        chat_id,
+                        original_chat_id,
+                        file_path if direct else f"vid_{vidid}",
+                        title,
+                        duration_min,
+                        safe_user,
+                        vidid,
+                        user_id,
+                        "video" if is_video else "audio",
+                        forceplay=forceplay,
+                    )
+                    total_added += 1
+                    img = await thumb_task
+                    button = stream_markup(_, chat_id)
+                    stream_text = _["stream_1"].format(
+                        f"https://t.me/{bot_user}?start=info_{vidid}",
+                        html.escape(title[:23]),
+                        duration_min,
+                        safe_user,
+                    )
+                    run = await _send_now_playing(original_chat_id, img, stream_text, button)
+                    if run and chat_id in db and db[chat_id]:
+                        db[chat_id][0]["mystic"] = run
+                        db[chat_id][0]["markup"] = "stream"
+
+        if count == 0:
+            if failed_downloads > 0 and not await is_active_chat(chat_id):
+                raise AssistantErr(_["play_14"])
+            return
+        lines = msg.count("\n")
+        car = os.linesep.join(msg.split(os.linesep)[:17]) if lines >= 17 else msg
+        bin_res, carb_res = await asyncio.gather(
+            ANNIEBIN(msg),
+            Carbon.generate(car, randint(100, 10000000)),
+            return_exceptions=True,
+        )
+        link = bin_res if isinstance(bin_res, str) and bin_res.startswith(("http://", "https://")) else None
+        carbon = carb_res if isinstance(carb_res, str) else None
+        playlist_photo = carbon or config.PLAYLIST_IMG_URL
+        upl = close_markup(_)
+        final_position = max((len(db.get(chat_id) or []) - 1), 0)
+        summary_txt = (
+            _["play_21"].format(final_position, html.escape(link))
+            if link
+            else f"ᴀᴅᴅᴇᴅ {final_position} ᴛʀᴀᴄᴋs ᴛᴏ ǫᴜᴇᴜᴇ."
+        )
+        try:
+            return await app.send_photo(
+                original_chat_id,
+                photo=playlist_photo,
+                caption=summary_txt,
+                parse_mode=ParseMode.HTML,
+                reply_markup=upl,
+            )
+        except Exception:
+            with contextlib.suppress(Exception):
+                return await app.send_message(
+                    original_chat_id,
+                    text=summary_txt,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=upl,
+                )
+            return None
+        finally:
+            if carbon and os.path.isfile(carbon):
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(os.remove, carbon)
+
+    elif streamtype == "youtube":
+        link = result["link"]
+        vidid = result["vidid"]
+        title = (result["title"]).title()
+        duration_min = result["duration_min"]
+        thumbnail = result["thumb"]
+
+        await _enforce_clean_filter(original_chat_id, title, duration_min, is_privileged)
+
+        merged_extra = dict(extra) if isinstance(extra, dict) else {}
+        if thumbnail:
+            merged_extra["thumb"] = thumbnail
+
+        try:
+            file_path, direct = await YouTube.download(
+                vidid, mystic, video=is_video, videoid=vidid, title=title, is_live=False
+            )
+        except Exception:
+            raise AssistantErr(_["play_14"])
+        if not file_path:
+            raise AssistantErr(_["play_14"])
+
+        if forceplay:
+            await StreamController.force_stop_stream(chat_id)
+
+        async with _stream_lock_for(chat_id):
             if await is_active_chat(chat_id):
                 await put_queue(
                     chat_id,
                     original_chat_id,
-                    f"vid_{vidid}",
+                    file_path if direct else f"vid_{vidid}",
                     title,
                     duration_min,
                     safe_user,
                     vidid,
                     user_id,
                     "video" if is_video else "audio",
+                    extra=merged_extra,
                 )
-                position = max(len(db.get(chat_id) or []) - 1, 0)
-                count += 1
-                total_added += 1
-                msg += f"{count}. {title[:70]}\n"
-                msg += f"{_['play_20']} {position}\n\n"
+                schedule_quest_action(user_id, "play", user_name)
+                position = (
+                    1
+                    if (isinstance(extra, dict) and extra.get("insert_next") and len(db.get(chat_id) or []) > 1)
+                    else max(len(db.get(chat_id) or []) - 1, 0)
+                )
+                button = aq_markup(_, chat_id)
+                await _safe_send_queued(
+                    original_chat_id,
+                    _with_dedication(
+                        _["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
+                        extra,
+                    ),
+                    button,
+                )
             else:
                 if not forceplay:
                     db[chat_id] = []
-                try:
-                    file_path, direct = await YouTube.download(
-                        vidid, mystic, video=is_video, videoid=vidid, title=title
-                    )
-                except Exception:
-                    failed_downloads += 1
-                    continue
-                if not file_path:
-                    failed_downloads += 1
-                    continue
-
+                thumb_task = asyncio.create_task(
+                    get_thumb(vidid, meta={"title": title, "duration": duration_min, "thumb": thumbnail})
+                )
                 await StreamController.join_call(
                     chat_id,
                     original_chat_id,
@@ -209,152 +370,26 @@ async def stream(
                     user_id,
                     "video" if is_video else "audio",
                     forceplay=forceplay,
+                    extra=merged_extra,
                 )
-                total_added += 1
-                img = await get_thumb(vidid)
+                schedule_quest_action(user_id, "play", user_name)
+                if db.get(chat_id):
+                    schedule_mirror_event(chat_id, "play", db[chat_id][0])
+                img = await thumb_task
                 button = stream_markup(_, chat_id)
-                stream_text = _["stream_1"].format(
-                    f"https://t.me/{bot_user}?start=info_{vidid}",
-                    html.escape(title[:23]),
-                    duration_min,
-                    safe_user,
+                stream_caption = _with_dedication(
+                    _["stream_1"].format(
+                        f"https://t.me/{bot_user}?start=info_{vidid}",
+                        html.escape(title[:23]),
+                        duration_min,
+                        safe_user,
+                    ),
+                    extra,
                 )
-                run = await _send_now_playing(original_chat_id, img, stream_text, button)
+                run = await _send_now_playing(original_chat_id, img, stream_caption, button)
                 if run and chat_id in db and db[chat_id]:
                     db[chat_id][0]["mystic"] = run
                     db[chat_id][0]["markup"] = "stream"
-
-        if count == 0:
-            if failed_downloads > 0 and not await is_active_chat(chat_id):
-                raise AssistantErr(_["play_14"])
-            return
-        try:
-            link = await ANNIEBIN(msg)
-        except Exception:
-            link = None
-        lines = msg.count("\n")
-        car = os.linesep.join(msg.split(os.linesep)[:17]) if lines >= 17 else msg
-        carbon = None
-        try:
-            carbon = await Carbon.generate(car, randint(100, 10000000))
-            playlist_photo = carbon
-        except Exception:
-            playlist_photo = config.PLAYLIST_IMG_URL
-        upl = close_markup(_)
-        final_position = len(db.get(chat_id) or []) - 1
-        if final_position < 0:
-            final_position = 0
-        try:
-            return await app.send_photo(
-                original_chat_id,
-                photo=playlist_photo,
-                caption=_["play_21"].format(final_position, link or "N/A"),
-                reply_markup=upl,
-            )
-        except Exception:
-            with contextlib.suppress(Exception):
-                return await app.send_message(
-                    original_chat_id,
-                    text=_["play_21"].format(final_position, link or "N/A"),
-                    reply_markup=upl,
-                )
-            return None
-        finally:
-            if carbon and os.path.isfile(carbon):
-                with contextlib.suppress(OSError):
-                    os.remove(carbon)
-
-    elif streamtype == "youtube":
-        link = result["link"]
-        vidid = result["vidid"]
-        title = (result["title"]).title()
-        duration_min = result["duration_min"]
-        thumbnail = result["thumb"]
-
-        await _enforce_clean_filter(original_chat_id, title, duration_min, is_privileged)
-
-        merged_extra = dict(extra) if isinstance(extra, dict) else {}
-        if thumbnail:
-            merged_extra["thumb"] = thumbnail
-
-        try:
-            file_path, direct = await YouTube.download(
-                vidid, mystic, video=is_video, videoid=vidid, title=title
-            )
-        except Exception:
-            raise AssistantErr(_["play_14"])
-        if not file_path:
-            raise AssistantErr(_["play_14"])
-
-        if await is_active_chat(chat_id):
-            await put_queue(
-                chat_id,
-                original_chat_id,
-                file_path if direct else f"vid_{vidid}",
-                title,
-                duration_min,
-                safe_user,
-                vidid,
-                user_id,
-                "video" if is_video else "audio",
-                extra=merged_extra,
-            )
-            schedule_quest_action(user_id, "play", user_name)
-            position = (
-                1
-                if (isinstance(extra, dict) and extra.get("insert_next") and len(db.get(chat_id) or []) > 1)
-                else max(len(db.get(chat_id) or []) - 1, 0)
-            )
-            button = aq_markup(_, chat_id)
-            await _safe_send_queued(
-                original_chat_id,
-                _with_dedication(
-                    _["queue_4"].format(position, html.escape(title[:27]), duration_min, safe_user),
-                    extra,
-                ),
-                button,
-            )
-        else:
-            if not forceplay:
-                db[chat_id] = []
-            await StreamController.join_call(
-                chat_id,
-                original_chat_id,
-                file_path,
-                video=is_video,
-                image=thumbnail,
-            )
-            await put_queue(
-                chat_id,
-                original_chat_id,
-                file_path if direct else f"vid_{vidid}",
-                title,
-                duration_min,
-                safe_user,
-                vidid,
-                user_id,
-                "video" if is_video else "audio",
-                forceplay=forceplay,
-                extra=merged_extra,
-            )
-            schedule_quest_action(user_id, "play", user_name)
-            if db.get(chat_id):
-                schedule_mirror_event(chat_id, "play", db[chat_id][0])
-            img = await get_thumb(vidid, meta={"title": title, "duration": duration_min, "thumb": thumbnail})
-            button = stream_markup(_, chat_id)
-            stream_caption = _with_dedication(
-                _["stream_1"].format(
-                    f"https://t.me/{bot_user}?start=info_{vidid}",
-                    html.escape(title[:23]),
-                    duration_min,
-                    safe_user,
-                ),
-                extra,
-            )
-            run = await _send_now_playing(original_chat_id, img, stream_caption, button)
-            if run and chat_id in db and db[chat_id]:
-                db[chat_id][0]["mystic"] = run
-                db[chat_id][0]["markup"] = "stream"
 
     elif streamtype == "soundcloud":
         file_path = result["filepath"]
@@ -505,6 +540,9 @@ async def stream(
             if not file_path:
                 raise AssistantErr(_["play_14"])
 
+            thumb_task = asyncio.create_task(
+                get_thumb(vidid, meta={"title": title, "duration": duration_min, "thumb": thumbnail})
+            )
             await StreamController.join_call(
                 chat_id,
                 original_chat_id,
@@ -524,7 +562,7 @@ async def stream(
                 "video" if is_video else "audio",
                 forceplay=forceplay,
             )
-            img = await get_thumb(vidid)
+            img = await thumb_task
             button = stream_markup(_, chat_id)
             live_caption = _["stream_1"].format(
                 f"https://t.me/{bot_user}?start=info_{vidid}",

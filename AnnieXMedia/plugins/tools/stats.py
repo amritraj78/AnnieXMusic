@@ -168,28 +168,40 @@ async def handle_show_bot_stats(client, callback_query, _):
     except Exception:
         pass
     await _safe_edit_caption_or_text(callback_query, text=_["gstats_1"].format(app.mention))
+    async def _safe_dbstats():
+        try:
+            return await mongodb.command("dbstats")
+        except Exception:
+            return None
+
     (
-        physical_cores,
-        total_cores,
-        ram_total_gb,
-        cpu_freq,
-        disk_total,
-        disk_used,
-        disk_free,
-    ) = await asyncio.to_thread(_collect_system_metrics)
-    try:
-        db_stats = await mongodb.command("dbstats")
-        data_size_mb = f"{db_stats.get('dataSize', 0) / (1024 ** 2):.2f}"
-        storage_mb = f"{db_stats.get('storageSize', 0) / (1024 ** 2):.2f}"
-        collections = db_stats.get("collections", 0)
-        objects = db_stats.get("objects", 0)
-    except Exception:
-        data_size_mb, storage_mb, collections, objects = "0", "0", 0, 0
-    served_chats, served_users, sudoers_list = await asyncio.gather(
+        (
+            physical_cores,
+            total_cores,
+            ram_total_gb,
+            cpu_freq,
+            disk_total,
+            disk_used,
+            disk_free,
+        ),
+        db_stats,
+        served_chats,
+        served_users,
+        sudoers_list,
+    ) = await asyncio.gather(
+        asyncio.to_thread(_collect_system_metrics),
+        _safe_dbstats(),
         get_served_chats_count(),
         get_served_users_count(),
         get_sudoers(),
     )
+    if db_stats:
+        data_size_mb = f"{db_stats.get('dataSize', 0) / (1024 ** 2):.2f}"
+        storage_mb = f"{db_stats.get('storageSize', 0) / (1024 ** 2):.2f}"
+        collections = db_stats.get("collections", 0)
+        objects = db_stats.get("objects", 0)
+    else:
+        data_size_mb, storage_mb, collections, objects = "0", "0", 0, 0
     caption = _["gstats_5"].format(
         app.mention,
         len(ALL_MODULES),
@@ -220,18 +232,24 @@ async def handle_show_bot_stats(client, callback_query, _):
 @capture_err
 async def dbstats_cmd(_, message: Message):
     """Show quick MongoDB storage and document statistics."""
-    try:
-        db_stats = await mongodb.command("dbstats")
+    async def _safe_dbstats():
+        try:
+            return await mongodb.command("dbstats")
+        except Exception:
+            return None
+
+    db_stats, served_chats, served_users = await asyncio.gather(
+        _safe_dbstats(),
+        get_served_chats_count(),
+        get_served_users_count(),
+    )
+    if db_stats:
         data_mb = f"{db_stats.get('dataSize', 0) / (1024 ** 2):.2f}"
         stor_mb = f"{db_stats.get('storageSize', 0) / (1024 ** 2):.2f}"
         collections = db_stats.get("collections", 0)
         objects = db_stats.get("objects", 0)
-    except Exception:
+    else:
         data_mb, stor_mb, collections, objects = "0.00", "0.00", 0, 0
-    served_chats, served_users = await asyncio.gather(
-        get_served_chats_count(),
-        get_served_users_count(),
-    )
     await message.reply_text(
         "💾 <b>ᴅᴀᴛᴀʙᴀsᴇ sᴛᴀᴛɪsᴛɪᴄs</b>\n\n"
         f"• <b>ᴄᴏʟʟᴇᴄᴛɪᴏɴs :</b> <code>{collections}</code>\n"

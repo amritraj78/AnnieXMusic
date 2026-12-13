@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import html
 import os
+import re
 import time
 from typing import Any, Dict, List
 
@@ -21,6 +22,7 @@ vc_statedb = mongodb.vc_state
 
 _SNAPSHOT_MAX_AGE_SEC = 1800
 _DEBOUNCE_SEC = 10.0
+_TIME_STR_RE = re.compile(r"^\d{1,3}(?::\d{2}){1,3}$")
 
 _last_save_ts: Dict[int, float] = {}
 _sleep_deadlines: Dict[int, float] = {}
@@ -201,17 +203,17 @@ async def restore_vc_sessions() -> int:
     from AnnieXMedia.utils.database import is_active_chat
     from AnnieXMedia.utils.formatters import seconds_to_min
 
-    for doc in docs:
+    async def _restore_one(doc: Dict[str, Any]) -> int:
         chat_id = int(doc.get("chat_id") or 0)
         tracks = list(doc.get("tracks") or [])
         if not chat_id or not tracks:
-            continue
+            return 0
         if await is_active_chat(chat_id):
-            continue
+            return 0
 
         cur = tracks[0]
         if not isinstance(cur, dict):
-            continue
+            return 0
 
         original_chat_id = int(cur.get("chat_id") or chat_id)
         vidid = str(cur.get("vidid") or "")
@@ -222,12 +224,15 @@ async def restore_vc_sessions() -> int:
             ok_ass, _ = await ensure_assistant_in_chat(chat_id)
             if not ok_ass:
                 await clear_vc_snapshot(chat_id)
-                continue
+                return 0
 
-            # Resolve playable file path safely
+            # Resolve playable file path safely (do NOT reuse stale http(s) URLs when valid vidid can refresh)
             resolved_path = ""
             if f_path and not f_path.startswith(("vid_", "live_", "index_")):
-                if f_path.startswith(("http://", "https://")) or os.path.exists(f_path):
+                if f_path.startswith(("http://", "https://")):
+                    if not is_valid_vidid(vidid):
+                        resolved_path = f_path
+                elif os.path.exists(f_path):
                     resolved_path = f_path
             if not resolved_path and is_valid_vidid(vidid):
                 dl_path, _ = await YouTube.download(
@@ -238,7 +243,7 @@ async def restore_vc_sessions() -> int:
 
             if not resolved_path:
                 await clear_vc_snapshot(chat_id)
-                continue
+                return 0
 
             fx_name = str(doc.get("fx") or "normal")
             vol_val = int(doc.get("volume") or 100)
@@ -266,12 +271,12 @@ async def restore_vc_sessions() -> int:
             if 10 < played_sec < max(dur_sec - 8, 0):
                 ss_str = seconds_to_min(played_sec)
                 dur_str = seconds_to_min(dur_sec) if dur_sec > 0 else str(cur.get("dur") or "")
-                if ss_str not in ("-", "") and dur_str not in ("-", "", "None") and ":" in dur_str:
+                if _TIME_STR_RE.match(ss_str) and _TIME_STR_RE.match(dur_str):
                     resume_ffmpeg = f"-ss {ss_str} -to {dur_str}"
 
             async with StreamController._lock_for(chat_id):
                 if await is_active_chat(chat_id):
-                    continue
+                    return 0
                 db[chat_id] = tracks
             try:
                 await StreamController.join_call(
@@ -286,11 +291,11 @@ async def restore_vc_sessions() -> int:
                     if db.get(chat_id) is tracks:
                         db.pop(chat_id, None)
                 raise
-            if db.get(chat_id):
-                db[chat_id][0]["played"] = played_sec if resume_ffmpeg else 0
-                db[chat_id][0]["played_started_at"] = time.time()
+            async with StreamController._lock_for(chat_id):
+                if db.get(chat_id) is tracks and db[chat_id]:
+                    db[chat_id][0]["played"] = played_sec if resume_ffmpeg else 0
+                    db[chat_id][0]["played_started_at"] = time.time()
 
-            restored += 1
             try:
                 safe_title = html.escape(str(cur.get("title") or "Track")[:48])
                 await app.send_message(
@@ -300,6 +305,7 @@ async def restore_vc_sessions() -> int:
                 )
             except Exception:
                 pass
+            return 1
         except Exception as exc:
             _log.info(f"Skipped VC resume for {chat_id}: {redact_secrets(str(exc))[:140]}")
             with contextlib.suppress(Exception):
@@ -308,5 +314,13 @@ async def restore_vc_sessions() -> int:
                 report_and_heal_error(exc, source="vc_restore", chat_id=chat_id)
             if "No such file" in str(exc) or "Invalid" in str(exc):
                 await clear_vc_snapshot(chat_id)
+            return 0
 
-    return restored
+    sem = asyncio.Semaphore(3)
+
+    async def _bounded_restore(d: Dict[str, Any]) -> int:
+        async with sem:
+            return await _restore_one(d)
+
+    results = await asyncio.gather(*(_bounded_restore(d) for d in docs), return_exceptions=True)
+    return sum(r for r in results if isinstance(r, int))

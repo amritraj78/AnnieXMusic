@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 """Smart Autoplay Radio toggle and Self-Healing / Cache telemetry commands."""
+import asyncio
 import contextlib
 import html
 from pyrogram import filters
@@ -140,8 +141,9 @@ async def cb_autoplay_toggle(_, cb: CallbackQuery, _lang):
         cur = await set_global_auto_pref("autoplay", target)
         is_global = True
     else:
-        is_anon = bool(cb.message and cb.message.sender_chat and cb.message.chat and cb.message.sender_chat.id == cb.message.chat.id)
-        if not is_anon and uid not in SUDOERS:
+        if uid not in SUDOERS:
+            if not uid:
+                return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
             try:
                 member = await app.get_chat_member(cid, uid)
                 if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
@@ -177,14 +179,20 @@ async def cmd_selfheal(_, message: Message):
         await run_heal_cycle()
 
     snap = get_health_snapshot()
-    try:
-        cached_total = await track_cachedb.count_documents({})
-    except Exception:
-        cached_total = 0
-    try:
-        auto_upd = await is_autoupdate()
-    except Exception:
-        auto_upd = False
+
+    async def _safe_cached_total() -> int:
+        try:
+            return await track_cachedb.count_documents({})
+        except Exception:
+            return 0
+
+    async def _safe_auto_upd() -> bool:
+        try:
+            return await is_autoupdate()
+        except Exception:
+            return False
+
+    cached_total, auto_upd = await asyncio.gather(_safe_cached_total(), _safe_auto_upd())
 
     last_err = html.escape(str(snap.get("last_error") or ""))
     last_src = html.escape(str(snap.get("last_error_source") or "runtime"))

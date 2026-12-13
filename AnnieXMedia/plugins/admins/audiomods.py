@@ -20,6 +20,7 @@ from AnnieXMedia.utils.database import (
     get_cmode,
     get_global_auto_prefs,
     is_active_chat,
+    is_autoadmin_sync,
     is_autodj,
     is_autolevel,
     is_autolyrics,
@@ -37,7 +38,7 @@ from AnnieXMedia.utils.database import (
     set_global_auto_pref,
     set_welcome_song,
 )
-from AnnieXMedia.utils.decorators.language import language
+from AnnieXMedia.utils.decorators.language import language, languageCB
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.exceptions import AssistantErr
 from AnnieXMedia.utils.formatters import int_to_alpha
@@ -52,7 +53,7 @@ async def _is_group_admin_or_auth(chat_id: int, message_or_cb) -> bool:
     if uid and uid in SUDOERS:
         return True
     if msg and msg.sender_chat and msg.chat and msg.sender_chat.id == msg.chat.id:
-        return True
+        return await is_autoadmin_sync()
     if not uid or not chat_id or chat_id >= 0:
         return False
     orig_cid = msg.chat.id if msg and msg.chat else chat_id
@@ -75,7 +76,7 @@ async def _apply_autolevel(cid: int, val: bool) -> bool:
     try:
         cfg = await StreamController.apply_audio_settings(cid, autolevel=val)
         return bool(cfg.get("autolevel"))
-    except AssistantErr:
+    except Exception:
         return await set_autolevel(cid, val)
 
 
@@ -83,7 +84,7 @@ async def _apply_autotrim(cid: int, val: bool) -> bool:
     try:
         cfg = await StreamController.apply_audio_settings(cid, trim=val)
         return bool(cfg.get("trim"))
-    except AssistantErr:
+    except Exception:
         return await set_autotrim(cid, val)
 
 
@@ -259,7 +260,7 @@ async def _handle_audiomod_cmd(message: Message, _, key: str, *, channel_aware: 
 
 @app.on_callback_query(filters.regex(r"^amod\|([a-z]+)\|(-?\d+)\|(0|1)$") & ~BANNED_USERS)
 @capture_callback_err
-@language
+@languageCB
 async def cb_audiomod_toggle(_, cb: CallbackQuery, _lang):
     parts = cb.data.split("|")
     if len(parts) != 4:
@@ -279,9 +280,18 @@ async def cb_audiomod_toggle(_, cb: CallbackQuery, _lang):
         cur = await set_global_auto_pref(db_field, target_val)
         is_global = True
     else:
+        if not cb.message or not cb.message.chat:
+            return await cb.answer()
+        orig_cid = cb.message.chat.id
+        allowed_cids = {orig_cid}
+        cmode_cid = await get_cmode(orig_cid)
+        if cmode_cid:
+            allowed_cids.add(cmode_cid)
+        uid = cb.from_user.id if cb.from_user else 0
+        if uid not in SUDOERS and target_cid not in allowed_cids:
+            return await cb.answer("⛔ ᴜɴᴀᴜᴛʜᴏʀɪᴢᴇᴅ ᴄʜᴀᴛ ᴛᴀʀɢᴇᴛ.", show_alert=True)
         if not await _is_group_admin_or_auth(target_cid, cb):
             return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴏʀ ᴀᴜᴛʜ ᴜꜱᴇʀꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
-        orig_cid = cb.message.chat.id if cb.message and cb.message.chat else target_cid
         if key == "autolyrics":
             cur = await _apply_autolyrics(target_cid, target_val, orig_cid=orig_cid)
         else:

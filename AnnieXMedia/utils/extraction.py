@@ -11,7 +11,7 @@ async def extract_user(m: Message) -> Optional[User]:
     if replied and getattr(replied, "forum_topic_created", None):
         replied = None
 
-    if len(m.command) > 1:
+    if len(m.command or []) > 1:
         user_input = m.command[1].strip()
         if m.entities:
             for ent in m.entities:

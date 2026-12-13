@@ -16,6 +16,7 @@ from pyrogram.types import CallbackQuery, InputMediaPhoto, Message
 
 import config
 from AnnieXMedia import app
+from AnnieXMedia.core.security import sanitize_telegram_user_html
 from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils import ANNIEBIN, get_channeplayCB, seconds_to_min
@@ -58,7 +59,7 @@ def _resolve_queue_media(got: list):
     cur = got[0]
     file = cur.get("file", "")
     videoid = cur.get("vidid", "")
-    user = cur.get("by", "User")
+    user = sanitize_telegram_user_html(cur.get("by"), default="User")
     title = html.escape("❓ Mystery Song Roulette" if cur.get("mystery") else str(cur.get("title") or "Unknown")[:180].title())
     typo = html.escape(str(cur.get("streamtype") or "Audio").title())
     dur_mode = get_duration(got)
@@ -237,15 +238,20 @@ async def queued_tracks(client, CallbackQuery: CallbackQuery, _):
     start = page * per_page
     slice_items = got[start : start + per_page]
     lines = [f"🎵 <b>ǫᴜᴇᴜᴇ ʟɪsᴛ</b> (<code>{len(got)}</code> ᴛʀᴀᴄᴋs · ᴘᴀɢᴇ <code>{page + 1}/{total_pages}</code>)\n"]
+    cur_len = len(lines[0])
     for idx, x in enumerate(slice_items, start + 1):
         raw_x_title = "❓ Mystery Song Roulette" if x.get("mystery") else str(x.get("title") or "ᴜɴᴋɴᴏᴡɴ")[:72]
         safe_x_title = html.escape(raw_x_title)
         safe_x_dur = html.escape(str(x.get("dur") or "0:00"))
-        safe_x_by = str(x.get("by") or "ᴜsᴇʀ")
+        safe_x_by = sanitize_telegram_user_html(x.get("by"), default="ᴜsᴇʀ")
         tag = "▶️ ɴᴏᴡ ᴘʟᴀʏɪɴɢ" if idx == 1 else f"#{idx}"
-        lines.append(f"<b>{tag} :</b> {safe_x_title}\n   └ ⏱ <code>{safe_x_dur}</code> · 👤 {safe_x_by}")
+        entry = f"<b>{tag} :</b> {safe_x_title}\n   └ ⏱ <code>{safe_x_dur}</code> · 👤 {safe_x_by}"
+        if cur_len + 1 + len(entry) > 1000:
+            break
+        lines.append(entry)
+        cur_len += 1 + len(entry)
 
-    msg = "\n".join(lines)[:1000]
+    msg = "\n".join(lines)
     try:
         if CallbackQuery.message.photo or CallbackQuery.message.video:
             return await CallbackQuery.edit_message_caption(caption=msg, parse_mode=ParseMode.HTML, reply_markup=buttons)

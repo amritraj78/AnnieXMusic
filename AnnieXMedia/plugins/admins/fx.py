@@ -16,6 +16,7 @@ from AnnieXMedia.utils.database import (
     get_cmode,
     is_247,
     is_active_chat,
+    is_autoadmin_sync,
 )
 from AnnieXMedia.utils.decorators.language import language
 from AnnieXMedia.utils.errors import capture_err
@@ -237,7 +238,7 @@ async def cmd_sleeptimer(_, message: Message, _lang, chat_id: int):
 async def cmd_247(_, message: Message, _lang):
     """Toggle 24/7 Mode so the assistant never auto-leaves idle Voice Chats."""
     uid = message.from_user.id if message.from_user else 0
-    is_anon_admin = bool(message.sender_chat and message.sender_chat.id == message.chat.id)
+    is_anon_admin = bool(message.sender_chat and message.chat and message.sender_chat.id == message.chat.id and await is_autoadmin_sync())
     if not uid and not is_anon_admin:
         return await message.reply_text(_lang["general_3"])
 

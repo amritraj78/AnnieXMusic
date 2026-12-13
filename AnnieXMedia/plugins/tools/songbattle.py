@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import html
 import random
+import re
 import time
 from typing import Any, Dict
 
@@ -96,10 +97,12 @@ async def _finish_battle(chat_id: int, bid: str, panel: Message) -> None:
     winner = b["tracks"][win_idx]
     win_voters = v0 if win_idx == 0 else v1
 
-    for uid in win_voters[:15]:
+    async def _award_voter(uid: int):
         with contextlib.suppress(Exception):
             await update_arcade_profile(uid, b["names"].get(uid, "Voter"), "battle", 30)
             schedule_quest_action(uid, "quiz", b["names"].get(uid, "Voter"))
+
+    await asyncio.gather(*(_award_voter(uid) for uid in win_voters[:15]))
 
     vc_cid = b["vc_chat_id"]
     w_title = html.escape(str(winner.get("title") or "Track")[:52])
@@ -142,8 +145,11 @@ async def cmd_songbattle(_, message: Message):
     try:
         raw = (message.text or "").split(None, 1)
         body = raw[1].strip() if len(raw) > 1 else ""
-        if " vs " in body.lower():
-            parts = body.split(" vs ", 1) if " vs " in body else body.split(" VS ", 1)
+        if re.search(r"\s+vs\s+", body, re.IGNORECASE):
+            parts = re.split(r"\s+vs\s+", body, maxsplit=1, flags=re.IGNORECASE)
+            if len(parts) < 2 or not parts[0].strip() or not parts[1].strip():
+                _ACTIVE_BATTLES.pop(chat_id, None)
+                return await message.reply_text("❌ ᴜsᴇ <code>/songbattle Song A vs Song B</code>.", parse_mode=ParseMode.HTML)
             q1, q2 = parts[0].strip(), parts[1].strip()
         elif "|" in body:
             q1, q2 = [x.strip() for x in body.split("|", 1)]

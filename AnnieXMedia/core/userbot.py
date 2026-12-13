@@ -1,4 +1,6 @@
 # Authored By Certified Coders © 2025
+import asyncio
+import contextlib
 from typing import Optional
 from pyrogram import Client
 
@@ -51,22 +53,25 @@ class Userbot:
         try:
             if not getattr(client, "is_connected", False):
                 await client.start()
-            for group in GROUPS_TO_JOIN:
+            async def _join_g(grp: str) -> None:
+                with contextlib.suppress(Exception):
+                    await client.join_chat(grp)
+
+            async def _notify_log() -> None:
                 try:
-                    await client.join_chat(group)
+                    await client.send_message(
+                        config.LOGGER_ID, f"Annie's Assistant {index} Started"
+                    )
                 except Exception:
-                    pass
+                    LOGGER(__name__).warning(
+                        f"Assistant {index} can't access the log group. Please ensure assistant is added to LOGGER_ID."
+                    )
 
-            try:
-                await client.send_message(
-                    config.LOGGER_ID, f"Annie's Assistant {index} Started"
-                )
-            except Exception:
-                LOGGER(__name__).warning(
-                    f"Assistant {index} can't access the log group. Please ensure assistant is added to LOGGER_ID."
-                )
-
-            me = await client.get_me()
+            me, *_ = await asyncio.gather(
+                client.get_me(),
+                _notify_log(),
+                *(_join_g(g) for g in GROUPS_TO_JOIN),
+            )
             client.id, client.name, client.username = me.id, me.first_name, me.username
             if index not in assistants:
                 assistants.append(index)
@@ -94,16 +99,28 @@ class Userbot:
 
     async def start(self):
         LOGGER(__name__).info("Starting Annie's Assistants...")
-        for idx, client in enumerate((self.one, self.two, self.three, self.four, self.five), 1):
-            await self.start_assistant(client, idx)
+        await asyncio.gather(
+            *(
+                self.start_assistant(client, idx)
+                for idx, client in enumerate((self.one, self.two, self.three, self.four, self.five), 1)
+                if client is not None
+            )
+        )
 
     async def stop(self):
         LOGGER(__name__).info("Stopping Assistants...")
-        for client in (self.one, self.two, self.three, self.four, self.five):
-            if client is not None and (
-                getattr(client, "is_connected", False) or getattr(client, "is_initialized", False)
-            ):
-                try:
-                    await client.stop()
-                except Exception as e:
-                    LOGGER(__name__).warning(f"Error while stopping assistant: {redact_secrets(str(e))}")
+
+        async def _stop_one(client) -> None:
+            try:
+                await client.stop()
+            except Exception as e:
+                LOGGER(__name__).warning(f"Error while stopping assistant: {redact_secrets(str(e))}")
+
+        await asyncio.gather(
+            *(
+                _stop_one(client)
+                for client in (self.one, self.two, self.three, self.four, self.five)
+                if client is not None
+                and (getattr(client, "is_connected", False) or getattr(client, "is_initialized", False))
+            )
+        )

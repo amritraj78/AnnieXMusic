@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import html
 import os
 import aiohttp
@@ -28,7 +29,7 @@ async def download_from_url(path: str, url: str) -> str | None:
         return None
     parent = os.path.dirname(path)
     if parent:
-        os.makedirs(parent, exist_ok=True)
+        await asyncio.to_thread(os.makedirs, parent, exist_ok=True)
     async with aiofiles.open(path, mode="wb") as f:
         await f.write(data)
     return path
@@ -96,7 +97,8 @@ async def upscale_image(_, message: Message):
 
     except Exception as e:
         safe_err = html.escape(redact_secrets(str(e)))
-        await status.edit(f"⚠️ Error: <code>{safe_err}</code>", parse_mode=ParseMode.HTML)
+        with contextlib.suppress(Exception):
+            await status.edit(f"⚠️ Error: <code>{safe_err}</code>", parse_mode=ParseMode.HTML)
     finally:
         if local_path and os.path.exists(local_path):
             try:
@@ -158,7 +160,8 @@ async def draw_image(_, message: Message):
 
     except Exception as e:
         safe_err = html.escape(redact_secrets(str(e)))
-        await status.edit(f"⚠️ Error: <code>{safe_err}</code>", parse_mode=ParseMode.HTML)
+        with contextlib.suppress(Exception):
+            await status.edit(f"⚠️ Error: <code>{safe_err}</code>", parse_mode=ParseMode.HTML)
     finally:
         if os.path.exists(temp_path):
             try:

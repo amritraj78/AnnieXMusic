@@ -61,7 +61,8 @@ async def purge(app: Client, msg: Message):
     if msg.chat.type not in _ALLOWED_PURGE_CHATS:
         return await msg.reply("<b>ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇꜱꜱᴀɢᴇꜱ ɪɴ ᴀ ʙᴀꜱɪᴄ ɢʀᴏᴜᴘ. ᴘʟᴇᴀꜱᴇ ᴄᴏɴᴠᴇʀᴛ ɪᴛ ᴛᴏ ᴀ ꜱᴜᴘᴇʀɢʀᴏᴜᴘ.</b>", parse_mode=ParseMode.HTML)
 
-    if not msg.reply_to_message:
+    replied = msg.reply_to_message
+    if not replied or getattr(replied, "forum_topic_created", None):
         return await msg.reply("<b>ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇꜱꜱᴀɢᴇ ᴛᴏ ꜱᴛᴀʀᴛ ᴘᴜʀɢᴇ!</b>", parse_mode=ParseMode.HTML)
 
     await _run_purge_range(app, msg, silent=False)
@@ -75,7 +76,8 @@ async def spurge(app: Client, msg: Message):
     if msg.chat.type not in _ALLOWED_PURGE_CHATS:
         return await msg.reply("<b>ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇꜱꜱᴀɢᴇꜱ ɪɴ ᴀ ʙᴀꜱɪᴄ ɢʀᴏᴜᴘ. ᴘʟᴇᴀꜱᴇ ᴄᴏɴᴠᴇʀᴛ ɪᴛ ᴛᴏ ᴀ ꜱᴜᴘᴇʀɢʀᴏᴜᴘ.</b>", parse_mode=ParseMode.HTML)
 
-    if not msg.reply_to_message:
+    replied = msg.reply_to_message
+    if not replied or getattr(replied, "forum_topic_created", None):
         return await msg.reply("<b>ʀᴇᴘʟʏ ᴛᴏ ᴀ ᴍᴇꜱꜱᴀɢᴇ ᴛᴏ ꜱᴛᴀʀᴛ ᴘᴜʀɢᴇ!</b>", parse_mode=ParseMode.HTML)
 
     await _run_purge_range(app, msg, silent=True)
@@ -89,10 +91,11 @@ async def del_msg(app: Client, msg: Message):
     if msg.chat.type not in _ALLOWED_PURGE_CHATS:
         return await msg.reply("<b>ɪ ᴄᴀɴ'ᴛ ᴘᴜʀɢᴇ ᴍᴇꜱꜱᴀɢᴇꜱ ɪɴ ᴀ ʙᴀꜱɪᴄ ɢʀᴏᴜᴘ.</b>", parse_mode=ParseMode.HTML)
 
-    if not msg.reply_to_message:
+    replied = msg.reply_to_message
+    if not replied or getattr(replied, "forum_topic_created", None):
         return await msg.reply("<b>ᴡʜᴀᴛ ᴅᴏ ʏᴏᴜ ᴡᴀɴᴛ ᴛᴏ ᴅᴇʟᴇᴛᴇ?</b>", parse_mode=ParseMode.HTML)
 
-    target_id = msg.reply_to_message.id
+    target_id = replied.id
     try:
         try:
             await app.delete_messages(chat_id=msg.chat.id, message_ids=[target_id, msg.id])

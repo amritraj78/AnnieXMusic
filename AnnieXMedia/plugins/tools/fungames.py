@@ -347,8 +347,10 @@ async def _wc_turn_watchdog(chat_id: int, gen: int, turn_msg: Message | None, pl
 
 
 async def _wc_prompt_turn(chat_id: int, g: Dict[str, Any]) -> None:
-    if g.get("timer_task") and not g["timer_task"].done():
-        g["timer_task"].cancel()
+    cur_t = g.get("timer_task")
+    if cur_t and cur_t is not asyncio.current_task() and not cur_t.done():
+        cur_t.cancel()
+    g["timer_task"] = None
     g["gen"] += 1
     gen = g["gen"]
     players = g["players"]

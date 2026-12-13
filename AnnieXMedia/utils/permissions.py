@@ -57,8 +57,10 @@ def parse_time(time_str: str) -> Optional[dt.timedelta]:
 # ────────────────────────────────────────────────────────────
 async def _resolve_user(client: Client, identifier: str | int) -> Optional[User]:
     try:
-        return await client.get_users(identifier)
-    except RPCError:
+        target = int(identifier) if isinstance(identifier, str) and identifier.isascii() and identifier.isdigit() else identifier
+        res = await client.get_users(target)
+        return res[0] if isinstance(res, list) and res else res
+    except Exception:
         return None
 
 
@@ -66,8 +68,11 @@ async def _extract_user_and_tail(
     message: Message, client: Client
 ) -> Tuple[Optional[int], Optional[str], Optional[str]]:
     raw_text = (message.text or message.caption or "").strip()
-    if message.reply_to_message:
-        target_user = message.reply_to_message.from_user
+    replied = message.reply_to_message
+    if replied and getattr(replied, "forum_topic_created", None):
+        replied = None
+    if replied:
+        target_user = replied.from_user
         if not target_user:
             await message.reply_text("Cannot perform action on channel or anonymous message.")
             return None, None, None
@@ -77,7 +82,13 @@ async def _extract_user_and_tail(
         if len(message.command or []) < 2:
             await message.reply_text("Specify a user or reply to someone.")
             return None, None, None
-        target_user = await _resolve_user(client, message.command[1])
+        target_user = None
+        for ent in (message.entities or []):
+            if getattr(ent, "type", None) and ent.type.name == "TEXT_MENTION" and getattr(ent, "user", None):
+                target_user = ent.user
+                break
+        if target_user is None:
+            target_user = await _resolve_user(client, message.command[1])
         if not target_user:
             await message.reply_text("I can’t find that user.")
             return None, None, None

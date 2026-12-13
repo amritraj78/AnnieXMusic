@@ -30,9 +30,10 @@ class RessoAPI:
         html_text = body.decode("utf-8", errors="replace")
 
         def _parse_title(raw_html: str) -> Optional[str]:
-            from bs4 import BeautifulSoup
+            from bs4 import BeautifulSoup, SoupStrainer
 
-            soup = BeautifulSoup(raw_html, "html.parser")
+            head = raw_html[:65536]
+            soup = BeautifulSoup(head, "html.parser", parse_only=SoupStrainer("meta"))
             for tag in soup.find_all("meta"):
                 if tag.get("property") == "og:title":
                     return tag.get("content")

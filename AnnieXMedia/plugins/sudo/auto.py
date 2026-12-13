@@ -2,6 +2,7 @@
 """Owner Zero-Touch Auto-Pilot Panel (20 Engines) & Clean 3-Column Inline Command Center."""
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import html
 import io
@@ -328,29 +329,76 @@ async def _collect_status(chat_id: int) -> dict[str, Any]:
     is_group = chat_id < 0
     snap = get_health_snapshot()
     gprefs = await get_global_auto_prefs()
+
+    async def _v(val: bool) -> bool:
+        return bool(val)
+
+    (
+        ap,
+        al,
+        at,
+        cm,
+        cp,
+        adj,
+        alyr,
+        ws,
+        aw,
+        ai,
+        ae,
+        alev,
+        apf,
+        ac,
+        ah,
+        ast,
+        ab,
+        au,
+        aa,
+        lg,
+    ) = await asyncio.gather(
+        is_autoplay(chat_id) if is_group else _v(gprefs.get("autoplay", True)),
+        is_autolevel(chat_id) if is_group else _v(gprefs.get("autolevel", True)),
+        is_autotrim(chat_id) if is_group else _v(gprefs.get("autotrim", True)),
+        is_clean_mode(chat_id) if is_group else _v(gprefs.get("clean_mode", True)),
+        is_clean_player(chat_id) if is_group else _v(gprefs.get("clean_player", True)),
+        is_autodj(chat_id) if is_group else _v(gprefs.get("autodj", True)),
+        is_autolyrics(chat_id) if is_group else _v(gprefs.get("autolyrics", True)),
+        is_welcome_song(chat_id) if is_group else _v(gprefs.get("welcome_song", True)),
+        is_welcome_on(chat_id) if is_group else _v(gprefs.get("autowelcome", True)),
+        check_pretender(chat_id) if is_group else _v(gprefs.get("autoimposter", True)),
+        is_autoend(),
+        is_autoleave(),
+        is_autoprefetch(),
+        is_autocache(),
+        is_autoheal(),
+        is_autostorage(),
+        is_autobackup(),
+        is_autoupdate(),
+        is_autoadmin_sync(),
+        is_on_off(2),
+    )
     return {
         "is_group": is_group,
-        "autoplay": await is_autoplay(chat_id) if is_group else bool(gprefs.get("autoplay", True)),
-        "autolevel": await is_autolevel(chat_id) if is_group else bool(gprefs.get("autolevel", True)),
-        "autotrim": await is_autotrim(chat_id) if is_group else bool(gprefs.get("autotrim", True)),
-        "clean_mode": await is_clean_mode(chat_id) if is_group else bool(gprefs.get("clean_mode", True)),
-        "clean_player": await is_clean_player(chat_id) if is_group else bool(gprefs.get("clean_player", True)),
-        "autodj": await is_autodj(chat_id) if is_group else bool(gprefs.get("autodj", True)),
-        "autolyrics": await is_autolyrics(chat_id) if is_group else bool(gprefs.get("autolyrics", True)),
-        "welcome_song": await is_welcome_song(chat_id) if is_group else bool(gprefs.get("welcome_song", True)),
-        "autowelcome": await is_welcome_on(chat_id) if is_group else bool(gprefs.get("autowelcome", True)),
-        "autoimposter": await check_pretender(chat_id) if is_group else bool(gprefs.get("autoimposter", True)),
-        "autoend": await is_autoend(),
-        "autoleave": await is_autoleave(),
-        "autoprefetch": await is_autoprefetch(),
-        "autocache": await is_autocache(),
-        "autoheal": await is_autoheal(),
-        "autostorage": await is_autostorage(),
-        "autobackup": await is_autobackup(),
-        "autoupdate": await is_autoupdate(),
-        "autoadmin": await is_autoadmin_sync(),
-        "logger": await is_on_off(2),
-        "heals": int(snap.get("heals", 0)),
+        "autoplay": ap,
+        "autolevel": al,
+        "autotrim": at,
+        "clean_mode": cm,
+        "clean_player": cp,
+        "autodj": adj,
+        "autolyrics": alyr,
+        "welcome_song": ws,
+        "autowelcome": aw,
+        "autoimposter": ai,
+        "autoend": ae,
+        "autoleave": alev,
+        "autoprefetch": apf,
+        "autocache": ac,
+        "autoheal": ah,
+        "autostorage": ast,
+        "autobackup": ab,
+        "autoupdate": au,
+        "autoadmin": aa,
+        "logger": lg,
+        "heals": int(snap.get("recoveries", 0)),
     }
 
 
@@ -560,7 +608,7 @@ def _render_category_page(
         rows.append(
             [
                 InlineKeyboardButton("◀️ ᴘʀᴇᴠ", callback_data=f"auto_panel|cat|{key}|{prev_p}|{org}"),
-                InlineKeyboardButton(f"{page_idx + 1}/{total_pages}", callback_data=f"auto_panel|cat|{key}|{page_idx}|{org}"),
+                InlineKeyboardButton(f"{page_idx + 1}/{total_pages}", callback_data="GetTimer"),
                 InlineKeyboardButton("ɴᴇxᴛ ▶️", callback_data=f"auto_panel|cat|{key}|{next_p}|{org}"),
             ]
         )
@@ -681,11 +729,15 @@ async def _apply_global_or_chat_toggle(chat_id: int, key: str) -> tuple[bool, st
 
 async def _edit_or_send_panel(cb: CallbackQuery, text: str, markup: InlineKeyboardMarkup) -> None:
     """Safely update either a text panel or a photo/video help message without 1024-char truncation."""
+    from pyrogram.errors import MessageNotModified
+
     msg = cb.message
     if msg and (msg.photo or msg.video):
         if len(text) <= 1024:
             try:
                 await msg.edit_caption(caption=text, parse_mode=ParseMode.HTML, reply_markup=markup)
+                return
+            except MessageNotModified:
                 return
             except Exception:
                 pass
@@ -783,7 +835,14 @@ async def cb_owner_auto_panel(_, cb: CallbackQuery):
         is_priv = bool(msg and msg.chat and msg.chat.type == ChatType.PRIVATE)
         out = private_panel(_) if is_priv else start_panel(_)
         u_mention = cb.from_user.mention if cb.from_user else "ᴜꜱᴇʀ"
-        txt = _["start_2"].format(u_mention, app.mention) if is_priv else _["start_1"].format(app.mention, SUPPORT_CHAT)
+        if is_priv:
+            txt = _["start_2"].format(u_mention, app.mention)
+        else:
+            import time
+            from AnnieXMedia.misc import _boot_
+            from AnnieXMedia.utils.formatters import get_readable_time
+
+            txt = _["start_1"].format(app.mention, get_readable_time(max(1, int(time.time() - _boot_))))
         await _edit_or_send_panel(cb, txt, InlineKeyboardMarkup(out))
         return
 

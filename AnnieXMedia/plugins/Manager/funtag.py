@@ -62,16 +62,17 @@ async def _run_mention_loop(client, chat_id: int, message_pool: list[str]):
     except asyncio.CancelledError:
         pass
     finally:
-        manual = chat_id in _stopped_manually
-        _stopped_manually.discard(chat_id)
-        spam_chats.discard(chat_id)
-        active_tags.pop(chat_id, None)
-        _tag_tasks.pop(chat_id, None)
-        if not manual:
-            try:
-                await client.send_message(chat_id, "✅ ᴛᴀɢɢɪɴɢ sᴇssɪᴏɴ ᴇɴᴅᴇᴅ.")
-            except Exception:
-                pass
+        if _tag_tasks.get(chat_id) is asyncio.current_task():
+            manual = chat_id in _stopped_manually
+            _stopped_manually.discard(chat_id)
+            spam_chats.discard(chat_id)
+            active_tags.pop(chat_id, None)
+            _tag_tasks.pop(chat_id, None)
+            if not manual:
+                try:
+                    await client.send_message(chat_id, "✅ ᴛᴀɢɢɪɴɢ sᴇssɪᴏɴ ᴇɴᴅᴇᴅ.")
+                except Exception:
+                    pass
 
 
 async def mention_members(client, message, message_pool, stop_cmd):
@@ -143,6 +144,7 @@ async def tag_all(client, message):
         ["gmstop", "gnstop", "histop", "lifestop", "shayarioff", "tagoff", "tagstop"],
         prefixes=["/", "!"],
     )
+    & filters.group
     & _TAG_FILTERS
 )
 @capture_err

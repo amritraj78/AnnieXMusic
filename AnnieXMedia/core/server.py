@@ -23,6 +23,8 @@ _WEB_DIR = Path(__file__).resolve().parent.parent / "assets" / "web"
 _ASSET_CACHE: Dict[str, Tuple[bytes, bytes, str]] = {}
 _MAX_BODY_BYTES = 65536
 _CONN_SEM: Optional[asyncio.Semaphore] = None
+_ACTIVE_CONNS = 0
+_MAX_CONNS = 160
 _SSE_CLIENTS = 0
 _MAX_SSE_CLIENTS = 16
 _SSE_PER_IP: Dict[str, int] = {}
@@ -112,11 +114,16 @@ async def _read_http_request(
 
     body = b""
     if "content-length" in headers:
+        raw_cl = headers["content-length"]
+        if "," in raw_cl:
+            return method, "__BAD_REQUEST__", query_str, headers, b""
         try:
-            content_len = int(headers["content-length"])
+            content_len = int(raw_cl)
         except ValueError:
             content_len = -1
-        if content_len < 0 or content_len > _MAX_BODY_BYTES:
+        if content_len < 0:
+            return method, "__BAD_REQUEST__", query_str, headers, b""
+        if content_len > _MAX_BODY_BYTES:
             return method, "__TOO_LARGE__", query_str, headers, b""
         if content_len > 0:
             try:
@@ -133,6 +140,7 @@ _HTML_CSP = (
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' https: data:; "
     "connect-src 'self'; "
+    "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; "
     "object-src 'none'; "
     "base-uri 'self'"
 )
@@ -230,8 +238,17 @@ async def _stream_sse_events(writer: asyncio.StreamWriter, headers: Dict[str, st
                 snap = await build_sse_overview_snapshot(headers, query_str)
                 if snap is None:
                     break
+            digest_src = snap
+            if digest_src is not None:
+                stats_part = digest_src.get("stats")
+                if isinstance(stats_part, dict) and "uptime_sec" in stats_part:
+                    stats_clean = {k: v for k, v in stats_part.items() if k != "uptime_sec"}
+                    hash_obj = {**digest_src, "stats": stats_clean}
+                else:
+                    hash_obj = digest_src
+                digest_raw = json.dumps(hash_obj, ensure_ascii=False, separators=(",", ":"))
+                digest = hashlib.sha1(digest_raw.encode("utf-8", errors="ignore")).hexdigest()
             raw_json = json.dumps(snap, ensure_ascii=False, separators=(",", ":"))
-            digest = hashlib.sha1(raw_json.encode("utf-8", errors="ignore")).hexdigest()
             if digest != last_digest:
                 last_digest = digest
                 writer.write(f"event: overview\ndata: {raw_json}\n\n".encode("utf-8"))
@@ -251,9 +268,23 @@ async def _stream_sse_events(writer: asyncio.StreamWriter, headers: Dict[str, st
 
 
 async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
-    sem = _CONN_SEM if _CONN_SEM is not None else contextlib.nullcontext()
-    async with sem:
+    global _ACTIVE_CONNS
+    if _ACTIVE_CONNS >= _MAX_CONNS:
+        try:
+            writer.write(_send_response_bytes(503, "application/json; charset=utf-8", b'{"error":"Server busy"}\n'))
+            await asyncio.wait_for(writer.drain(), timeout=1.0)
+        except Exception:
+            pass
+        try:
+            writer.close()
+        except Exception:
+            pass
+        return
+    _ACTIVE_CONNS += 1
+    try:
         await _handle_request_inner(reader, writer)
+    finally:
+        _ACTIVE_CONNS = max(0, _ACTIVE_CONNS - 1)
 
 
 async def _handle_request_inner(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
@@ -282,6 +313,10 @@ async def _handle_request_inner(reader: asyncio.StreamReader, writer: asyncio.St
             resp = _send_response_bytes(
                 501, "application/json; charset=utf-8", b'{"error":"Chunked transfer encoding not supported"}\n', method
             )
+        elif path == "__BAD_REQUEST__":
+            resp = _send_response_bytes(
+                400, "application/json; charset=utf-8", b'{"error":"Bad request"}\n', method
+            )
         elif path == "__TOO_LARGE__":
             resp = _send_response_bytes(
                 413, "application/json; charset=utf-8", b'{"error":"Payload too large"}\n', method
@@ -307,35 +342,41 @@ async def _handle_request_inner(reader: asyncio.StreamReader, writer: asyncio.St
             body = (json.dumps(payload) + "\n").encode("utf-8")
             resp = _send_response_bytes(200, "application/json; charset=utf-8", body, method)
         elif path == "/app":
-            asset = await _load_web_asset_async("app.html")
-            if asset is None:
-                resp = _send_response_bytes(404, "text/plain; charset=utf-8", b"Mini App not found", method)
-            else:
-                resp = _serve_asset_response(asset, headers, method)
+            sem = _CONN_SEM if _CONN_SEM is not None else contextlib.nullcontext()
+            async with sem:
+                asset = await _load_web_asset_async("app.html")
+                if asset is None:
+                    resp = _send_response_bytes(404, "text/plain; charset=utf-8", b"Mini App not found", method)
+                else:
+                    resp = _serve_asset_response(asset, headers, method)
         elif path == "/game":
-            asset = await _load_web_asset_async("game.html")
-            if asset is None:
-                resp = _send_response_bytes(404, "text/plain; charset=utf-8", b"Game not found", method)
-            else:
-                resp = _serve_asset_response(asset, headers, method)
+            sem = _CONN_SEM if _CONN_SEM is not None else contextlib.nullcontext()
+            async with sem:
+                asset = await _load_web_asset_async("game.html")
+                if asset is None:
+                    resp = _send_response_bytes(404, "text/plain; charset=utf-8", b"Game not found", method)
+                else:
+                    resp = _serve_asset_response(asset, headers, method)
         elif path == "/api/events" and method == "GET":
             await _stream_sse_events(writer, headers, query_str)
             return
         elif path.startswith("/api/"):
             from AnnieXMedia.core.webapp_api import handle_api_request
 
-            try:
-                code, payload = await handle_api_request(method, path, query_str, headers, body_bytes)
-            except Exception as api_exc:
-                with contextlib.suppress(Exception):
-                    from AnnieXMedia.core.self_heal import report_and_heal_error
-                    from AnnieXMedia.core.security import redact_secrets
+            sem = _CONN_SEM if _CONN_SEM is not None else contextlib.nullcontext()
+            async with sem:
+                try:
+                    code, payload = await handle_api_request(method, path, query_str, headers, body_bytes)
+                except Exception as api_exc:
+                    with contextlib.suppress(Exception):
+                        from AnnieXMedia.core.self_heal import report_and_heal_error
+                        from AnnieXMedia.core.security import redact_secrets
 
-                    log.warning(f"API handler error on {path}: {redact_secrets(str(api_exc))[:220]}")
-                    report_and_heal_error(api_exc, source=f"api:{path}")
-                code, payload = 500, {"error": "Internal server error."}
-            body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-            resp = _send_response_bytes(code, "application/json; charset=utf-8", body, method)
+                        log.warning(f"API handler error on {path}: {redact_secrets(str(api_exc))[:220]}")
+                        report_and_heal_error(api_exc, source=f"api:{path}")
+                    code, payload = 500, {"error": "Internal server error."}
+                body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+                resp = _send_response_bytes(code, "application/json; charset=utf-8", body, method)
         elif path == "/":
             uptime = int(time.time() - _start_time)
             html = (

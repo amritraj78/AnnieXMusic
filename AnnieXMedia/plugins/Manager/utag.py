@@ -63,12 +63,19 @@ async def _run_utag(client: Client, message: Message, replied, text: str):
                     break
                 except Exception as e:
                     LOGGER(__name__).debug("utag batch reply failed in %s: %s", chat_id, e)
-                    await client.send_message(
-                        chat_id,
-                        batch_body,
-                        parse_mode=ParseMode.HTML,
-                        disable_web_page_preview=True,
-                    )
+                    try:
+                        await client.send_message(
+                            chat_id,
+                            batch_body,
+                            parse_mode=ParseMode.HTML,
+                            disable_web_page_preview=True,
+                        )
+                    except FloodWait as fw:
+                        await asyncio.sleep(min(int(fw.value), 60))
+                    except (ChannelPrivate, ChatAdminRequired, ChatWriteForbidden):
+                        break
+                    except Exception:
+                        pass
 
                 await asyncio.sleep(3)
                 usernum, usertxt = 0, ""
@@ -90,6 +97,15 @@ async def _run_utag(client: Client, message: Message, replied, text: str):
                 await asyncio.sleep(min(int(e.value), 60))
             except Exception as e:
                 LOGGER(__name__).debug("utag final reply failed in %s: %s", chat_id, e)
+                try:
+                    await client.send_message(
+                        chat_id,
+                        batch_body,
+                        parse_mode=ParseMode.HTML,
+                        disable_web_page_preview=True,
+                    )
+                except Exception:
+                    pass
 
         if chat_id not in _stopped_manually:
             try:
@@ -102,9 +118,10 @@ async def _run_utag(client: Client, message: Message, replied, text: str):
     except asyncio.CancelledError:
         pass
     finally:
-        _stopped_manually.discard(chat_id)
-        spam_chats.discard(chat_id)
-        _utag_tasks.pop(chat_id, None)
+        if _utag_tasks.get(chat_id) is asyncio.current_task():
+            _stopped_manually.discard(chat_id)
+            spam_chats.discard(chat_id)
+            _utag_tasks.pop(chat_id, None)
 
 
 @app.on_message(
@@ -124,9 +141,13 @@ async def tag_all_users(client: Client, message: Message):
             parse_mode=ParseMode.HTML,
         )
 
-    replied = message.reply_to_message
+    replied = (
+        message.reply_to_message
+        if message.reply_to_message and not getattr(message.reply_to_message, "forum_topic_created", None)
+        else None
+    )
     parts = (message.text or message.caption or "").split(None, 1)
-    text = parts[1] if len(parts) > 1 else ""
+    text = parts[1][:2000] if len(parts) > 1 else ""
 
     if not replied and not text:
         return await message.reply(

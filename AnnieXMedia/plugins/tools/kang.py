@@ -1,6 +1,7 @@
 # Authored By Certified Coders © 2025
 import os
 import asyncio
+import contextlib
 import html
 import shutil
 import tempfile
@@ -143,6 +144,13 @@ async def _prepare_media(message, tmp_dir: str, notify) -> Tuple[str, str, bool,
             except Exception:
                 pass
             raise RuntimeError("Video conversion timed out.")
+        except asyncio.CancelledError:
+            try:
+                proc.kill()
+                await proc.wait()
+            except Exception:
+                pass
+            raise
         if proc.returncode != 0:
             raise RuntimeError(stderr.decode("utf-8", errors="replace")[:300])
         return "video", out_v, False, True
@@ -263,13 +271,17 @@ async def kang(client, message):
         )
 
     except FloodWait as e:
-        await notify.edit(f"flood wait – retry in {int(e.value)}s")
+        with contextlib.suppress(Exception):
+            await notify.edit(f"flood wait – retry in {int(e.value)}s")
     except (StickerEmojiInvalid, PeerIdInvalid, FileReferenceExpired, RPCError) as err:
-        await notify.edit(f"error: <code>{html.escape(str(err))}</code>", parse_mode=ParseMode.HTML)
+        with contextlib.suppress(Exception):
+            await notify.edit(f"error: <code>{html.escape(str(err))}</code>", parse_mode=ParseMode.HTML)
     except ValueError as err:
-        await notify.edit(f"error: <code>{html.escape(str(err))}</code>", parse_mode=ParseMode.HTML)
+        with contextlib.suppress(Exception):
+            await notify.edit(f"error: <code>{html.escape(str(err))}</code>", parse_mode=ParseMode.HTML)
     except Exception as err:
         LOGGER(__name__).exception("Kang failed")
-        await notify.edit(f"unexpected error: <code>{html.escape(str(err))}</code>", parse_mode=ParseMode.HTML)
+        with contextlib.suppress(Exception):
+            await notify.edit(f"unexpected error: <code>{html.escape(str(err))}</code>", parse_mode=ParseMode.HTML)
     finally:
         await asyncio.to_thread(shutil.rmtree, tmp_dir, True)

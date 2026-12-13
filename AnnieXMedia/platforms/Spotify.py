@@ -40,11 +40,18 @@ class SpotifyAPI:
     async def valid(self, link: Optional[str]) -> bool:
         return bool(re.search(self.regex, link or ""))
 
-    async def _call(self, fn, *args):
-        if not self.spotify:
-            raise RuntimeError("Spotify credentials not configured")
+    async def _ensure_spotify(self):
+        if self._spotify is not None:
+            return self._spotify
         async with self._lock:
-            return await asyncio.wait_for(asyncio.to_thread(fn, *args), timeout=15.0)
+            return self.spotify
+
+    async def _call(self, fn_name: str, *args):
+        client = await self._ensure_spotify()
+        if not client:
+            raise RuntimeError("Spotify credentials not configured")
+        fn = getattr(client, fn_name)
+        return await asyncio.wait_for(asyncio.to_thread(fn, *args), timeout=15.0)
 
     def _format_artists(self, name: str, artists: list) -> str:
         info = str(name or "")
@@ -57,7 +64,7 @@ class SpotifyAPI:
         return info.strip()
 
     async def track(self, link: str):
-        track = await self._call(self.spotify.track, link)
+        track = await self._call("track", link)
         if not isinstance(track, dict) or not track.get("name"):
             return None, None
         info = self._format_artists(track.get("name", ""), track.get("artists") or [])
@@ -81,7 +88,7 @@ class SpotifyAPI:
         return track_details, track_details["vidid"]
 
     async def playlist(self, url: str):
-        playlist = await self._call(self.spotify.playlist, url)
+        playlist = await self._call("playlist", url)
         if not isinstance(playlist, dict):
             return [], ""
         playlist_id = str(playlist.get("id") or "")
@@ -95,7 +102,7 @@ class SpotifyAPI:
         return results, playlist_id
 
     async def album(self, url: str):
-        album = await self._call(self.spotify.album, url)
+        album = await self._call("album", url)
         if not isinstance(album, dict):
             return [], ""
         album_id = str(album.get("id") or "")
@@ -108,12 +115,14 @@ class SpotifyAPI:
         return results, album_id
 
     async def artist(self, url: str):
-        artistinfo = await self._call(self.spotify.artist, url)
+        artistinfo, artisttoptracks = await asyncio.gather(
+            self._call("artist", url),
+            self._call("artist_top_tracks", url),
+        )
         if not isinstance(artistinfo, dict):
             return [], ""
         artist_id = str(artistinfo.get("id") or "")
         results = []
-        artisttoptracks = await self._call(self.spotify.artist_top_tracks, url)
         for item in (artisttoptracks or {}).get("tracks") or []:
             if not isinstance(item, dict) or not item.get("name"):
                 continue

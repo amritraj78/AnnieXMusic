@@ -42,11 +42,15 @@ async def _handle_empty_after_skip(
     last_track: dict | None,
 ) -> list | None:
     """Switch to Smart Autoplay Radio on empty queue if enabled, else stop Voice Chat cleanly."""
-    if last_track and await is_autoplay(chat_id):
-        await queue_smart_autoplay_track(chat_id, last_track)
-        queued_now = db.get(chat_id)
-        if queued_now:
-            return queued_now
+    if last_track:
+        ap_on = await is_autoplay(chat_id)
+        if not ap_on and message.chat and message.chat.id != chat_id:
+            ap_on = await is_autoplay(message.chat.id)
+        if ap_on:
+            await queue_smart_autoplay_track(chat_id, last_track)
+            queued_now = db.get(chat_id)
+            if queued_now:
+                return queued_now
     with contextlib.suppress(Exception):
         await message.reply_text(
             text=_["admin_6"].format(
@@ -70,34 +74,42 @@ async def skip(cli, message: Message, _, chat_id):
     popped_items = []
     last_popped = None
     has_next = False
+    err_reply = None
+    loop_val = None
+    if len(message.command) >= 2:
+        loop_val = await get_loop(chat_id)
     async with StreamController._lock_for(chat_id):
         StreamController._mark_transition(chat_id)
         check = db.get(chat_id)
         if not check:
-            return await message.reply_text(_["queue_2"])
-        if len(message.command) >= 2:
-            loop = await get_loop(chat_id)
-            if loop != 0:
-                return await message.reply_text(_["admin_8"])
-            state = message.command[1].strip()
-            if not (state.isascii() and state.isdigit()):
-                return await message.reply_text(_["admin_9"])
-            count_skip = int(state)
-            queued_ahead = len(check) - 1
-            if queued_ahead < 1:
-                return await message.reply_text(_["admin_10"])
-            if not (1 <= count_skip <= queued_ahead):
-                return await message.reply_text(_["admin_11"].format(queued_ahead))
-            for _idx in range(count_skip):
-                popped = check.pop(0)
-                popped_items.append(popped)
-                last_popped = popped
-                if not check:
-                    break
+            err_reply = _["queue_2"]
+        elif len(message.command) >= 2:
+            if loop_val != 0:
+                err_reply = _["admin_8"]
+            else:
+                state = message.command[1].strip()
+                if not (state.isascii() and state.isdigit()):
+                    err_reply = _["admin_9"]
+                else:
+                    count_skip = int(state)
+                    queued_ahead = len(check) - 1
+                    if queued_ahead < 1:
+                        err_reply = _["admin_10"]
+                    elif not (1 <= count_skip <= queued_ahead):
+                        err_reply = _["admin_11"].format(queued_ahead)
+                    else:
+                        for _idx in range(count_skip):
+                            popped = check.pop(0)
+                            popped_items.append(popped)
+                            last_popped = popped
+                            if not check:
+                                break
         else:
             last_popped = check.pop(0)
             popped_items.append(last_popped)
         has_next = bool(check)
+    if err_reply:
+        return await message.reply_text(err_reply)
 
     for p in popped_items:
         if p:
@@ -140,21 +152,24 @@ async def skip(cli, message: Message, _, chat_id):
                 await mystic.edit_text(err_msg, parse_mode=ParseMode.HTML)
         else:
             await message.reply_text(err_msg, parse_mode=ParseMode.HTML)
+        from AnnieXMedia.utils.database import group_assistant
+
+        with contextlib.suppress(Exception):
+            await StreamController._abort_failed_track(await group_assistant(StreamController, chat_id), chat_id, pop_front=True)
         return
 
-    image = None
-    if "index_" not in queued and videoid not in ("telegram", "soundcloud"):
-        with contextlib.suppress(Exception):
-            image = await YouTube.thumbnail(videoid, True)
-
     try:
-        await StreamController.skip_stream(chat_id, src, video=status, image=image)
+        await StreamController.skip_stream(chat_id, src, video=status, image=None)
     except Exception:
         if mystic:
             with contextlib.suppress(Exception):
                 await mystic.edit_text(_["call_6"])
         else:
             await message.reply_text(_["call_6"])
+        from AnnieXMedia.utils.database import group_assistant
+
+        with contextlib.suppress(Exception):
+            await StreamController._abort_failed_track(await group_assistant(StreamController, chat_id), chat_id, pop_front=True)
         return
 
     await music_on(chat_id)

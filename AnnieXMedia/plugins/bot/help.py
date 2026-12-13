@@ -32,15 +32,26 @@ async def _safe_help_edit(cb: types.CallbackQuery, text: str, reply_markup=None)
         pass
     msg = cb.message
     if msg and (msg.photo or msg.video):
+        if len(text) <= 1024:
+            try:
+                return await cb.edit_message_caption(
+                    caption=text,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=reply_markup,
+                )
+            except Exception:
+                pass
         try:
-            cap_txt = text if len(text) <= 1024 else text[:1000].rsplit("\n", 1)[0]
-            return await cb.edit_message_caption(
-                caption=cap_txt,
+            await app.send_message(
+                msg.chat.id,
+                text=text[:4096],
                 parse_mode=ParseMode.HTML,
                 reply_markup=reply_markup,
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
             )
+            return
         except Exception:
-            pass
+            return
     try:
         return await cb.edit_message_text(
             text=text[:4096],
@@ -49,15 +60,7 @@ async def _safe_help_edit(cb: types.CallbackQuery, text: str, reply_markup=None)
             link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
     except Exception:
-        try:
-            cap_txt = text if len(text) <= 1024 else text[:1000].rsplit("\n", 1)[0]
-            return await cb.edit_message_caption(
-                caption=cap_txt,
-                parse_mode=ParseMode.HTML,
-                reply_markup=reply_markup,
-            )
-        except Exception:
-            pass
+        pass
 
 
 @app.on_message(filters.command(["help"]) & filters.private & ~BANNED_USERS)
@@ -247,7 +250,14 @@ async def back_to_main_cb(client: Client, CallbackQuery: types.CallbackQuery, _)
     is_priv = bool(CallbackQuery.message and CallbackQuery.message.chat.type == ChatType.PRIVATE)
     out = private_panel(_) if is_priv else start_panel(_)
     user_mention = CallbackQuery.from_user.mention if CallbackQuery.from_user else "User"
-    txt = _["start_2"].format(user_mention, app.mention) if is_priv else _["start_1"].format(app.mention, SUPPORT_CHAT)
+    if is_priv:
+        txt = _["start_2"].format(user_mention, app.mention)
+    else:
+        import time
+        from AnnieXMedia.misc import _boot_
+        from AnnieXMedia.utils.formatters import get_readable_time
+
+        txt = _["start_1"].format(app.mention, get_readable_time(max(1, int(time.time() - _boot_))))
     await _safe_help_edit(
         CallbackQuery,
         txt,

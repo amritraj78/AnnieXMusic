@@ -89,6 +89,12 @@ def _usage(cmd: str) -> str:
 async def _info(msg: Message, text: str):
     await msg.reply_text(text)
 
+def _replied_msg(message: Message):
+    rep = getattr(message, "reply_to_message", None)
+    if rep and not getattr(rep, "forum_topic_created", None):
+        return rep
+    return None
+
 def _format_success(action: str, chat: Message, uid: int, name: str, title: Optional[str] = None) -> str:
     chat_name = html.escape(chat.chat.title or "this chat")
     user_m    = mention(uid, name)
@@ -114,7 +120,7 @@ def _format_success(action: str, chat: Message, uid: int, name: str, title: Opti
 @capture_err
 @admin_required("can_promote_members")
 async def promote_command(client, message: Message):
-    if len(message.command) == 1 and not message.reply_to_message:
+    if len(message.command) == 1 and not _replied_msg(message):
         return await _info(message, _usage("promote"))
 
     uid, name, title = await extract_user_and_title(message, client)
@@ -157,7 +163,7 @@ async def promote_command(client, message: Message):
 @capture_err
 @admin_required("can_promote_members")
 async def fullpromote_command(client, message: Message):
-    if len(message.command) == 1 and not message.reply_to_message:
+    if len(message.command) == 1 and not _replied_msg(message):
         return await _info(message, _usage("fullpromote"))
 
     uid, name, title = await extract_user_and_title(message, client)
@@ -200,7 +206,7 @@ async def fullpromote_command(client, message: Message):
 @capture_err
 @admin_required("can_promote_members")
 async def demote_command(client, message: Message):
-    if len(message.command) == 1 and not message.reply_to_message:
+    if len(message.command) == 1 and not _replied_msg(message):
         return await _info(message, _usage("demote"))
 
     uid, name, _ = await extract_user_and_title(message, client)
@@ -310,12 +316,13 @@ async def restore_pending_tempadmins() -> int:
 @capture_err
 @admin_required("can_promote_members")
 async def tempadmin_command(client, message: Message):
-    if ((not message.reply_to_message and len(message.command) < 3) or
-        (message.reply_to_message and len(message.command) < 2)):
+    rep = _replied_msg(message)
+    if ((not rep and len(message.command) < 3) or
+        (rep and len(message.command) < 2)):
         return await _info(message, _usage("tempadmin"))
 
     raw_text = (message.text or message.caption or "").strip()
-    if message.reply_to_message:
+    if rep:
         user = message.reply_to_message.from_user
         if not user:
             return await message.reply_text("I cannot promote a channel or anonymous admin.")

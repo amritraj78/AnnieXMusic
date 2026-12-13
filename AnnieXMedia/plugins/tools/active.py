@@ -34,32 +34,36 @@ async def _format_active_list(
     served_chats = await fetch_fn()
     text = ""
     j = 0
-    for x in served_chats:
-        try:
-            chat = await app.get_chat(x)
-            title = html.escape(unidecode(chat.title or "Chat").upper())
-            if chat.username:
-                link = f'<a href="https://t.me/{html.escape(chat.username)}">{title}</a>'
-            else:
-                link = title
-            suffix = f" [<code>{x}</code>]" if include_id else ""
-            line = f"<b>{j + 1}.</b> {link}{suffix}\n"
-            if len(text) + len(line) < 3800:
-                text += line
-            j += 1
-        except _PERMANENT_CHAT_ERRORS:
-            await remove_fn(x)
-        except FloodWait as fw:
-            await asyncio.sleep(min(int(fw.value), 10))
-            line = f"<b>{j + 1}.</b> <code>{x}</code>\n"
-            if len(text) + len(line) < 3800:
-                text += line
-            j += 1
-        except Exception:
-            line = f"<b>{j + 1}.</b> <code>{x}</code>\n"
-            if len(text) + len(line) < 3800:
-                text += line
-            j += 1
+    sem = asyncio.Semaphore(10)
+
+    async def _fetch_chat_line(x: int):
+        async with sem:
+            try:
+                chat = await app.get_chat(x)
+                title = html.escape(unidecode(chat.title or "Chat").upper())
+                if chat.username:
+                    link = f'<a href="https://t.me/{html.escape(chat.username)}">{title}</a>'
+                else:
+                    link = title
+                suffix = f" [<code>{x}</code>]" if include_id else ""
+                return f"{link}{suffix}"
+            except _PERMANENT_CHAT_ERRORS:
+                await remove_fn(x)
+                return None
+            except FloodWait as fw:
+                await asyncio.sleep(min(int(fw.value), 10))
+                return f"<code>{x}</code>"
+            except Exception:
+                return f"<code>{x}</code>"
+
+    results = await asyncio.gather(*(_fetch_chat_line(x) for x in served_chats))
+    for body in results:
+        if body is None:
+            continue
+        line = f"<b>{j + 1}.</b> {body}\n"
+        if len(text) + len(line) < 3800:
+            text += line
+        j += 1
 
     if not text:
         await mystic.edit_text(empty_text, parse_mode=ParseMode.HTML)

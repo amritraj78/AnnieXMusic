@@ -176,25 +176,26 @@ async def cmd_remove_queue(_, message: Message, _lang):
 
     arg = message.command[1].strip().lower() if len(message.command or []) > 1 else ""
     removed = None
+    err_reply = None
+    idx = 0
     async with StreamController._lock_for(vc_cid):
         q_list = db.get(vc_cid) or []
         if len(q_list) <= 1:
-            return await message.reply_text("📭 <b>ɴᴏ ᴜᴘᴄᴏᴍɪɴɢ ᴛʀᴀᴄᴋs ᴛᴏ ʀᴇᴍᴏᴠᴇ.</b>", parse_mode=ParseMode.HTML)
-        if arg == "last":
-            idx = len(q_list) - 1
-        elif arg.isascii() and arg.isdigit():
-            idx = int(arg)
+            err_reply = "📭 <b>ɴᴏ ᴜᴘᴄᴏᴍɪɴɢ ᴛʀᴀᴄᴋs ᴛᴏ ʀᴇᴍᴏᴠᴇ.</b>"
         else:
-            return await message.reply_text(
-                f"🗑️ <b>ᴜsᴀɢᴇ :</b> <code>/remove &lt;1-{len(q_list) - 1} | last&gt;</code>",
-                parse_mode=ParseMode.HTML,
-            )
-        if not (1 <= idx < len(q_list)):
-            return await message.reply_text(
-                f"❌ <b>ɪɴᴠᴀʟɪᴅ ᴘᴏsɪᴛɪᴏɴ.</b> ᴠᴀʟɪᴅ ʀᴀɴɢᴇ: <code>1-{len(q_list) - 1}</code>.",
-                parse_mode=ParseMode.HTML,
-            )
-        removed = q_list.pop(idx)
+            if arg == "last":
+                idx = len(q_list) - 1
+            elif arg.isascii() and arg.isdigit():
+                idx = int(arg)
+            else:
+                err_reply = f"🗑️ <b>ᴜsᴀɢᴇ :</b> <code>/remove &lt;1-{len(q_list) - 1} | last&gt;</code>"
+            if err_reply is None:
+                if not (1 <= idx < len(q_list)):
+                    err_reply = f"❌ <b>ɪɴᴠᴀʟɪᴅ ᴘᴏsɪᴛɪᴏɴ.</b> ᴠᴀʟɪᴅ ʀᴀɴɢᴇ: <code>1-{len(q_list) - 1}</code>."
+                else:
+                    removed = q_list.pop(idx)
+    if err_reply:
+        return await message.reply_text(err_reply, parse_mode=ParseMode.HTML)
 
     if removed:
         await auto_clean(removed)
@@ -228,20 +229,22 @@ async def cmd_move_queue(_, message: Message, _lang):
         )
     src_i, dst_i = int(args[0]), int(args[1])
 
+    err_reply = None
+    item = None
     async with StreamController._lock_for(vc_cid):
         q_list = db.get(vc_cid) or []
         max_idx = len(q_list) - 1
         if max_idx < 2:
-            return await message.reply_text("ℹ️ <b>ɴᴇᴇᴅ ᴀᴛ ʟᴇᴀsᴛ 2 ᴜᴘᴄᴏᴍɪɴɢ ᴛʀᴀᴄᴋs ᴛᴏ ʀᴇᴏʀᴅᴇʀ.</b>", parse_mode=ParseMode.HTML)
-        if not (1 <= src_i <= max_idx and 1 <= dst_i <= max_idx):
-            return await message.reply_text(
-                f"❌ <b>ᴘᴏsɪᴛɪᴏɴs ᴍᴜsᴛ ʙᴇ ʙᴇᴛᴡᴇᴇɴ <code>1</code> ᴀɴᴅ <code>{max_idx}</code>.</b>",
-                parse_mode=ParseMode.HTML,
-            )
-        if src_i == dst_i:
-            return await message.reply_text("ℹ️ <b>ᴛʀᴀᴄᴋ ɪs ᴀʟʀᴇᴀᴅʏ ᴀᴛ ᴛʜᴀᴛ ᴘᴏsɪᴛɪᴏɴ.</b>", parse_mode=ParseMode.HTML)
-        item = q_list.pop(src_i)
-        q_list.insert(dst_i, item)
+            err_reply = "ℹ️ <b>ɴᴇᴇᴅ ᴀᴛ ʟᴇᴀsᴛ 2 ᴜᴘᴄᴏᴍɪɴɢ ᴛʀᴀᴄᴋs ᴛᴏ ʀᴇᴏʀᴅᴇʀ.</b>"
+        elif not (1 <= src_i <= max_idx and 1 <= dst_i <= max_idx):
+            err_reply = f"❌ <b>ᴘᴏsɪᴛɪᴏɴs ᴍᴜsᴛ ʙᴇ ʙᴇᴛᴡᴇᴇɴ <code>1</code> ᴀɴᴅ <code>{max_idx}</code>.</b>"
+        elif src_i == dst_i:
+            err_reply = "ℹ️ <b>ᴛʀᴀᴄᴋ ɪs ᴀʟʀᴇᴀᴅʏ ᴀᴛ ᴛʜᴀᴛ ᴘᴏsɪᴛɪᴏɴ.</b>"
+        else:
+            item = q_list.pop(src_i)
+            q_list.insert(dst_i, item)
+    if err_reply:
+        return await message.reply_text(err_reply, parse_mode=ParseMode.HTML)
 
     schedule_snapshot_save(vc_cid, force=True)
     schedule_prefetch_next(vc_cid)
@@ -273,16 +276,20 @@ async def cmd_jump_queue(_, message: Message, _lang):
     target_idx = int(arg)
 
     popped = None
+    err_reply = None
     async with StreamController._lock_for(vc_cid):
         StreamController._mark_transition(vc_cid)
         q_list = db.get(vc_cid) or []
         if len(q_list) <= 1:
-            return await message.reply_text(_lang["admin_10"])
-        if not (1 <= target_idx < len(q_list)):
-            return await message.reply_text(_lang["admin_11"].format(len(q_list) - 1))
-        chosen = q_list.pop(target_idx)
-        popped = q_list.pop(0)
-        q_list.insert(0, chosen)
+            err_reply = _lang["admin_10"]
+        elif not (1 <= target_idx < len(q_list)):
+            err_reply = _lang["admin_11"].format(len(q_list) - 1)
+        else:
+            chosen = q_list.pop(target_idx)
+            popped = q_list.pop(0)
+            q_list.insert(0, chosen)
+    if err_reply:
+        return await message.reply_text(err_reply)
 
     if popped:
         await auto_clean(popped)
@@ -293,7 +300,6 @@ async def cmd_jump_queue(_, message: Message, _lang):
         return
     queued = str(next_track.get("file") or "")
     status = str(next_track.get("streamtype") or "") == "video"
-    videoid = str(next_track.get("vidid") or "")
     mystic = None
     if "vid_" in queued:
         mystic = await message.reply_text(_lang["call_7"], link_preview_options=LinkPreviewOptions(is_disabled=True))
@@ -307,35 +313,40 @@ async def cmd_jump_queue(_, message: Message, _lang):
                 await mystic.edit_text(_lang["call_6"])
         else:
             await message.reply_text(_lang["call_6"])
+        from AnnieXMedia.utils.database import group_assistant
+
+        with contextlib.suppress(Exception):
+            await StreamController._abort_failed_track(await group_assistant(StreamController, vc_cid), vc_cid, pop_front=True)
         return
 
-    image = None
-    if "index_" not in queued and videoid not in ("telegram", "soundcloud"):
-        with contextlib.suppress(Exception):
-            image = await YouTube.thumbnail(videoid, True)
-
     try:
-        await StreamController.skip_stream(vc_cid, src, video=status, image=image)
+        await StreamController.skip_stream(vc_cid, src, video=status, image=None)
     except Exception:
         if mystic:
             with contextlib.suppress(Exception):
                 await mystic.edit_text(_lang["call_6"])
         else:
             await message.reply_text(_lang["call_6"])
+        from AnnieXMedia.utils.database import group_assistant
+
+        with contextlib.suppress(Exception):
+            await StreamController._abort_failed_track(await group_assistant(StreamController, vc_cid), vc_cid, pop_front=True)
         return
 
     await music_on(vc_cid)
-    if db.get(vc_cid):
+    cur_list = db.get(vc_cid)
+    if cur_list and isinstance(cur_list[0], dict):
         if direct and "vid_" in queued:
-            db[vc_cid][0]["file"] = src
-        db[vc_cid][0]["played"] = 0
-        db[vc_cid][0]["played_started_at"] = time.time()
-        db[vc_cid][0]["_vc_chat_id"] = vc_cid
-        record_played_track(vc_cid, db[vc_cid][0])
+            cur_list[0]["file"] = src
+        cur_list[0]["played"] = 0
+        cur_list[0]["played_started_at"] = time.time()
+        cur_list[0]["_vc_chat_id"] = vc_cid
+        record_played_track(vc_cid, cur_list[0])
         schedule_snapshot_save(vc_cid, force=True)
     if mystic:
         with contextlib.suppress(Exception):
             await mystic.delete()
 
-    await send_now_playing_card(message.chat.id, db[vc_cid][0], _lang, reply_msg=message)
+    if cur_list:
+        await send_now_playing_card(message.chat.id, cur_list[0], _lang, reply_msg=message)
     schedule_prefetch_next(vc_cid)

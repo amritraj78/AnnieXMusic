@@ -72,7 +72,7 @@ def _clean_html(val) -> str:
     return html.escape(str(val))
 
 
-async def format_info(info, fallback_domain: str):
+async def format_info(info, fallback_domain: str, pre_ip: str | None = None):
     def clean(item):
         if isinstance(item, list):
             return item[0] if item else None
@@ -91,10 +91,13 @@ async def format_info(info, fallback_domain: str):
         nameservers = "N/A"
     age = get_domain_age(creation)
 
-    try:
-        ip = await asyncio.to_thread(socket.gethostbyname, str(domain))
-    except Exception:
-        ip = "Unavailable"
+    if pre_ip and pre_ip != "Unavailable":
+        ip = pre_ip
+    else:
+        try:
+            ip = await asyncio.to_thread(socket.gethostbyname, str(domain))
+        except Exception:
+            ip = "Unavailable"
 
     location_data = await get_ip_location(ip) if ip != "Unavailable" else None
     if location_data:
@@ -117,7 +120,7 @@ async def format_info(info, fallback_domain: str):
     )
 
 
-@app.on_message(filters.command("domain") & ~BANNED_USERS)
+@app.on_message(filters.command("domain") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def domain_lookup(_, message):
     if len(message.command) < 2:
@@ -131,11 +134,21 @@ async def domain_lookup(_, message):
     if not _DOMAIN_RE.match(domain_name):
         return await message.reply("⚠️ Please provide a valid public domain name.")
     status = await message.reply("🔎 Looking up domain...")
-    data = await get_domain_info(domain_name)
+
+    async def _resolve_ip_safe():
+        try:
+            return await asyncio.to_thread(socket.gethostbyname, domain_name)
+        except Exception:
+            return "Unavailable"
+
+    data, resolved_ip = await asyncio.gather(
+        get_domain_info(domain_name),
+        _resolve_ip_safe(),
+    )
 
     if not data or not getattr(data, "domain_name", None):
         return await status.edit("⚠️ Failed to retrieve WHOIS data.")
 
-    response = await format_info(data, domain_name)
+    response = await format_info(data, domain_name, pre_ip=resolved_ip)
     with contextlib.suppress(Exception):
         await status.edit(response, parse_mode=ParseMode.HTML)
