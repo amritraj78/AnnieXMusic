@@ -5,6 +5,8 @@ import html
 import os
 import tempfile
 
+import aiofiles
+
 from pyrogram import Client, filters
 from pyrogram.enums import ParseMode
 from pyrogram.types import Message
@@ -47,8 +49,8 @@ async def cmd_setcookies(_: Client, message: Message):
             dl = await app.download_media(doc.file_id, file_name=os.path.join(tmp, "cookies.txt"))
             if not dl or not os.path.isfile(dl):
                 return await status.edit_text("❌ <b>ғᴀɪʟᴇᴅ ᴛᴏ ᴅᴏᴡɴʟᴏᴀᴅ ᴄᴏᴏᴋɪᴇ ғɪʟᴇ.</b>", parse_mode=ParseMode.HTML)
-            with open(dl, encoding="utf-8", errors="replace") as fp:
-                raw_text = fp.read()
+            async with aiofiles.open(dl, encoding="utf-8", errors="replace") as fp:
+                raw_text = await fp.read()
         source = "tg_document"
     elif arg.startswith(("http://", "https://")):
         status = await message.reply_text("🍪 <b>ғᴇᴛᴄʜɪɴɢ &amp; ᴠᴀʟɪᴅᴀᴛɪɴɢ ᴄᴏᴏᴋɪᴇ ᴜʀʟ...</b>", parse_mode=ParseMode.HTML)

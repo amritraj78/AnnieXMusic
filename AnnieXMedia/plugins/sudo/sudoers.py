@@ -147,6 +147,7 @@ async def view_sudo_list_callback(client, callback_query: CallbackQuery):
 # ─── Callback: Back to List Menu ────────────────────────────
 
 @app.on_callback_query(filters.regex("^sudo_list_back$"))
+@capture_callback_err
 async def back_to_sudo_list_menu(client, callback_query: CallbackQuery):
     if not callback_query.from_user or callback_query.from_user.id not in SUDOERS:
         return await callback_query.answer("ᴏɴʟʏ sᴜᴅᴏᴇʀs ᴀɴᴅ ᴏᴡɴᴇʀ ᴄᴀɴ ᴀᴄᴄᴇss ᴛʜɪs", show_alert=True)
@@ -158,17 +159,19 @@ async def back_to_sudo_list_menu(client, callback_query: CallbackQuery):
         pass
     keyboard = [[InlineKeyboardButton("๏ ᴠɪᴇᴡ sᴜᴅᴏʟɪsᴛ ๏", callback_data="sudo_list_view")]]
     reply_markup = InlineKeyboardMarkup(keyboard)
-    caption = "**» ᴄʜᴇᴄᴋ sᴜᴅᴏ ʟɪsᴛ ʙʏ ɢɪᴠᴇɴ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ.**\n\n**» ɴᴏᴛᴇ:**  ᴏɴʟʏ sᴜᴅᴏ ᴜsᴇʀs ᴄᴀɴ ᴠɪᴇᴡ."
+    caption = "<b>» ᴄʜᴇᴄᴋ sᴜᴅᴏ ʟɪsᴛ ʙʏ ɢɪᴠᴇɴ ʙᴇʟᴏᴡ ʙᴜᴛᴛᴏɴ.</b>\n\n<b>» ɴᴏᴛᴇ:</b>  ᴏɴʟʏ sᴜᴅᴏ ᴜsᴇʀs ᴄᴀɴ ᴠɪᴇᴡ."
     try:
         if callback_query.message.photo or callback_query.message.video:
             await callback_query.message.edit_caption(
                 caption=caption,
-                reply_markup=reply_markup
+                parse_mode=ParseMode.HTML,
+                reply_markup=reply_markup,
             )
         else:
             await callback_query.message.edit_text(
                 text=caption,
-                reply_markup=reply_markup
+                parse_mode=ParseMode.HTML,
+                reply_markup=reply_markup,
             )
     except Exception:
         pass

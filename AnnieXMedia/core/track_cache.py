@@ -13,7 +13,7 @@ from pyrogram.errors import BadRequest, FloodWait
 import config
 from AnnieXMedia.core.dir import DOWNLOAD_DIR
 from AnnieXMedia.core.mongo import mongodb
-from AnnieXMedia.core.security import redact_secrets, sanitize_ext
+from AnnieXMedia.core.security import redact_secrets, safe_path_under, sanitize_ext
 from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.utils.formatters import check_duration, seconds_to_min, time_to_seconds
 
@@ -181,11 +181,15 @@ def find_local_media(vidid: str, is_video: bool = False) -> Optional[str]:
         return None
     if is_video:
         exts = ("mp4", "mkv", "webm")
-        candidates = [os.path.join(DOWNLOAD_DIR, f"{vidid}.v.{ext}") for ext in exts]
+        names = [f"{vidid}.v.{ext}" for ext in exts]
     else:
         exts = ("mp3", "m4a", "webm", "ogg", "opus", "mp4", "mkv")
-        candidates = [os.path.join(DOWNLOAD_DIR, f"{vidid}.{ext}") for ext in exts]
-    for path in candidates:
+        names = [f"{vidid}.{ext}" for ext in exts]
+    for fname in names:
+        p = safe_path_under(DOWNLOAD_DIR, fname)
+        if p is None:
+            continue
+        path = str(p)
         try:
             if os.path.isfile(path) and os.path.getsize(path) >= 2048:
                 return path
@@ -237,7 +241,10 @@ async def download_from_tg_cache(vidid: str, is_video: bool = False, title: str 
     default_ext = "mp4" if is_video else "webm"
     ext = sanitize_ext(doc.get("ext") or default_ext, allowed=allowed_exts, default=default_ext)
     suffix = ".v" if is_video else ""
-    final_path = os.path.join(DOWNLOAD_DIR, f"{vid}{suffix}.{ext}")
+    safe_target = safe_path_under(DOWNLOAD_DIR, f"{vid}{suffix}.{ext}")
+    if safe_target is None:
+        return None
+    final_path = str(safe_target)
     part_path = f"{final_path}.tgpart"
     try:
         await asyncio.to_thread(os.makedirs, DOWNLOAD_DIR, exist_ok=True)

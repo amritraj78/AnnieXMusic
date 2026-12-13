@@ -247,10 +247,12 @@ async def cmd_music_dna(_, message: Message):
     _ = get_string(await get_lang(chat_id))
 
     status = await message.reply_text("🧬 <b>ᴅᴇᴄᴏᴅɪɴɢ ʏᴏᴜʀ ᴍᴜsɪᴄ ᴅɴᴀ &amp; ᴀᴜʀᴀ...</b>", parse_mode=ParseMode.HTML)
-    u_stat = await user_statsdb.find_one({"chat_id": chat_id, "user_id": uid}) or {}
+    stat_q = {"chat_id": chat_id, "user_id": uid} if chat_id < 0 else {"user_id": uid}
+    chart_q = {"chat_id": chat_id} if chat_id < 0 else {}
+    u_stat = await user_statsdb.find_one(stat_q) or {}
     arc = await arcade_profilesdb.find_one({"user_id": uid}) or {}
     pl_doc = await playlistsdb.find_one({"user_id": uid}) or {}
-    top_docs = await group_chartsdb.find({"chat_id": chat_id}).sort("plays", -1).limit(5).to_list(length=5)
+    top_docs = await group_chartsdb.find(chart_q).sort("plays", -1).limit(5).to_list(length=5)
 
     saved_titles = [str(t.get("title") or "") for t in (pl_doc.get("tracks") or []) if isinstance(t, dict)]
     chart_titles = [str(d.get("title") or "") for d in top_docs if isinstance(d, dict)]

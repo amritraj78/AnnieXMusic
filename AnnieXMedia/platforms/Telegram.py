@@ -91,9 +91,9 @@ class TeleAPI:
     async def download(self, _, message, mystic, fname: str) -> bool:
         if not _ or not isinstance(_, dict):
             _ = {
-                "tg_1": "{0}\n\n**Total Size:** {1}\n**Completed:** {2}\n**Progress:** {3}%\n**Speed:** {4}/s\n**ETA:** {5}",
-                "tg_2": "**Downloaded successfully in {0}!**",
-                "tg_3": "**Failed to download media.**",
+                "tg_1": "{0}\n\n<b>Total Size:</b> {1}\n<b>Completed:</b> {2}\n<b>Progress:</b> {3}%\n<b>Speed:</b> {4}/s\n<b>ETA:</b> {5}",
+                "tg_2": "<b>Downloaded successfully in {0}!</b>",
+                "tg_3": "<b>Failed to download media.</b>",
             }
         if not getattr(message, "reply_to_message", None):
             try:

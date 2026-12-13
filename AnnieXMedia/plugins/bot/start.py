@@ -304,6 +304,7 @@ async def start_gp(client, message: Message, _):
 
 
 @app.on_message(filters.new_chat_members, group=-1)
+@capture_err
 async def welcome(client, message: Message):
     for member in message.new_chat_members:
         try:

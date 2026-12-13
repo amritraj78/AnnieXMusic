@@ -53,7 +53,7 @@ from AnnieXMedia.core.prefetch import (
     record_played_track,
     schedule_prefetch_next,
 )
-from AnnieXMedia.core.security import redact_secrets, sanitize_telegram_user_html
+from AnnieXMedia.core.security import is_safe_http_url, redact_secrets, sanitize_telegram_user_html
 from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.core.track_cache import is_valid_vidid
 from AnnieXMedia.core.vc_state import (
@@ -869,12 +869,13 @@ class Call:
                     chat_audio_fx[chat_id] = prev_cfg
                     raise AssistantErr("Could not reload stream for audio settings.")
                 file_path = dl_path
-                track["file"] = dl_path
+                if not str(dl_path).startswith(("http://", "https://")):
+                    track["file"] = dl_path
             elif "index_" in file_path:
                 file_path = vidid
 
             if not file_path:
-                return {"fx": new_fx, "volume": new_vol, "speed": new_spd}
+                return {"fx": new_fx, "volume": new_vol, "speed": new_spd, **cur_flags}
 
             played = max(0, int(track.get("played") or 0))
             if track.get("speed_path") and abs(float(track.get("speed") or 1.0) - 1.0) >= 0.01:
@@ -892,7 +893,7 @@ class Call:
 
             assistant = await group_assistant(self, chat_id)
             if assistant is None:
-                return {"fx": new_fx, "volume": new_vol, "speed": new_spd}
+                return {"fx": new_fx, "volume": new_vol, "speed": new_spd, **cur_flags}
             stream = dynamic_media_stream(
                 path=file_path,
                 video=is_video,
@@ -926,6 +927,8 @@ class Call:
             raise AssistantErr("Invalid speed value.")
         if not (0.5 <= spd <= 2.0):
             raise AssistantErr("Speed must be between 0.5x and 2.0x.")
+        if file_path.startswith(("http://", "https://")) and not await is_safe_http_url(file_path):
+            raise AssistantErr("Unsafe or unsupported stream URL.")
 
         async with self._lock_for(chat_id):
             assistant = await group_assistant(self, chat_id)
@@ -1195,6 +1198,8 @@ class Call:
             streamtype = check[0]["streamtype"]
             videoid = check[0]["vidid"]
             check[0]["played"] = 0
+            check[0]["_played_f"] = 0.0
+            check[0].pop("_seeker_last_int", None)
             check[0]["played_started_at"] = time.time()
             self._mark_transition(chat_id)
             record_played_track(chat_id, check[0])

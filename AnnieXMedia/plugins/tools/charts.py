@@ -14,7 +14,7 @@ from AnnieXMedia.core.charts import (
     toggle_track_vibe,
 )
 from AnnieXMedia.misc import SUDOERS, db
-from AnnieXMedia.utils.database import get_authuser_names, get_playtype, is_active_chat
+from AnnieXMedia.utils.database import get_authuser_names, get_cmode, get_playtype, is_active_chat
 from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.formatters import int_to_alpha
 from config import BANNED_USERS, OWNER_ID
@@ -183,8 +183,11 @@ async def cb_chart_play(_, callback: CallbackQuery):
 
     from AnnieXMedia.core.webapp_api import enqueue_track_batch
 
+    vc_cid = (await get_cmode(chat_id)) or chat_id
     items = [{"vidid": str(d.get("vidid") or ""), "title": str(d.get("title") or "Track"), "duration": str(d.get("dur") or "3:30")} for d in top]
-    count, err = await enqueue_track_batch(chat_id, uid, callback.from_user.mention, items, max_count=limit)
+    count, err = await enqueue_track_batch(
+        vc_cid, uid, callback.from_user.mention, items, max_count=limit, original_chat_id=chat_id
+    )
     if count == 0:
         return await callback.message.reply_text(
             f"❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ᴘʟᴀʏ ᴄʜᴀʀᴛs :</b> <code>{html.escape(str(err or 'ғᴀɪʟᴇᴅ'))}</code>",

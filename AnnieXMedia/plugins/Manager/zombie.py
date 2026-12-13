@@ -17,6 +17,7 @@ from AnnieXMedia import app
 from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.misc import SUDOERS
 from AnnieXMedia.utils.admin_check import is_admin
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 
 chatQueue: set[int] = set()
 stopProcess: dict[int, bool] = {}
@@ -113,6 +114,7 @@ def generate_group_keyboard(chat_id: int):
     ])
 
 @app.on_message(filters.command(["zombies"]) & (filters.private | filters.group))
+@capture_err
 async def zombie_handler(_: Client, message: Message):
     user_id = message.from_user.id if message.from_user else 0
     args = (message.text or message.caption or "").split()
@@ -251,6 +253,7 @@ async def _run_ban_cleanup(chat_id: int, status, users: List, start_lbl: str, do
 
 
 @app.on_callback_query(filters.regex(r"^clean_zombies:"))
+@capture_callback_err
 async def clean_zombies_channel(_: Client, cq: CallbackQuery):
     try:
         _, chat_id_str, user_id_str = cq.data.split(":")
@@ -306,6 +309,7 @@ async def clean_zombies_channel(_: Client, cq: CallbackQuery):
 
 
 @app.on_callback_query(filters.regex(r"^clean_bots:"))
+@capture_callback_err
 async def clean_bots_channel(_: Client, cq: CallbackQuery):
     try:
         _, chat_id_str, user_id_str = cq.data.split(":")
@@ -360,6 +364,7 @@ async def clean_bots_channel(_: Client, cq: CallbackQuery):
             stopProcess.pop(chat_id, None)
 
 @app.on_callback_query(filters.regex(r"^close_panel:"))
+@capture_callback_err
 async def close_panel(_: Client, cq: CallbackQuery):
     try:
         _, user_id_str = cq.data.split(":")
@@ -378,6 +383,7 @@ async def close_panel(_: Client, cq: CallbackQuery):
             pass
 
 @app.on_callback_query(filters.regex(r"^confirm_zombies:"))
+@capture_callback_err
 async def execute_zombie_cleanup(_: Client, cq: CallbackQuery):
     try:
         chat_id = int(cq.data.split(":")[1])
@@ -422,6 +428,7 @@ async def execute_zombie_cleanup(_: Client, cq: CallbackQuery):
             stopProcess.pop(chat_id, None)
 
 @app.on_callback_query(filters.regex(r"^cancel_zombies$"))
+@capture_callback_err
 async def cancel_zombie_cleanup(_: Client, cq: CallbackQuery):
     if not cq.message:
         return await cq.answer()

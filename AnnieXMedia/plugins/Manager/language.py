@@ -12,7 +12,7 @@ from pyrogram.types import (
 from AnnieXMedia import app
 from AnnieXMedia.utils.database import get_lang, set_lang
 from AnnieXMedia.utils.decorators import ActualAdminCB, language, languageCB
-from AnnieXMedia.utils.errors import capture_err
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from config import BANNED_USERS
 from strings import get_string, languages_present
 
@@ -60,7 +60,7 @@ async def langs_command(client, message: Message, _):
 
 
 @app.on_callback_query(filters.regex(r"^(?:LG|LANGUAGE_SETTINGS)$") & ~BANNED_USERS)
-@capture_err
+@capture_callback_err
 @languageCB
 async def languagecb(client, CallbackQuery: CallbackQuery, _):
     try:
@@ -83,7 +83,7 @@ async def languagecb(client, CallbackQuery: CallbackQuery, _):
 
 
 @app.on_callback_query(filters.regex(r"^languages:(.+)$") & ~BANNED_USERS)
-@capture_err
+@capture_callback_err
 @ActualAdminCB
 async def language_markup(client, CallbackQuery: CallbackQuery, _):
     if not CallbackQuery.message:

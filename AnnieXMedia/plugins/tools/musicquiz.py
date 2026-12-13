@@ -60,6 +60,7 @@ def _mask_clue(title: str) -> str:
 
 async def _slice_audio_clip(src_path: str, out_path: str) -> bool:
     """Extract a crisp 18s Opus snippet cleanly in 1 thread for Quiz voice playback."""
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             "ffmpeg",
@@ -85,8 +86,16 @@ async def _slice_audio_clip(src_path: str, out_path: str) -> bool:
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        await asyncio.wait_for(proc.communicate(), timeout=15.0)
+        try:
+            await asyncio.wait_for(proc.communicate(), timeout=15.0)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+                await proc.wait()
+            raise
         return proc.returncode == 0 and os.path.isfile(out_path) and os.path.getsize(out_path) > 1024
+    except asyncio.CancelledError:
+        raise
     except Exception:
         return False
 

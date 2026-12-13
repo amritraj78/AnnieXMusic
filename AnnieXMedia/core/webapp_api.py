@@ -565,9 +565,21 @@ async def _verify_play_access(
 
 
 async def _send_now_playing_card(
-    chat_id: int, vidid: str, raw_title: str, raw_dur: str, user_mention: str, _lang, dedication: str = ""
+    chat_id: int,
+    vidid: str,
+    raw_title: str,
+    raw_dur: str,
+    user_mention: str,
+    _lang,
+    dedication: str = "",
+    *,
+    vc_chat_id: Optional[int] = None,
 ) -> None:
     """Post the Now Playing stream photo card (falling back to text card if media fails)."""
+    from AnnieXMedia.core.party_sync import register_and_clean_previous_card, schedule_mirror_event
+    from AnnieXMedia.core.tasks import spawn_task
+
+    vc_cid = vc_chat_id or chat_id
     bot_user = getattr(app, "username", None) or config.BOT_USERNAME
     cap = _lang["stream_1"].format(
         f"https://t.me/{bot_user}?start=info_{vidid}",
@@ -577,7 +589,7 @@ async def _send_now_playing_card(
     )
     if dedication:
         cap += f"\n\n💝 <b>ᴅᴇᴅɪᴄᴀᴛᴇᴅ :</b> {dedication}"
-    markup = InlineKeyboardMarkup(stream_markup(_lang, chat_id))
+    markup = InlineKeyboardMarkup(stream_markup(_lang, vc_cid))
     run = None
     try:
         img = await get_thumb(vidid)
@@ -587,9 +599,20 @@ async def _send_now_playing_card(
             run = await app.send_message(chat_id, text=cap, parse_mode=ParseMode.HTML, reply_markup=markup)
         except Exception:
             return
-    if run and chat_id in db and db[chat_id]:
-        db[chat_id][0]["mystic"] = run
-        db[chat_id][0]["markup"] = "stream"
+    if run and vc_cid in db and db[vc_cid]:
+        db[vc_cid][0]["mystic"] = run
+        db[vc_cid][0]["markup"] = "stream"
+        spawn_task(register_and_clean_previous_card(chat_id, run), name=f"clean_np_{chat_id}")
+        schedule_mirror_event(vc_cid, "play", db[vc_cid][0])
+        try:
+            from AnnieXMedia.plugins.tools.livecaption import start_auto_live_caption_if_enabled
+
+            spawn_task(
+                start_auto_live_caption_if_enabled(chat_id, vc_cid, db[vc_cid][0]),
+                name=f"autolrc_{vc_cid}",
+            )
+        except Exception:
+            pass
 
 
 async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
@@ -638,6 +661,13 @@ async def _handle_play(headers: Dict[str, str], body: Dict[str, Any]) -> Tuple[i
 
     safe_dur = html.escape(str(duration_min))
     _, can_ctrl, _ = await _is_chat_admin(chat_id, uid)
+
+    if not can_ctrl:
+        from AnnieXMedia.core.party_sync import is_track_blocked_for_chat
+
+        blocked_kw = await is_track_blocked_for_chat(chat_id, title, dur_sec)
+        if blocked_kw:
+            return 400, {"error": f"Track blocked by group clean filter ({blocked_kw})."}
 
     if not can_ctrl:
         from AnnieXMedia.plugins.admins.djmode import maybe_submit_dj_request
@@ -813,6 +843,17 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
         cur = await is_autolyrics(chat_id)
         target = _parse_toggle_target(body.get("value"), cur)
         saved = await set_autolyrics(chat_id, target)
+        try:
+            from AnnieXMedia.plugins.tools.livecaption import start_auto_live_caption_if_enabled, stop_live_caption
+
+            if not saved:
+                stop_live_caption(chat_id)
+            else:
+                cur_q = db.get(chat_id)
+                if cur_q and isinstance(cur_q[0], dict) and await is_active_chat(chat_id):
+                    await start_auto_live_caption_if_enabled(chat_id, chat_id, cur_q[0])
+        except Exception:
+            pass
         return 200, {"ok": True, "action": "autolyrics", "enabled": saved}
 
     if action == "autodj":
@@ -968,6 +1009,8 @@ async def _handle_control(headers: Dict[str, str], body: Dict[str, Any]) -> Tupl
                 playing = db.get(chat_id) or []
                 if playing and isinstance(playing[0], dict) and str(playing[0].get("vidid") or "") == head_vid:
                     playing[0]["played"] = target_sec
+                    playing[0]["_played_f"] = float(target_sec)
+                    playing[0]["_seeker_last_int"] = int(target_sec)
                     playing[0]["played_started_at"] = time.time()
             await music_on(chat_id)
             return 200, {"ok": True, "action": "seek", "played_sec": target_sec}
@@ -1241,6 +1284,10 @@ async def enqueue_track_batch(
             t_dur_sec = time_to_seconds(t_dur)
             if t_dur_sec and t_dur_sec > config.DURATION_LIMIT:
                 continue
+            from AnnieXMedia.core.party_sync import is_track_blocked_for_chat
+
+            if uid not in SUDOERS and await is_track_blocked_for_chat(orig_cid, t_title, t_dur_sec or 0):
+                continue
             if await is_active_chat(chat_id):
                 await put_queue(chat_id, orig_cid, f"vid_{vid}", t_title, t_dur, user_mention, vid, uid, "audio")
                 queued_count += 1
@@ -1275,7 +1322,7 @@ async def enqueue_track_batch(
                     raise
                 if db.get(chat_id) and isinstance(db[chat_id][0], dict):
                     db[chat_id][0]["played_started_at"] = time.time()
-                await _send_now_playing_card(chat_id, vid, t_title, t_dur, user_mention, _)
+                await _send_now_playing_card(orig_cid, vid, t_title, t_dur, user_mention, _, vc_chat_id=chat_id)
                 queued_count += 1
 
     if queued_count == 0:

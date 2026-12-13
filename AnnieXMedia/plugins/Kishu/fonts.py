@@ -3,7 +3,7 @@ import html
 from pyrogram import filters
 from pyrogram.enums import ParseMode
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup
-from AnnieXMedia.utils.errors import capture_err
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.font_styles import Fonts
 from AnnieXMedia import app
 from config import BANNED_USERS
@@ -86,7 +86,7 @@ async def style_buttons(c, m, cb=False):
 
 
 @app.on_callback_query(filters.regex("^nxt") & ~BANNED_USERS)
-@capture_err
+@capture_callback_err
 async def nxt(c, m):
     if not m.message:
         return await m.answer()
@@ -133,7 +133,7 @@ async def nxt(c, m):
         await style_buttons(c, m, cb=True)
 
 @app.on_callback_query(filters.regex(r"^style\+") & ~BANNED_USERS)
-@capture_err
+@capture_callback_err
 async def style(c, m):
     if not m.message or "+" not in (m.data or ""):
         return await m.answer()
@@ -214,7 +214,7 @@ async def style(c, m):
 
 
 @app.on_callback_query(filters.regex("^close_reply$") & ~BANNED_USERS)
-@capture_err
+@capture_callback_err
 async def close_reply_cb(c, m):
     if m.message:
         try:

@@ -8,6 +8,7 @@ import os
 import re
 import tempfile
 
+import aiofiles
 import aiohttp
 from pyrogram import filters
 from pyrogram.enums import ParseMode
@@ -26,6 +27,7 @@ _CLEAN_FN_RE = re.compile(r"\.[a-z0-9]{2,5}$|[\[\]\(\)_]+", re.I)
 
 
 async def _ffprobe_tags(path: str) -> str:
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             "ffprobe",
@@ -45,6 +47,18 @@ async def _ffprobe_tags(path: str) -> str:
         title = str(tags.get("title") or tags.get("TITLE") or "").strip()
         artist = str(tags.get("artist") or tags.get("ARTIST") or tags.get("album_artist") or "").strip()
         return f"{artist} {title}".strip() if title else ""
+    except asyncio.TimeoutError:
+        if proc is not None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+                await proc.wait()
+        return ""
+    except asyncio.CancelledError:
+        if proc is not None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+                await proc.wait()
+        raise
     except Exception:
         return ""
 
@@ -55,20 +69,28 @@ async def _audd_recognize(sample_path: str) -> str:
     if not token or not os.path.isfile(sample_path):
         return ""
     clip_path = f"{sample_path}.clip.mp3"
+    proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-y", "-t", "10", "-i", sample_path, "-ac", "1", "-ar", "16000", "-b:a", "48k", clip_path,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
         )
-        await asyncio.wait_for(proc.communicate(), timeout=12.0)
+        try:
+            await asyncio.wait_for(proc.communicate(), timeout=12.0)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+                await proc.wait()
+            raise
         target_f = clip_path if (os.path.isfile(clip_path) and os.path.getsize(clip_path) > 512) else sample_path
+        async with aiofiles.open(target_f, "rb") as fp:
+            raw_bytes = await fp.read(5 * 1024 * 1024)
         session = await get_http_session()
         form = aiohttp.FormData()
         form.add_field("api_token", token)
-        with open(target_f, "rb") as fp:
-            form.add_field("file", fp, filename="clip.mp3", content_type="audio/mpeg")
-            async with session.post("https://api.audd.io/", data=form, timeout=aiohttp.ClientTimeout(total=15)) as resp:
-                data = await resp.json(content_type=None)
+        form.add_field("file", raw_bytes, filename="clip.mp3", content_type="audio/mpeg")
+        async with session.post("https://api.audd.io/", data=form, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+            data = await resp.json(content_type=None)
         res = (data or {}).get("result") if isinstance(data, dict) else None
         if isinstance(res, dict) and res.get("title"):
             artist = str(res.get("artist") or "").strip()

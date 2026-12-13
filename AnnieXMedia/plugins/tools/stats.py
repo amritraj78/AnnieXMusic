@@ -20,7 +20,7 @@ from AnnieXMedia.utils.database import (
     get_sudoers,
 )
 from AnnieXMedia.utils.decorators.language import language, languageCB
-from AnnieXMedia.utils.errors import capture_err
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.inline.stats import (
     build_stats_keyboard,
     build_back_keyboard,
@@ -81,7 +81,7 @@ async def open_stats(client, message: Message, _):
 
 
 @app.on_callback_query(filters.regex(f"^{StatsCallbacks.BACK}$") & ~BANNED_USERS)
-@capture_err
+@capture_callback_err
 @languageCB
 async def handle_back_to_stats(client, callback_query, _):
     try:
@@ -96,7 +96,7 @@ async def handle_back_to_stats(client, callback_query, _):
 
 
 @app.on_callback_query(filters.regex(f"^{StatsCallbacks.SHOW_OVERVIEW}$") & ~BANNED_USERS)
-@capture_err
+@capture_callback_err
 @languageCB
 async def handle_show_overview(client, callback_query, _):
     try:
@@ -157,7 +157,7 @@ def _collect_system_metrics():
 
 
 @app.on_callback_query(filters.regex(f"^{StatsCallbacks.SHOW_BOT_STATS}$") & ~BANNED_USERS)
-@capture_err
+@capture_callback_err
 @languageCB
 async def handle_show_bot_stats(client, callback_query, _):
     if not callback_query.from_user or callback_query.from_user.id not in SUDOERS:
@@ -244,6 +244,7 @@ async def dbstats_cmd(_, message: Message):
 
 
 @app.on_callback_query(filters.regex(f"^{StatsCallbacks.CLOSE}$") & ~BANNED_USERS)
+@capture_callback_err
 async def handle_close_stats(client, callback_query):
     try:
         await callback_query.answer()

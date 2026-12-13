@@ -1397,14 +1397,25 @@ def _trim_all_runtime_caches(
         trimmed += trim_mem_cache(256 if aggressive else 512)
     with contextlib.suppress(Exception):
         from AnnieXMedia.plugins.misc import tts
-        from AnnieXMedia.plugins.tools import couples, imposter
 
         trimmed += _trim_dict_to(tts._voice_sessions, 512 if aggressive else 1024)
-        trimmed += _trim_dict_to(imposter._pretender_cache, 512 if aggressive else 1024)
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.mongo import pretenderdb
+
+        trimmed += _trim_dict_to(pretenderdb._pretender_toggle_cache, 512 if aggressive else 1024, protected_keys=active_set)
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.plugins.tools import couples
+
         for k in [k for k, lk in list(couples._COUPLE_LOCKS.items()) if not lk.locked()][:256]:
             if len(couples._COUPLE_LOCKS) > 512:
                 couples._COUPLE_LOCKS.pop(k, None)
                 trimmed += 1
+    with contextlib.suppress(Exception):
+        from AnnieXMedia.plugins.tools import clip, confess, livecaption
+
+        trimmed += _trim_dict_to(clip._CLIP_COOLDOWNS, 256 if aggressive else 512, protected_keys=active_set)
+        trimmed += _trim_dict_to(confess._CONFESS_COOLDOWN, 256 if aggressive else 512)
+        trimmed += _trim_dict_to(livecaption._LAST_AUTO_CAPTION_MSG, 256 if aggressive else 512, protected_keys=active_set)
     return trimmed
 
 

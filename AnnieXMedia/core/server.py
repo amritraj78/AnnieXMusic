@@ -25,6 +25,8 @@ _MAX_BODY_BYTES = 65536
 _CONN_SEM: Optional[asyncio.Semaphore] = None
 _SSE_CLIENTS = 0
 _MAX_SSE_CLIENTS = 16
+_SSE_PER_IP: Dict[str, int] = {}
+_MAX_SSE_PER_IP = 4
 
 
 def _load_web_asset(filename: str) -> Optional[Tuple[bytes, bytes, str]]:
@@ -191,7 +193,8 @@ async def _stream_sse_events(writer: asyncio.StreamWriter, headers: Dict[str, st
     global _SSE_CLIENTS
     from AnnieXMedia.core.webapp_api import build_sse_overview_snapshot
 
-    if _SSE_CLIENTS >= _MAX_SSE_CLIENTS:
+    client_ip = str(headers.get("x-client-ip") or "unknown")
+    if _SSE_CLIENTS >= _MAX_SSE_CLIENTS or _SSE_PER_IP.get(client_ip, 0) >= _MAX_SSE_PER_IP:
         writer.write(_send_response_bytes(429, "application/json; charset=utf-8", b'{"error":"Too many live streams"}\n'))
         await asyncio.wait_for(writer.drain(), timeout=3.0)
         return
@@ -203,6 +206,7 @@ async def _stream_sse_events(writer: asyncio.StreamWriter, headers: Dict[str, st
         return
 
     _SSE_CLIENTS += 1
+    _SSE_PER_IP[client_ip] = _SSE_PER_IP.get(client_ip, 0) + 1
     try:
         hdr = (
             "HTTP/1.1 200 OK\r\n"
@@ -217,8 +221,12 @@ async def _stream_sse_events(writer: asyncio.StreamWriter, headers: Dict[str, st
         last_digest = ""
         snap = first
         for tick in range(90):
+            if writer.is_closing():
+                break
             if tick > 0:
                 await asyncio.sleep(2.5)
+                if writer.is_closing():
+                    break
                 snap = await build_sse_overview_snapshot(headers, query_str)
                 if snap is None:
                     break
@@ -235,6 +243,11 @@ async def _stream_sse_events(writer: asyncio.StreamWriter, headers: Dict[str, st
         pass
     finally:
         _SSE_CLIENTS = max(0, _SSE_CLIENTS - 1)
+        cur_ip_cnt = _SSE_PER_IP.get(client_ip, 0)
+        if cur_ip_cnt <= 1:
+            _SSE_PER_IP.pop(client_ip, None)
+        else:
+            _SSE_PER_IP[client_ip] = cur_ip_cnt - 1
 
 
 async def _handle_request(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):

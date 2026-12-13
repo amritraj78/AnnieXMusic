@@ -106,9 +106,12 @@ async def cmd_ambient(_, message: Message, _lang):
     if not ok_ass:
         return await status.edit_text(f"❌ <code>{html.escape(err_ass or 'Assistant unavailable')}</code>", parse_mode=ParseMode.HTML)
     cnt, err = await enqueue_track_batch(
-        vc_cid, uid, message.from_user.mention if message.from_user else "Listener",
+        vc_cid,
+        uid,
+        message.from_user.mention if message.from_user else "Listener",
         [{"vidid": vid, "title": details.get("title") or label, "duration": details.get("duration_min") or "10:00"}],
         max_count=1,
+        original_chat_id=chat_id,
     )
     if cnt:
         await status.edit_text(f"🌿 <b>{label} ᴀᴄᴛɪᴠᴇ ɪɴ ᴠᴏɪᴄᴇ ᴄʜᴀᴛ!</b>", parse_mode=ParseMode.HTML, reply_markup=close_markup(_lang))

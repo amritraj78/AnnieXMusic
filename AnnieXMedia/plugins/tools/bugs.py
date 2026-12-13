@@ -10,7 +10,7 @@ from pyrogram.types import (
 )
 from pyrogram.enums import ChatMemberStatus, ChatType, ParseMode
 from AnnieXMedia.misc import SUDOERS
-from AnnieXMedia.utils.errors import capture_err
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from config import BANNED_USERS, OWNER_ID, LOGGER_ID
 from AnnieXMedia import app
 
@@ -91,7 +91,7 @@ async def report_bug(_, msg: Message):
 
 
 @app.on_callback_query(filters.regex(r"^close_send_photo$") & ~BANNED_USERS)
-@capture_err
+@capture_callback_err
 async def close_bug_report(_, query: CallbackQuery):
     if not query.message or not query.from_user:
         return await query.answer()

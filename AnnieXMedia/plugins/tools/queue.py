@@ -21,7 +21,7 @@ from AnnieXMedia.misc import db
 from AnnieXMedia.utils import ANNIEBIN, get_channeplayCB, seconds_to_min
 from AnnieXMedia.utils.database import get_cmode, is_active_chat, is_music_playing
 from AnnieXMedia.utils.decorators.language import language, languageCB
-from AnnieXMedia.utils.errors import capture_err
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from AnnieXMedia.utils.inline import queue_back_markup, queue_markup
 from config import BANNED_USERS
 
@@ -188,7 +188,8 @@ async def get_queue(client, message: Message, _):
     _start_queue_progress_task(chat_id, videoid, mystic, _, dur_mode, cplay)
 
 
-@app.on_callback_query(filters.regex("GetTimer") & ~BANNED_USERS)
+@app.on_callback_query(filters.regex(r"^GetTimer(?:\s|$)") & ~BANNED_USERS)
+@capture_callback_err
 async def quite_timer(client, CallbackQuery: CallbackQuery):
     try:
         await CallbackQuery.answer()
@@ -196,8 +197,8 @@ async def quite_timer(client, CallbackQuery: CallbackQuery):
         pass
 
 
-@app.on_callback_query(filters.regex("GetQueued") & ~BANNED_USERS)
-@capture_err
+@app.on_callback_query(filters.regex(r"^GetQueued(?:\s|$)") & ~BANNED_USERS)
+@capture_callback_err
 @languageCB
 async def queued_tracks(client, CallbackQuery: CallbackQuery, _):
     if not CallbackQuery.message:
@@ -259,8 +260,8 @@ async def queued_tracks(client, CallbackQuery: CallbackQuery, _):
             return
 
 
-@app.on_callback_query(filters.regex("queue_back_timer") & ~BANNED_USERS)
-@capture_err
+@app.on_callback_query(filters.regex(r"^queue_back_timer(?:\s|$)") & ~BANNED_USERS)
+@capture_callback_err
 @languageCB
 async def queue_back(client, CallbackQuery: CallbackQuery, _):
     if not CallbackQuery.message:

@@ -19,7 +19,7 @@ from AnnieXMedia.core.webapp_api import GAME_LABELS
 from AnnieXMedia.core.webapp_auth import set_webapp_menu_button, sign_game_launch
 from AnnieXMedia.logging import LOGGER
 from AnnieXMedia.misc import SUDOERS
-from AnnieXMedia.utils.errors import capture_err
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from config import BANNED_USERS
 
 log = LOGGER(__name__)
@@ -207,7 +207,7 @@ def _is_game_callback(_, __, query: CallbackQuery) -> bool:
 
 
 @app.on_callback_query(filters.create(_is_game_callback) & ~BANNED_USERS)
-@capture_err
+@capture_callback_err
 async def game_callback(_, query: CallbackQuery):
     """Answer BotFather callback_game query with a signed score-sync URL."""
     if not query.from_user or not _WEBAPP_URL.startswith("https://"):

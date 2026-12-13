@@ -3,7 +3,7 @@ import asyncio
 import contextlib
 import html
 from pyrogram import Client, ContinuePropagation, StopPropagation, errors
-from pyrogram.enums import ChatMemberStatus
+from pyrogram.enums import ChatMemberStatus, ParseMode
 from pyrogram.handlers import ErrorHandler
 from pyrogram.types import (
     BotCommand,

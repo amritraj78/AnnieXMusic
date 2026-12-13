@@ -2,8 +2,10 @@
 
 import asyncio
 import contextlib
+import html
 import json
 import os
+import re
 import tempfile
 import time
 import zipfile
@@ -18,11 +20,15 @@ from AnnieXMedia import app
 from AnnieXMedia.core.dir import BACKUP_DIR, get_app_storage_breakdown
 from AnnieXMedia.core.mongo import mongodb, read_mongo_storage_stats
 from AnnieXMedia.logging import LOGGER
+from AnnieXMedia.utils.errors import capture_err
 from AnnieXMedia.utils.security import redact_secrets
 from config import LOGGER_ID, OWNER_ID
 
 _backup_lock = asyncio.Lock()
 _MAX_TG_ZIP_BYTES = 49 * 1024 * 1024
+_MAX_ZIP_MEMBER_BYTES = 20 * 1024 * 1024
+_MAX_ZIP_TOTAL_BYTES = 80 * 1024 * 1024
+_COLL_NAME_RE = re.compile(r"^[A-Za-z0-9_]{1,64}$")
 _PRIVATE_COLLECTIONS = frozenset({"bot_cookies", "runtime_locks"})
 _MAX_BACKUP_LEDGER_DOCS = 50
 storage_backupsdb = mongodb.storage_backups
@@ -270,11 +276,11 @@ async def run_full_backup_to_group(
         off = result["offloaded"]
         caption = (
             "💾 <b>ғᴜʟʟ ᴅᴀᴛᴀʙᴀsᴇ &amp; ᴄᴀᴄʜᴇ ʙᴀᴄᴋᴜᴘ — ᴜᴘʟᴏᴀᴅᴇᴅ</b>\n\n"
-            f"• <b>ʀᴇᴀsᴏɴ :</b> <code>{reason}</code>\n"
+            f"• <b>ʀᴇᴀsᴏɴ :</b> <code>{html.escape(str(reason))}</code>\n"
             f"• <b>ᴄᴏʟʟᴇᴄᴛɪᴏɴs ᴇxᴘᴏʀᴛᴇᴅ :</b> <code>{coll_count}</code>\n"
             f"• <b>ᴛʀᴀᴄᴋs ᴏғғʟᴏᴀᴅᴇᴅ ᴛᴏ ᴛɢ+ᴍᴏɴɢᴏ :</b> <code>{off.get('uploaded', 0)}</code> "
             f"(ᴀʟʀᴇᴀᴅʏ ᴄᴀᴄʜᴇᴅ : <code>{off.get('already_cached', 0)}</code>)\n"
-            f"• <b>ᴀʀᴄʜɪᴠᴇ :</b> <code>{zip_name}</code> (<code>{size_bytes / 1024:.1f} ᴋʙ</code>)"
+            f"• <b>ᴀʀᴄʜɪᴠᴇ :</b> <code>{html.escape(zip_name)}</code> (<code>{size_bytes / 1024:.1f} ᴋʙ</code>)"
         )
         if extra_caption:
             caption += f"\n\n{extra_caption}"
@@ -338,8 +344,22 @@ async def run_full_backup_to_group(
             await asyncio.to_thread(_remove_file, zip_path)
 
 
+def _is_safe_zip_member(zi: zipfile.ZipInfo) -> bool:
+    name = zi.filename or ""
+    if not name or "\x00" in name or name.startswith(("/", "\\")) or "\\" in name:
+        return False
+    if ".." in name.split("/"):
+        return False
+    mode = (zi.external_attr >> 16) & 0o170000
+    if mode == 0o120000:  # POSIX symlink
+        return False
+    if zi.file_size > _MAX_ZIP_MEMBER_BYTES:
+        return False
+    return True
+
+
 def _inspect_zip_integrity(zip_path: str) -> Dict[str, Any]:
-    """Validate ZIP CRC and JSON payloads for every exported MongoDB collection."""
+    """Validate ZIP CRC, bomb limits, safe member names, and JSON payloads."""
     info: Dict[str, Any] = {
         "ok": False,
         "collections": 0,
@@ -351,23 +371,37 @@ def _inspect_zip_integrity(zip_path: str) -> Dict[str, Any]:
     if not os.path.isfile(zip_path) or not zipfile.is_zipfile(zip_path):
         info["bad_member"] = "not a valid zip archive"
         return info
+    total_uncompressed = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
         bad = zf.testzip()
         if bad is not None:
             info["bad_member"] = str(bad)
             return info
-        for member in zf.namelist():
-            if member.endswith("/") or not member.lower().endswith(".json"):
+        for zi in zf.infolist():
+            member = zi.filename
+            if member.endswith("/"):
+                continue
+            if not _is_safe_zip_member(zi):
+                info["bad_member"] = f"unsafe/oversized member: {member}"
+                return info
+            total_uncompressed += int(zi.file_size or 0)
+            if total_uncompressed > _MAX_ZIP_TOTAL_BYTES:
+                info["bad_member"] = "archive exceeds uncompressed safety limit"
+                return info
+            if not member.lower().endswith(".json"):
                 continue
             rel = member[len("Annie/"):] if member.startswith("Annie/") else member
             if rel.startswith("_runtime_state/"):
                 info["has_runtime_meta"] = True
-                with zf.open(member, "r") as fp:
-                    json.load(fp)
+                with zf.open(zi, "r") as fp:
+                    json.loads(fp.read(_MAX_ZIP_MEMBER_BYTES).decode("utf-8"))
                 continue
             coll_name = os.path.splitext(os.path.basename(rel))[0]
-            with zf.open(member, "r") as fp:
-                data = json.load(fp)
+            if not _COLL_NAME_RE.match(coll_name):
+                info["bad_member"] = member
+                return info
+            with zf.open(zi, "r") as fp:
+                data = json.loads(fp.read(_MAX_ZIP_MEMBER_BYTES).decode("utf-8"))
             if not isinstance(data, list):
                 info["bad_member"] = member
                 return info
@@ -380,18 +414,25 @@ def _inspect_zip_integrity(zip_path: str) -> Dict[str, Any]:
 
 def _load_zip_collections(zip_path: str) -> Dict[str, List[Dict[str, Any]]]:
     loaded: Dict[str, List[Dict[str, Any]]] = {}
+    total_uncompressed = 0
     with zipfile.ZipFile(zip_path, "r") as zf:
-        for member in zf.namelist():
+        for zi in zf.infolist():
+            member = zi.filename
             if member.endswith("/") or not member.lower().endswith(".json"):
                 continue
+            if not _is_safe_zip_member(zi):
+                raise RuntimeError(f"Unsafe or oversized ZIP entry: {member}")
+            total_uncompressed += int(zi.file_size or 0)
+            if total_uncompressed > _MAX_ZIP_TOTAL_BYTES:
+                raise RuntimeError("Backup ZIP exceeds uncompressed safety limit.")
             rel = member[len("Annie/"):] if member.startswith("Annie/") else member
             if rel.startswith("_runtime_state/") or os.path.basename(rel).startswith("system."):
                 continue
             coll_name = os.path.splitext(os.path.basename(rel))[0]
-            if coll_name in _PRIVATE_COLLECTIONS:
+            if coll_name in _PRIVATE_COLLECTIONS or not _COLL_NAME_RE.match(coll_name):
                 continue
-            with zf.open(member, "r") as fp:
-                data = json.load(fp)
+            with zf.open(zi, "r") as fp:
+                data = json.loads(fp.read(_MAX_ZIP_MEMBER_BYTES).decode("utf-8"))
             if isinstance(data, list) and data:
                 loaded[coll_name] = [d for d in data if isinstance(d, dict)]
     return loaded
@@ -525,6 +566,7 @@ async def verify_backup_and_cache_pipeline(
 
 
 @app.on_message(filters.command("backup") & filters.user(OWNER_ID) & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 async def manual_backup(_: Client, message: Message):
     processing = await message.reply_text(
         "🔐 <b>sᴛᴀʀᴛɪɴɢ ʙᴀᴄᴋᴜᴘ…</b>\n"
@@ -539,13 +581,13 @@ async def manual_backup(_: Client, message: Message):
     )
     if res["ok"]:
         off = res.get("offloaded") or {}
-        ledger_lbl = "✅ ʟᴏɢɢᴇᴅ" if res.get("ledger_saved") else f"⚠️ {res.get('ledger_error') or 'ɴᴏᴛ ʟᴏɢɢᴇᴅ'}"
+        ledger_lbl = "✅ ʟᴏɢɢᴇᴅ" if res.get("ledger_saved") else f"⚠️ {html.escape(str(res.get('ledger_error') or 'ɴᴏᴛ ʟᴏɢɢᴇᴅ'))}"
         if res["chat_id"] != message.chat.id:
             await processing.edit_text(
                 "✅ <b>ʙᴀᴄᴋᴜᴘ ᴜᴘʟᴏᴀᴅᴇᴅ ᴛᴏ ᴛᴇʟᴇɢʀᴀᴍ ɢʀᴏᴜᴘ &amp; ᴍᴏɴɢᴏᴅʙ!</b>\n\n"
                 f"• <b>ᴄᴏʟʟᴇᴄᴛɪᴏɴs :</b> <code>{res['collections']}</code>\n"
                 f"• <b>ᴛʀᴀᴄᴋs ᴏғғʟᴏᴀᴅᴇᴅ :</b> <code>{off.get('uploaded', 0)}</code> (ᴀʟʀᴇᴀᴅʏ ᴄᴀᴄʜᴇᴅ : <code>{off.get('already_cached', 0)}</code>)\n"
-                f"• <b>ᴀʀᴄʜɪᴠᴇ :</b> <code>{res['zip_name']}</code> (<code>{res['size_bytes'] / 1024:.1f} ᴋʙ</code>)\n"
+                f"• <b>ᴀʀᴄʜɪᴠᴇ :</b> <code>{html.escape(str(res['zip_name']))}</code> (<code>{res['size_bytes'] / 1024:.1f} ᴋʙ</code>)\n"
                 f"• <b>ᴍᴏɴɢᴏ ʟᴇᴅɢᴇʀ :</b> <code>{ledger_lbl}</code>",
                 parse_mode=ParseMode.HTML,
             )
@@ -555,13 +597,14 @@ async def manual_backup(_: Client, message: Message):
     else:
         await processing.edit_text(
             "❌ <b>ʙᴀᴄᴋᴜᴘ ғᴀɪʟᴇᴅ!</b>\n"
-            f"<b>ᴇʀʀᴏʀ :</b> <code>{res['error']}</code>",
+            f"<b>ᴇʀʀᴏʀ :</b> <code>{html.escape(str(res['error']))}</code>",
             parse_mode=ParseMode.HTML,
         )
         LOGGER(__name__).error(f"Manual backup failed: {res['error']}")
 
 
 @app.on_message(filters.command("restore") & filters.user(OWNER_ID) & ~filters.forwarded & ~filters.via_bot)
+@capture_err
 async def cmd_restore(_: Client, message: Message):
     """Verify (`/restore check`) or apply (`/restore apply`) a Telegram Group backup ZIP."""
     arg = message.command[1].lower() if len(message.command or []) > 1 else "check"
@@ -575,7 +618,7 @@ async def cmd_restore(_: Client, message: Message):
         rep = await verify_backup_and_cache_pipeline(verify_archive=True, replied_doc=reply)
         ms = rep.get("mongo_stats") or {}
         err_block = (
-            "\n• <b>ᴇʀʀᴏʀs :</b>\n  └ <code>" + "</code>\n  └ <code>".join(rep["errors"]) + "</code>"
+            "\n• <b>ᴇʀʀᴏʀs :</b>\n  └ <code>" + "</code>\n  └ <code>".join(html.escape(str(e)) for e in rep["errors"]) + "</code>"
             if rep["errors"]
             else "\n• <b>ᴇʀʀᴏʀs :</b> <code>ɴᴏɴᴇ — ᴀʟʟ ᴄʜᴇᴄᴋs ᴘᴀssᴇᴅ</code>"
         )
@@ -585,9 +628,9 @@ async def cmd_restore(_: Client, message: Message):
             f"• <b>ᴍᴏɴɢᴏᴅʙ ᴄᴏɴɴᴇᴄᴛɪᴏɴ :</b> <code>{'✅ ᴏᴋ' if rep['mongo_ok'] else '❌ ғᴀɪʟᴇᴅ'}</code> "
             f"(<code>{ms.get('used_mb', 0.0):.2f}ᴍʙ</code> ᴜsᴇᴅ / <code>{ms.get('free_mb', 0.0):.2f}ᴍʙ</code> ғʀᴇᴇ / <code>{ms.get('quota_mb', 512.0):.0f}ᴍʙ</code>)\n"
             f"• <b>ᴛᴇʟᴇɢʀᴀᴍ ʟᴏɢ ɢʀᴏᴜᴘ :</b> <code>{'✅ ᴏᴋ' if rep['tg_group_ok'] else '❌ ᴇʀʀᴏʀ'}</code> "
-            f"(<code>{rep['tg_group_title'] or LOGGER_ID}</code>)\n"
+            f"(<code>{html.escape(str(rep['tg_group_title'] or LOGGER_ID))}</code>)\n"
             f"• <b>ᴛɢ ᴀʀᴄʜɪᴠᴇ ʀᴇsᴛᴏʀᴇ ᴛᴇsᴛ :</b> <code>{'✅ ᴠᴇʀɪғɪᴇᴅ' if rep['archive_ok'] else '❌ ғᴀɪʟᴇᴅ'}</code> "
-            f"(<code>{rep['latest_zip'] or 'ɴᴏɴᴇ'}</code>)\n"
+            f"(<code>{html.escape(str(rep['latest_zip'] or 'ɴᴏɴᴇ'))}</code>)\n"
             f"• <b>ᴠᴇʀɪғɪᴇᴅ ᴄᴏɴᴛᴇɴᴛ :</b> <code>{rep['collections_verified']}</code> ᴄᴏʟʟᴇᴄᴛɪᴏɴs, "
             f"<code>{rep['docs_verified']}</code> ᴅᴏᴄs, <code>{rep['cached_tracks']}</code> ᴄᴀᴄʜᴇᴅ ᴛʀᴀᴄᴋs"
             f"{err_block}\n\n"
@@ -611,8 +654,9 @@ async def cmd_restore(_: Client, message: Message):
             parse_mode=ParseMode.HTML,
         )
 
+    safe_target_name = html.escape(target_name)
     prog = await message.reply_text(
-        f"♻️ <b>ʀᴇsᴛᴏʀɪɴɢ ғʀᴏᴍ <code>{target_name}</code>...</b>",
+        f"♻️ <b>ʀᴇsᴛᴏʀɪɴɢ ғʀᴏᴍ <code>{safe_target_name}</code>...</b>",
         parse_mode=ParseMode.HTML,
     )
     try:
@@ -664,7 +708,7 @@ async def cmd_restore(_: Client, message: Message):
 
         await prog.edit_text(
             "✅ <b>ᴍᴏɴɢᴏᴅʙ ʀᴇsᴛᴏʀᴇ ᴄᴏᴍᴘʟᴇᴛᴇᴅ!</b>\n\n"
-            f"• <b>sᴏᴜʀᴄᴇ :</b> <code>{target_name}</code>\n"
+            f"• <b>sᴏᴜʀᴄᴇ :</b> <code>{safe_target_name}</code>\n"
             f"• <b>ᴄᴏʟʟᴇᴄᴛɪᴏɴs ʀᴇsᴛᴏʀᴇᴅ :</b> <code>{restored_colls}</code>\n"
             f"• <b>ᴅᴏᴄᴜᴍᴇɴᴛs ᴀᴘᴘʟɪᴇᴅ :</b> <code>{restored_docs}</code>",
             parse_mode=ParseMode.HTML,
@@ -673,7 +717,7 @@ async def cmd_restore(_: Client, message: Message):
         err_s = redact_secrets(str(exc))[:180]
         LOGGER(__name__).error(f"Restore failed: {err_s}")
         await prog.edit_text(
-            f"❌ <b>ʀᴇsᴛᴏʀᴇ ғᴀɪʟᴇᴅ :</b> <code>{err_s}</code>",
+            f"❌ <b>ʀᴇsᴛᴏʀᴇ ғᴀɪʟᴇᴅ :</b> <code>{html.escape(err_s)}</code>",
             parse_mode=ParseMode.HTML,
         )
 

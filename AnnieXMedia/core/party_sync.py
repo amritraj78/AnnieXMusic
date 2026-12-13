@@ -304,20 +304,23 @@ async def _mirror_to_partner(partner_cid: int, action: str, track: Optional[Dict
             await StreamController.join_call(partner_cid, partner_cid, src, video=False)
             from AnnieXMedia.misc import db
 
-            db[partner_cid] = []
-            await put_queue(
-                partner_cid,
-                partner_cid,
-                src,
-                str(track.get("title") or "Party Sync Track"),
-                str(track.get("dur") or "3:30"),
-                "🎉 Party Sync",
-                str(track.get("vidid") or "sync"),
-                0,
-                "audio",
-                forceplay=True,
-                extra={"dedication": "🔗 Cross-Group Sync Party"},
-            )
+            async with StreamController._lock_for(partner_cid):
+                db[partner_cid] = []
+                await put_queue(
+                    partner_cid,
+                    partner_cid,
+                    src,
+                    str(track.get("title") or "Party Sync Track"),
+                    str(track.get("dur") or "3:30"),
+                    "🎉 Party Sync",
+                    str(track.get("vidid") or "sync"),
+                    0,
+                    "audio",
+                    forceplay=True,
+                    extra={"dedication": "🔗 Cross-Group Sync Party"},
+                )
+                if db.get(partner_cid) and isinstance(db[partner_cid][0], dict):
+                    db[partner_cid][0]["played_started_at"] = time.time()
     except Exception as exc:
         log.debug(f"Party mirror '{action}' skipped for {partner_cid}: {exc}")
     finally:

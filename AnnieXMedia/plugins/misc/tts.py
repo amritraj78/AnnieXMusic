@@ -15,7 +15,7 @@ from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMa
 from AnnieXMedia import app
 from AnnieXMedia.core.security import redact_secrets
 from AnnieXMedia.logging import LOGGER
-from AnnieXMedia.utils.errors import capture_err
+from AnnieXMedia.utils.errors import capture_callback_err, capture_err
 from config import BANNED_USERS
 
 _voice_sessions: OrderedDict[Tuple[int, int], Tuple[str, float]] = OrderedDict()
@@ -255,7 +255,7 @@ def _models_for_locale(lang: str, region: str) -> List[str]:
 
 
 @app.on_callback_query(filters.regex(r"^tts:") & ~BANNED_USERS)
-@capture_err
+@capture_callback_err
 async def cb_tts(client: Client, callback: CallbackQuery):
     if not callback.from_user:
         return await callback.answer("❌ User not found.", show_alert=True)

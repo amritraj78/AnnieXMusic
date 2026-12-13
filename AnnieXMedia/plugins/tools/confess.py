@@ -77,6 +77,11 @@ async def cmd_confess(_, message: Message):
                 parse_mode=ParseMode.HTML,
             )
         target_group_id = int(tokens[0])
+        if target_group_id >= 0:
+            return await message.reply_text(
+                "❌ <b>ɢʀᴏᴜᴘ ɪᴅ ᴍᴜsᴛ ʙᴇ ᴀ ɢʀᴏᴜᴘ/sᴜᴘᴇʀɢʀᴏᴜᴘ ɪᴅ</b> (e.g. <code>-1001234567890</code>).",
+                parse_mode=ParseMode.HTML,
+            )
         body = tokens[1].strip()
         try:
             await app.get_chat_member(target_group_id, uid)
@@ -185,12 +190,13 @@ async def cmd_confess(_, message: Message):
         + (f"• <b>ɴᴏᴛᴇ :</b> <i>“{note_html}”</i>\n" if note_html else "")
         + "\n<i>✨ sᴇɴᴛ sᴇᴄʀᴇᴛʟʏ ᴠɪᴀ /confess</i>"
     )
-    await app.send_message(
-        target_group_id,
-        confess_card,
-        parse_mode=ParseMode.HTML,
-        reply_markup=close_markup(_),
-    )
+    with contextlib.suppress(Exception):
+        await app.send_message(
+            target_group_id,
+            confess_card,
+            parse_mode=ParseMode.HTML,
+            reply_markup=close_markup(_),
+        )
     if is_pm:
         with contextlib.suppress(Exception):
             await app.send_message(

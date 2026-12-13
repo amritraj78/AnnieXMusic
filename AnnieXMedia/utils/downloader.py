@@ -889,12 +889,14 @@ def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio") -> 
                             or ("mp4" if media_type == "video" else "webm")
                         )
                         suffix = ".v" if media_type == "video" else ""
-                        dest_path = os.path.join(DOWNLOAD_DIR, f"{vid_id}{suffix}.{ext}")
+                        safe_dest = safe_path_under(DOWNLOAD_DIR, f"{vid_id}{suffix}.{ext}")
+                        safe_tmp = safe_path_under(DOWNLOAD_DIR, f".tmp.{vid_id}.{uuid.uuid4().hex[:6]}.{ext}")
+                        if safe_dest is None or safe_tmp is None:
+                            return None
+                        dest_path = str(safe_dest)
                         if os.path.exists(dest_path) and os.path.getsize(dest_path) >= 2048:
                             return dest_path
-                        tmp_dest = os.path.join(
-                            DOWNLOAD_DIR, f".tmp.{vid_id}.{uuid.uuid4().hex[:6]}.{ext}"
-                        )
+                        tmp_dest = str(safe_tmp)
                         shutil.move(src_path, tmp_dest)
                         if os.path.exists(dest_path) and os.path.getsize(dest_path) >= 2048:
                             with contextlib.suppress(OSError):
@@ -1020,7 +1022,7 @@ async def _download_with_fallback(
     media_type: str,
     vid: str,
     title: str,
-    api_coro,
+    api_coro_or_factory,
 ) -> Optional[str]:
     has_cookies = bool(get_cookie_file())
     is_yt = bool(vid)
@@ -1031,8 +1033,14 @@ async def _download_with_fallback(
         and get_yt_bot_cooldown_sec() > 0
     )
 
+    def _spawn_api_coro():
+        if api_coro_or_factory is None:
+            return None
+        return api_coro_or_factory() if callable(api_coro_or_factory) else api_coro_or_factory
+
     result: Optional[str] = None
     if skip_yt:
+        api_coro = _spawn_api_coro()
         if api_coro is not None:
             try:
                 api_res = await api_coro
@@ -1045,6 +1053,7 @@ async def _download_with_fallback(
         ytdlp_task = asyncio.create_task(
             run_sync_with_semaphore(download_with_ytdlp_sync, link, fmt, media_type)
         )
+        api_coro = _spawn_api_coro()
         api_task = asyncio.create_task(api_coro) if api_coro is not None else None
         if api_task:
             result = await race_ytdlp_and_api(ytdlp_task, api_task, title or "Unknown")
@@ -1120,7 +1129,7 @@ async def yt_dlp_download(link: str, type: str, title: str = "", cache_id: str =
                 "audio",
                 vid,
                 title,
-                api_download_audio(link) if USE_AUDIO_API else None,
+                lambda: api_download_audio(link) if USE_AUDIO_API else None,
             ),
         )
         if res and not vid and cache_id:
@@ -1140,7 +1149,7 @@ async def yt_dlp_download(link: str, type: str, title: str = "", cache_id: str =
                 "video",
                 vid,
                 title,
-                api_download_video(link) if USE_VIDEO_API else None,
+                lambda: api_download_video(link) if USE_VIDEO_API else None,
             ),
         )
 

@@ -21,7 +21,8 @@ async def get_waifu_data(tag: str):
             timeout=aiohttp.ClientTimeout(total=10),
         ) as response:
             if response.status == 200:
-                return await response.json()
+                data = await response.json(content_type=None)
+                return data if isinstance(data, dict) else None
     except Exception as e:
         LOGGER(__name__).debug(f"[Waifu Error] {e}")
     return None

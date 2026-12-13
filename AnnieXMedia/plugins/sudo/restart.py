@@ -91,12 +91,24 @@ async def update_(client, message, _):
     except InvalidGitRepositoryError:
         return await response.edit(_["server_5"])
 
+    async def _comm_bounded(proc, timeout: float = 45.0):
+        try:
+            return await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+                await proc.wait()
+            raise
+
     fetch_proc = await asyncio.create_subprocess_exec(
         "git", "fetch", "origin", config.UPSTREAM_BRANCH,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    _, fetch_err = await fetch_proc.communicate()
+    try:
+        _, fetch_err = await _comm_bounded(fetch_proc, timeout=35.0)
+    except asyncio.TimeoutError:
+        return await response.edit("❌ Git fetch timed out.", parse_mode=ParseMode.HTML)
     if fetch_proc.returncode != 0:
         err_txt = html.escape(redact_secrets((fetch_err or b"").decode("utf-8", "ignore"))[:250])
         return await response.edit(f"❌ Git fetch failed:\n<code>{err_txt}</code>", parse_mode=ParseMode.HTML)
@@ -149,7 +161,10 @@ async def update_(client, message, _):
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    _, pull_err = await pull_proc.communicate()
+    try:
+        _, pull_err = await _comm_bounded(pull_proc, timeout=35.0)
+    except asyncio.TimeoutError:
+        return await response.edit("❌ Git pull timed out.", parse_mode=ParseMode.HTML)
     if pull_proc.returncode != 0:
         err_txt = html.escape(redact_secrets((pull_err or b"").decode("utf-8", "ignore"))[:300])
         return await response.edit(f"❌ Git pull failed:\n<code>{err_txt}</code>", parse_mode=ParseMode.HTML)
@@ -159,7 +174,10 @@ async def update_(client, message, _):
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    _, comp_err = await comp_proc.communicate()
+    try:
+        _, comp_err = await _comm_bounded(comp_proc, timeout=45.0)
+    except asyncio.TimeoutError:
+        return await response.edit("❌ Update aborted (compile check timed out).", parse_mode=ParseMode.HTML)
     if comp_proc.returncode != 0:
         err_txt = html.escape((comp_err or b"").decode("utf-8", "ignore")[:300])
         return await response.edit(

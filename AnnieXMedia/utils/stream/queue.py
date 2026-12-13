@@ -142,6 +142,7 @@ async def put_queue_index(
         "streamtype": stream,
         "by": user,
         "chat_id": original_chat_id,
+        "_vc_chat_id": chat_id,
         "file": file,
         "vidid": vidid,
         "seconds": dur,
