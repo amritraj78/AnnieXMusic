@@ -2034,11 +2034,12 @@ async def check_and_run_auto_update_now() -> str:
 
 
 _last_auto_backup_ts = 0.0
+_auto_backup_seeded = False
 
 
 async def _run_idle_maintenance(now: float) -> None:
     """Trim caches, prune disk, backup Mongo periodically, collect garbage, and check updates while idle."""
-    global _last_idle_maint_ts, _last_gc_ts, _last_auto_backup_ts
+    global _last_idle_maint_ts, _last_gc_ts, _last_auto_backup_ts, _auto_backup_seeded
     from AnnieXMedia.utils.database import get_active_chats, is_autobackup, is_autostorage
 
     active_ids = await get_active_chats()
@@ -2047,6 +2048,17 @@ async def _run_idle_maintenance(now: float) -> None:
     if (now - _last_idle_maint_ts) < _IDLE_MAINT_SEC:
         return
     _last_idle_maint_ts = now
+
+    if not _auto_backup_seeded:
+        _auto_backup_seeded = True
+        with contextlib.suppress(Exception):
+            from AnnieXMedia.plugins.sudo.backup import storage_backupsdb
+
+            latest = await storage_backupsdb.find_one(
+                {}, sort=[("created_at", -1)], projection={"created_at": 1}
+            )
+            if latest and isinstance(latest.get("created_at"), (int, float)):
+                _last_auto_backup_ts = max(_last_auto_backup_ts, float(latest["created_at"]))
 
     trimmed = _trim_all_runtime_caches(now, active_ids=set())
     protected = snapshot_protected_paths()

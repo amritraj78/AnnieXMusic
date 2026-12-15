@@ -31,6 +31,28 @@ _SSE_PER_IP: Dict[str, int] = {}
 _MAX_SSE_PER_IP = 4
 
 
+def _detect_build_tag() -> str:
+    for key in ("KOYEB_GIT_SHA", "GIT_SHA", "RENDER_GIT_COMMIT", "RAILWAY_GIT_COMMIT_SHA"):
+        val = (os.getenv(key) or "").strip()
+        if val:
+            return val[:8]
+    with contextlib.suppress(OSError):
+        head_p = Path(__file__).resolve().parent.parent.parent / ".git" / "HEAD"
+        if head_p.is_file():
+            head = head_p.read_text(encoding="utf-8", errors="ignore").strip()
+            if head.startswith("ref: "):
+                ref_p = head_p.parent / head[5:].strip()
+                if ref_p.is_file():
+                    return ref_p.read_text(encoding="utf-8", errors="ignore").strip()[:8]
+            elif head:
+                return head[:8]
+    dep = (os.getenv("KOYEB_DEPLOYMENT_ID") or "").strip()
+    return dep[:8] if dep else "unknown"
+
+
+_BUILD_TAG = _detect_build_tag()
+
+
 def _load_web_asset(filename: str) -> Optional[Tuple[bytes, bytes, str]]:
     cached = _ASSET_CACHE.get(filename)
     if cached is not None:
@@ -174,15 +196,19 @@ def _send_response_bytes(
 
 def _serve_asset_response(asset_tuple: Tuple[bytes, bytes, str], headers: Dict[str, str], method: str) -> bytes:
     raw, gz, etag = asset_tuple
-    if headers.get("if-none-match", "").strip() == etag:
-        return _send_response_bytes(
-            304,
-            "text/html; charset=utf-8",
-            b"",
-            "HEAD",
-            extra_headers=f"ETag: {etag}\r\nVary: Accept-Encoding\r\n",
-            cache_control="no-cache",
-        )
+    inm = headers.get("if-none-match", "")
+    if inm:
+        strong_tag = etag[2:] if etag.startswith("W/") else etag
+        tags = {t.strip() for t in inm.split(",") if t.strip()}
+        if "*" in tags or etag in tags or strong_tag in tags or f"W/{strong_tag}" in tags:
+            return _send_response_bytes(
+                304,
+                "text/html; charset=utf-8",
+                b"",
+                "HEAD",
+                extra_headers=f"ETag: {etag}\r\nVary: Accept-Encoding\r\n",
+                cache_control="no-cache",
+            )
     accepts_gz = "gzip" in headers.get("accept-encoding", "").lower()
     body = gz if accepts_gz else raw
     enc_hdr = "Content-Encoding: gzip\r\n" if accepts_gz else ""
@@ -239,6 +265,7 @@ async def _stream_sse_events(writer: asyncio.StreamWriter, headers: Dict[str, st
                 if snap is None:
                     break
             digest_src = snap
+            digest = ""
             if digest_src is not None:
                 stats_part = digest_src.get("stats")
                 if isinstance(stats_part, dict) and "uptime_sec" in stats_part:
@@ -331,12 +358,20 @@ async def _handle_request_inner(reader: asyncio.StreamReader, writer: asyncio.St
             from AnnieXMedia.core.self_heal import get_health_snapshot
 
             snap = get_health_snapshot()
+            active_calls = 0
+            with contextlib.suppress(Exception):
+                from AnnieXMedia.core.call import StreamController
+
+                active_calls = len(StreamController.active_calls)
             payload = {
                 "status": "ok",
                 "service": "AnnieXMusic",
+                "build": _BUILD_TAG,
                 "uptime": f"{int(time.time() - _start_time)}s",
                 "db_ok": snap["db_ok"],
                 "bot_connected": snap["bot_connected"],
+                "assistants_online": snap["assistants_online"],
+                "active_calls": active_calls,
                 "recoveries": snap["recoveries"],
             }
             body = (json.dumps(payload) + "\n").encode("utf-8")
@@ -425,7 +460,8 @@ async def _handle_request_inner(reader: asyncio.StreamReader, writer: asyncio.St
             resp = _send_response_bytes(404, "text/plain; charset=utf-8", b"Not Found", method)
 
         writer.write(resp)
-        await asyncio.wait_for(writer.drain(), timeout=5.0)
+        drain_timeout = 12.0 if len(resp) > 32768 else 5.0
+        await asyncio.wait_for(writer.drain(), timeout=drain_timeout)
     except Exception as e:
         log.debug(f"Web server request handling error: {e}")
     finally:

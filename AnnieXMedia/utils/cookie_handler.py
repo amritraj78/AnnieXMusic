@@ -135,12 +135,16 @@ async def load_cookies_from_db() -> Optional[Dict[str, Any]]:
 
 async def clear_persistent_cookies() -> bool:
     """Remove local cookies.txt and clear private MongoDB cookie document."""
-    removed_local = False
-    with contextlib.suppress(OSError):
-        if COOKIE_PATH.is_file():
-            COOKIE_PATH.unlink()
-            removed_local = True
-    _COOKIE_VALID_CACHE.update({"key": None, "ok": False})
+    def _rm_local() -> bool:
+        with contextlib.suppress(OSError):
+            if COOKIE_PATH.is_file():
+                COOKIE_PATH.unlink()
+                return True
+        return False
+
+    removed_local = await asyncio.to_thread(_rm_local)
+    with _COOKIE_CACHE_LOCK:
+        _COOKIE_VALID_CACHE.update({"key": None, "ok": False})
     with contextlib.suppress(Exception):
         from AnnieXMedia.core.mongo import mongodb
 
@@ -209,13 +213,14 @@ def resolve_raw_cookie_url(url: str) -> str:
     return url
 
 
-async def fetch_and_store_cookies():
+async def fetch_and_store_cookies() -> str:
+    """Load cookies from local file, MongoDB persistence, or COOKIE_URL; return source status."""
     if not COOKIE_URL:
-        if is_valid_cookie_file(COOKIE_PATH):
-            return
+        if await asyncio.to_thread(is_valid_cookie_file, COOKIE_PATH):
+            return "local"
         if await load_cookies_from_db():
-            return
-        raise EnvironmentError("⚠️ ᴄᴏᴏᴋɪᴇ_ᴜʀʟ ɴᴏᴛ sᴇᴛ ɪɴ ᴇɴᴠ.")
+            return "mongodb"
+        return "unset"
 
     raw_url = resolve_raw_cookie_url(COOKIE_URL)
 
@@ -228,12 +233,13 @@ async def fetch_and_store_cookies():
     )
     if not ok or status_code >= 400:
         if await load_cookies_from_db():
-            return
+            return "mongodb"
         raise ConnectionError(f"⚠️ ᴄᴀɴ'ᴛ ꜰᴇᴛᴄʜ ᴄᴏᴏᴋɪᴇs:\n{err_or_url} (HTTP {status_code})")
 
     raw_text = body.decode("utf-8", errors="replace").strip()
     try:
         await save_cookies_persistent(raw_text, source="cookie_url")
+        return "cookie_url"
     except ValueError:
         raise
     except Exception as e:

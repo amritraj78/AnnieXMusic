@@ -977,12 +977,9 @@ def download_with_ytdlp_sync(link: str, fmt: str, media_type: str = "audio", cac
                     or "http error 429" in err_low
                 ):
                     saw_yt_bot_block = True
-                    if not has_cookies:
-                        note_yt_bot_block()
-                        if players is None:
-                            break
+                    # If no cookies exist, still let subsequent cookie-less profiles (e.g. android_vr) try once
 
-        if saw_yt_bot_block and has_cookies:
+        if saw_yt_bot_block:
             note_yt_bot_block()
         if last_err is not None:
             with contextlib.suppress(Exception):
@@ -1119,7 +1116,10 @@ async def _download_with_fallback(
         if api_task:
             result = await race_ytdlp_and_api(ytdlp_task, api_task, title or "Unknown")
         else:
-            result = await ytdlp_task
+            try:
+                result = await ytdlp_task
+            except Exception:
+                result = None
             if result and title:
                 log_download_source(title, "yt-dlp")
 
@@ -1175,7 +1175,7 @@ async def yt_dlp_download(link: str, type: str, title: str = "", cache_id: str =
     if not link:
         return None
     vid = extract_video_id(link)
-    if cached := find_cached_file(vid or cache_id, media_type=type):
+    if cached := await asyncio.to_thread(find_cached_file, vid or cache_id, media_type=type):
         if title:
             LOGGER.info(f"Track '{title}' - Served from cache")
         return cached
@@ -1205,7 +1205,7 @@ async def yt_dlp_download(link: str, type: str, title: str = "", cache_id: str =
         return res
 
     if type == "video":
-        return await deduplicate_download(
+        res = await deduplicate_download(
             f"video:{dedup_id}",
             lambda: _download_with_fallback(
                 link,
@@ -1214,7 +1214,15 @@ async def yt_dlp_download(link: str, type: str, title: str = "", cache_id: str =
                 vid,
                 title,
                 lambda: api_download_video(link) if USE_VIDEO_API else None,
+                cache_id=cache_id,
             ),
         )
+        if res and not vid and cache_id:
+            with contextlib.suppress(Exception):
+                from AnnieXMedia.core.track_cache import is_valid_cache_id, schedule_cache_upload
+
+                if is_valid_cache_id(cache_id):
+                    schedule_cache_upload(cache_id, res, title=title, is_video=True)
+        return res
 
     return None

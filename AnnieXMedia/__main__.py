@@ -71,8 +71,13 @@ async def init():
 
     async def _load_cookies_boot():
         try:
-            await fetch_and_store_cookies()
-            LOGGER("AnnieXMedia").info("ʏᴏᴜᴛᴜʙᴇ ᴄᴏᴏᴋɪᴇs ʟᴏᴀᴅᴇᴅ sᴜᴄᴄᴇssғᴜʟʟʏ ✅")
+            src = await fetch_and_store_cookies()
+            if src == "unset":
+                LOGGER("AnnieXMedia").info(
+                    "ℹ️ YouTube COOKIE_URL not set — running cookie-less fallback waterfall (/setcookies supported)."
+                )
+            else:
+                LOGGER("AnnieXMedia").info(f"ʏᴏᴜᴛᴜʙᴇ ᴄᴏᴏᴋɪᴇs ʟᴏᴀᴅᴇᴅ ({src}) ✅")
         except Exception as e:
             LOGGER("AnnieXMedia").warning(f"⚠️ᴄᴏᴏᴋɪᴇ ᴇʀʀᴏʀ: {e}")
 
