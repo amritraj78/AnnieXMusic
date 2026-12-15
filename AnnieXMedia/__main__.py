@@ -98,7 +98,10 @@ async def init():
 
         LOGGER("AnnieXMedia.plugins").info("ᴀɴɴɪᴇ's ᴍᴏᴅᴜʟᴇs ʟᴏᴀᴅᴇᴅ...")
 
-        await asyncio.gather(StreamController.start(), userbot.start())
+        await StreamController.start()
+        if has_yielded_session():
+            return
+        await userbot.start()
         if has_yielded_session():
             return
 

@@ -1393,10 +1393,16 @@ class Call:
         clients = [(idx, c) for idx, c in enumerate((self.one, self.two, self.three, self.four, self.five), 1) if c]
 
         async def _start_one(idx: int, c) -> None:
-            try:
-                await c.start()
-            except Exception as exc:
-                LOGGER(__name__).error(f"Failed to start PyTgCalls client {idx}: {_format_call_error(exc)}")
+            for attempt in range(2):
+                try:
+                    await c.start()
+                    return
+                except Exception as exc:
+                    if attempt == 0 and "already initialized" in str(exc).lower():
+                        await asyncio.sleep(1.0)
+                        continue
+                    LOGGER(__name__).error(f"Failed to start PyTgCalls client {idx}: {_format_call_error(exc)}")
+                    return
 
         await asyncio.gather(*(_start_one(idx, c) for idx, c in clients))
 

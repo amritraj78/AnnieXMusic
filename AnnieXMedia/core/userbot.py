@@ -51,7 +51,13 @@ class Userbot:
             return
 
         try:
+            is_init = getattr(client, "is_initialized", None)
             if not getattr(client, "is_connected", False):
+                if not is_init:
+                    await client.start()
+                else:
+                    await client.connect()
+            elif is_init is False:
                 await client.start()
             async def _join_g(grp: str) -> None:
                 with contextlib.suppress(Exception):
