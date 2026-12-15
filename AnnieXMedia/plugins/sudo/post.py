@@ -1,7 +1,7 @@
 # Authored By Certified Coders © 2025
 import html
 from pyrogram import filters
-from pyrogram import filters
+from pyrogram.enums import ParseMode
 from AnnieXMedia import app
 from AnnieXMedia.utils.errors import capture_err
 from config import LOGGER_ID, OWNER_ID
@@ -25,4 +25,4 @@ async def copy_messages(_, message):
         await message.reply_to_message.copy(dest)
         await message.reply("ᴘᴏsᴛ sᴜᴄᴄᴇssғᴜʟ ᴅᴏɴᴇ ")
     except Exception as e:
-        await message.reply(f"Failed to post: {html.escape(str(e))}")
+        await message.reply(f"Failed to post: <code>{html.escape(str(e))}</code>", parse_mode=ParseMode.HTML)

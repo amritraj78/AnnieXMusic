@@ -81,7 +81,7 @@ async def _auto_reveal_roulette(vc_cid: int, orig_cid: int, round_id: str, delay
         )
 
 
-@app.on_message(filters.command(["roulette", "croulette", "mysteryplay"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["roulette", "croulette", "mysteryplay"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_roulette(_, message: Message):
     """Stream a secret track with hidden title in VC and let members guess for XP."""

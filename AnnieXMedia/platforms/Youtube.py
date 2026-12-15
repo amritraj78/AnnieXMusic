@@ -439,7 +439,7 @@ class YouTubeAPI:
             if cached and now - cached[0] < YOUTUBE_META_TTL:
                 return cached[1], cached[2]
 
-        opts = {"quiet": True, "socket_timeout": 12}
+        opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 12}
         if cf := _cookiefile_path():
             opts["cookiefile"] = cf
 

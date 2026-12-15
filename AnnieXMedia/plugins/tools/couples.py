@@ -119,7 +119,7 @@ async def generate_image(chat_id: int, uid1: int, uid2: int, date: str) -> str:
     return str(out_path)
 
 
-@app.on_message(filters.command("couple") & ~BANNED_USERS)
+@app.on_message(filters.command("couple") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def couples_handler(_, message: Message):
     if message.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP, ChatType.FORUM):

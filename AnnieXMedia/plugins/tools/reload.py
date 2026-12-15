@@ -1,5 +1,6 @@
 # Authored By Certified Coders © 2025
 import asyncio
+import contextlib
 import time
 
 from pyrogram import filters
@@ -24,6 +25,8 @@ rel = {}
     filters.command(["admincache", "reload", "refresh"], prefixes=["/", "!", "."])
     & filters.group
     & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 @language
@@ -60,7 +63,7 @@ async def reload_admin_cache(client, message: Message, _):
 
 
 # ── /reboot ──
-@app.on_message(filters.command("reboot") & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command("reboot") & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @AdminActual
 async def restart_bot(client, message: Message, _):
@@ -92,4 +95,5 @@ async def restart_bot(client, message: Message, _):
         except Exception:
             pass
 
-    await mystic.edit_text(_["reload_5"].format(app.mention))
+    with contextlib.suppress(Exception):
+        await mystic.edit_text(_["reload_5"].format(app.mention))

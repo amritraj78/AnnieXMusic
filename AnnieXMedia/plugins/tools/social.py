@@ -40,7 +40,7 @@ _LYRIC_SEED_SONGS = [
 ]
 
 
-@app.on_message(filters.command(["twin", "compatibility", "musictwin"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["twin", "compatibility", "musictwin"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_twin(_, message: Message, _lang):
@@ -162,7 +162,7 @@ async def _expire_lyric_quiz(chat_id: int, qid: str) -> None:
         )
 
 
-@app.on_message(filters.command(["lyricquiz", "finishlyric"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["lyricquiz", "finishlyric"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_lyricquiz(_, message: Message, _lang):
@@ -240,7 +240,7 @@ async def cb_lyric_quiz(_, callback: CallbackQuery):
         )
 
 
-@app.on_message(filters.command(["djboard", "halloffame"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["djboard", "halloffame"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_djboard(_, message: Message, _lang):

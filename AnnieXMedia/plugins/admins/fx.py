@@ -70,6 +70,8 @@ _FX_LABELS = {
     )
     & filters.group
     & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 @AdminRightsCheck
@@ -121,6 +123,8 @@ async def cmd_audio_fx(_, message: Message, _lang, chat_id: int):
     filters.command(["volume", "vol", "cvolume", "cvol"])
     & filters.group
     & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 @AdminRightsCheck
@@ -177,6 +181,8 @@ async def cmd_volume(_, message: Message, _lang, chat_id: int):
     filters.command(["sleeptimer", "stimer", "autostop", "csleeptimer", "cstimer", "cautostop"])
     & filters.group
     & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 @AdminRightsCheck
@@ -232,7 +238,7 @@ async def cmd_sleeptimer(_, message: Message, _lang, chat_id: int):
     )
 
 
-@app.on_message(filters.command(["247", "c247"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["247", "c247"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_247(_, message: Message, _lang):

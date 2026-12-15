@@ -92,7 +92,7 @@ def _cleanup_paths(*paths: str | None) -> None:
                 pass
 
 
-@app.on_message(filters.command("mmf") & ~BANNED_USERS)
+@app.on_message(filters.command("mmf") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def mmf(_, message: Message):
     chat_id = message.chat.id
@@ -130,8 +130,14 @@ async def mmf(_, message: Message):
     output_file = None
     try:
         file = await app.download_media(reply_message)
-        if not file or (os.path.exists(file) and os.path.getsize(file) > _MAX_MEDIA_BYTES):
-            return await msg.edit("❌ <b>Could not download image or file exceeds 20MB.</b>", parse_mode=ParseMode.HTML)
+        too_big = await asyncio.to_thread(
+            lambda p: not p or (os.path.exists(p) and os.path.getsize(p) > _MAX_MEDIA_BYTES),
+            file,
+        )
+        if too_big:
+            with contextlib.suppress(Exception):
+                await msg.edit("❌ <b>Could not download image or file exceeds 20MB.</b>", parse_mode=ParseMode.HTML)
+            return
 
         output_file = f"cache/memify_{chat_id}_{message.id}_{uuid.uuid4().hex[:6]}.webp"
         async with _MMF_SEM:

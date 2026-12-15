@@ -132,7 +132,7 @@ def _dj_nav_markup(_) -> InlineKeyboardMarkup:
     )
 
 
-@app.on_message(filters.command(["fairqueue", "cfairqueue"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["fairqueue", "cfairqueue"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @AdminActual
 async def cmd_fairqueue(cli, message: Message, _):
@@ -179,7 +179,7 @@ async def cmd_fairqueue(cli, message: Message, _):
     )
 
 
-@app.on_message(filters.command(["requestmode", "crequestmode", "djmode"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["requestmode", "crequestmode", "djmode"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @AdminActual
 async def cmd_requestmode(cli, message: Message, _):

@@ -32,13 +32,13 @@ async def _fetch_and_reply(message: Message, url: str, header: str, err_label: s
         await message.reply_text(f"⚠️ Error occurred while fetching a {err_label} question.")
 
 
-@app.on_message(filters.command("truth") & ~BANNED_USERS)
+@app.on_message(filters.command("truth") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def get_truth(client: Client, message: Message):
     await _fetch_and_reply(message, TRUTH_API, "🔎 <b>Truth:</b>", "truth")
 
 
-@app.on_message(filters.command("dare") & ~BANNED_USERS)
+@app.on_message(filters.command("dare") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def get_dare(client: Client, message: Message):
     await _fetch_and_reply(message, DARE_API, "🎯 <b>Dare:</b>", "dare")

@@ -355,7 +355,7 @@ async def _expire_quiz(chat_id: int, quiz_id: str) -> None:
     await _advance_or_finish_quiz(chat_id, q)
 
 
-@app.on_message(filters.command(["quiz", "musicquiz"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["quiz", "musicquiz"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_quiz(_, message: Message):
     chat_id = message.chat.id

@@ -65,7 +65,7 @@ def _autoplay_markup(cid: int, cur: bool) -> InlineKeyboardMarkup:
     )
 
 
-@app.on_message(filters.command(["autoplay", "smartradio"]) & ~filters.forwarded & ~BANNED_USERS)
+@app.on_message(filters.command(["autoplay", "smartradio"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
 @capture_err
 @language
 async def cmd_autoplay(_, message: Message, _lang):
@@ -141,6 +141,10 @@ async def cb_autoplay_toggle(_, cb: CallbackQuery, _lang):
         cur = await set_global_auto_pref("autoplay", target)
         is_global = True
     else:
+        if not cb.message or not cb.message.chat:
+            return await cb.answer()
+        if uid not in SUDOERS and cb.message.chat.id != cid:
+            return await cb.answer("⛔ ᴜɴᴀᴜᴛʜᴏʀɪᴢᴇᴅ ᴄʜᴀᴛ ᴛᴀʀɢᴇᴛ.", show_alert=True)
         if uid not in SUDOERS:
             if not uid:
                 return await cb.answer("⛔ ᴏɴʟʏ ɢʀᴏᴜᴘ ᴀᴅᴍɪɴꜱ ᴄᴀɴ ᴛᴏɢɢʟᴇ.", show_alert=True)
@@ -323,18 +327,19 @@ async def cb_backup_and_clean(_, callback: CallbackQuery):
             parse_mode=ParseMode.HTML,
         )
     res = await backup_and_clean_storage(reason="owner_button", trigger_user_id=uid)
-    await callback.edit_message_text(
-        _format_clean_done_html(res),
-        parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(
-            [
+    with contextlib.suppress(Exception):
+        await callback.edit_message_text(
+            _format_clean_done_html(res),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(
                 [
-                    InlineKeyboardButton("🔄 ʀᴇғʀᴇsʜ sᴛᴀᴛᴜs", callback_data="sh_storage_stats"),
-                    InlineKeyboardButton("❌ ᴄʟᴏsᴇ", callback_data="close"),
+                    [
+                        InlineKeyboardButton("🔄 ʀᴇғʀᴇsʜ sᴛᴀᴛᴜs", callback_data="sh_storage_stats"),
+                        InlineKeyboardButton("❌ ᴄʟᴏsᴇ", callback_data="close"),
+                    ]
                 ]
-            ]
-        ),
-    )
+            ),
+        )
 
 
 @app.on_callback_query(filters.regex(r"^sh_storage_stats$") & ~BANNED_USERS)
@@ -346,11 +351,12 @@ async def cb_storage_stats(_, callback: CallbackQuery):
     with contextlib.suppress(Exception):
         await callback.answer("🔄 ʀᴇғʀᴇsʜᴇᴅ")
     txt = await format_storage_report()
-    await callback.edit_message_text(
-        txt,
-        parse_mode=ParseMode.HTML,
-        reply_markup=storage_alert_markup(),
-    )
+    with contextlib.suppress(Exception):
+        await callback.edit_message_text(
+            txt,
+            parse_mode=ParseMode.HTML,
+            reply_markup=storage_alert_markup(),
+        )
 
 
 @app.on_callback_query(filters.regex(r"^sh_verify_backup$") & ~BANNED_USERS)
@@ -390,11 +396,12 @@ async def cb_verify_backup(_, callback: CallbackQuery):
         f"{err_block}\n\n"
         "<i>ᴛɪᴘ : ʀᴜɴ /backup ᴛᴏ ᴜᴘʟᴏᴀᴅ ᴀ ғʀᴇsʜ ʙᴀᴄᴋᴜᴘ ᴏʀ /restore apply ᴛᴏ ʀᴇsᴛᴏʀᴇ ᴍᴏɴɢᴏᴅʙ.</i>"
     )
-    await callback.edit_message_text(
-        txt,
-        parse_mode=ParseMode.HTML,
-        reply_markup=storage_alert_markup(),
-    )
+    with contextlib.suppress(Exception):
+        await callback.edit_message_text(
+            txt,
+            parse_mode=ParseMode.HTML,
+            reply_markup=storage_alert_markup(),
+        )
 
 
 def _autoupdate_markup(cur: bool) -> InlineKeyboardMarkup:

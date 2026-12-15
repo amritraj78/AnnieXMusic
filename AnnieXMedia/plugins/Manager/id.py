@@ -9,7 +9,7 @@ from AnnieXMedia.utils.errors import capture_err
 from config import BANNED_USERS
 
 
-@app.on_message(filters.command("id") & ~BANNED_USERS)
+@app.on_message(filters.command("id") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def get_id(client, message: Message):
     chat, user, reply = message.chat, message.from_user, message.reply_to_message

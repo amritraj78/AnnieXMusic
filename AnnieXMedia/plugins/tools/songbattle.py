@@ -133,7 +133,7 @@ async def _finish_battle(chat_id: int, bid: str, panel: Message) -> None:
         )
 
 
-@app.on_message(filters.command(["songbattle", "battle"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["songbattle", "battle"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_songbattle(_, message: Message):
     """Start a 25s group poll between 2 tracks with live countdown timer."""

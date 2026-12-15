@@ -33,7 +33,7 @@ async def _send_with_flood_retry(client, chat_id: int, text: str) -> None:
         await client.send_message(chat_id, text, parse_mode=enums.ParseMode.HTML)
 
 
-@app.on_message(filters.command(["admins", "staff"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["admins", "staff"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def list_admins(client, message: Message):
     if not _in_group(message):
@@ -120,7 +120,7 @@ async def list_admins(client, message: Message):
             return
 
 
-@app.on_message(filters.command("bots") & ~BANNED_USERS)
+@app.on_message(filters.command("bots") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def list_bots(client, message: Message):
     if not _in_group(message):

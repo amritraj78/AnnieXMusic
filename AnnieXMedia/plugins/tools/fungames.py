@@ -52,7 +52,7 @@ def _rps_kb(gid: str) -> InlineKeyboardMarkup:
     )
 
 
-@app.on_message(filters.command(["rps"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["rps"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_rps(_, message: Message):
     """Play Rock-Paper-Scissors vs Annie Bot, or reply to a friend for a 2P duel."""
@@ -415,7 +415,7 @@ def _prune_stale_wc() -> None:
             _WC_GAMES.pop(cid, None)
 
 
-@app.on_message(filters.command(["wordchain", "antakshari"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["wordchain", "antakshari"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_wordchain(_, message: Message):
     """Start a Word Chain / Antakshari lobby in the group."""
@@ -459,7 +459,7 @@ async def cmd_wordchain(_, message: Message):
     g["lobby_task"] = spawn_task(_wc_lobby_watchdog(chat_id, lobby_msg), name=f"wc_lobby_{chat_id}")
 
 
-@app.on_message(filters.command(["stopwordchain"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["stopwordchain"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_stop_wordchain(_, message: Message):
     chat_id = message.chat.id

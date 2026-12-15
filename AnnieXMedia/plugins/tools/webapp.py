@@ -110,7 +110,7 @@ def _bot_username() -> str:
     return str(getattr(app, "username", None) or config.BOT_USERNAME or "").lstrip("@")
 
 
-@app.on_message(filters.command(["app", "webapp", "miniapp"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["app", "webapp", "miniapp"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_app(_, message: Message):
     """Open the AnnieXMusic Mini App cleanly in both private and group chats."""
@@ -143,6 +143,8 @@ async def cmd_app(_, message: Message):
 @app.on_message(
     filters.command(["game", "arcade", "chess", "ludo", "ttt", "tictactoe", "shooter", "tetris", "stack", "wordle"])
     & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 async def cmd_game(_, message: Message):
@@ -231,7 +233,7 @@ async def game_callback(_, query: CallbackQuery):
     await query.answer(url=game_url)
 
 
-@app.on_message(filters.command(["challenge", "arcadebattle"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["challenge", "arcadebattle"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_arcade_challenge(_, message: Message):
     """Post a group Neon Arcade battle challenge card for any of the 13 games."""

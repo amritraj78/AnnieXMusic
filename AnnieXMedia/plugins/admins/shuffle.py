@@ -17,7 +17,11 @@ from config import BANNED_USERS
 
 
 @app.on_message(
-    filters.command(["shuffle", "cshuffle"]) & filters.group & ~BANNED_USERS
+    filters.command(["shuffle", "cshuffle"])
+    & filters.group
+    & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 @AdminRightsCheck

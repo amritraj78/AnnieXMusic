@@ -59,7 +59,7 @@ async def _safe_edit_caption_or_text(cbq, text: str, reply_markup=None):
             pass
 
 
-@app.on_message(filters.command(["stats", "gstats"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["stats", "gstats"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def open_stats(client, message: Message, _):
@@ -228,7 +228,7 @@ async def handle_show_bot_stats(client, callback_query, _):
     await _edit_media_or_reply_with_video(callback_query, caption, back_keyboard)
 
 
-@app.on_message(filters.command(["dbstats"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["dbstats"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def dbstats_cmd(_, message: Message):
     """Show quick MongoDB storage and document statistics."""

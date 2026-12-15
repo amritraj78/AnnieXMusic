@@ -55,6 +55,8 @@ def _fmt_err_reason(prefix: str, exc: BaseException) -> str:
     )
     & filters.group
     & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 @PlayWrapper

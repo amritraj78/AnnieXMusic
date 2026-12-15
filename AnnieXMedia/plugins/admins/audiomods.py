@@ -309,7 +309,7 @@ async def cb_audiomod_toggle(_, cb: CallbackQuery, _lang):
         pass
 
 
-@app.on_message(filters.command(["autolevel", "normalize", "cautolevel"]) & ~filters.forwarded & ~BANNED_USERS)
+@app.on_message(filters.command(["autolevel", "normalize", "cautolevel"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
 @capture_err
 @language
 async def cmd_autolevel(cli, message: Message, _):
@@ -317,7 +317,7 @@ async def cmd_autolevel(cli, message: Message, _):
     await _handle_audiomod_cmd(message, _, "autolevel", channel_aware=True)
 
 
-@app.on_message(filters.command(["autotrim", "silencetrim", "cautotrim"]) & ~filters.forwarded & ~BANNED_USERS)
+@app.on_message(filters.command(["autotrim", "silencetrim", "cautotrim"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
 @capture_err
 @language
 async def cmd_autotrim(cli, message: Message, _):
@@ -325,7 +325,7 @@ async def cmd_autotrim(cli, message: Message, _):
     await _handle_audiomod_cmd(message, _, "autotrim", channel_aware=True)
 
 
-@app.on_message(filters.command(["autodj", "djvoice"]) & ~filters.forwarded & ~BANNED_USERS)
+@app.on_message(filters.command(["autodj", "djvoice"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
 @capture_err
 @language
 async def cmd_autodj(cli, message: Message, _):
@@ -333,7 +333,7 @@ async def cmd_autodj(cli, message: Message, _):
     await _handle_audiomod_cmd(message, _, "autodj")
 
 
-@app.on_message(filters.command(["cleanmode", "cleanfilter"]) & ~filters.forwarded & ~BANNED_USERS)
+@app.on_message(filters.command(["cleanmode", "cleanfilter"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
 @capture_err
 @language
 async def cmd_cleanmode(cli, message: Message, _):
@@ -341,7 +341,7 @@ async def cmd_cleanmode(cli, message: Message, _):
     await _handle_audiomod_cmd(message, _, "cleanmode")
 
 
-@app.on_message(filters.command(["welcomesong", "welcomevc"]) & ~filters.forwarded & ~BANNED_USERS)
+@app.on_message(filters.command(["welcomesong", "welcomevc"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
 @capture_err
 @language
 async def cmd_welcomesong(cli, message: Message, _):
@@ -349,7 +349,7 @@ async def cmd_welcomesong(cli, message: Message, _):
     await _handle_audiomod_cmd(message, _, "welcomesong")
 
 
-@app.on_message(filters.command(["cleanplayer", "singlecard"]) & ~filters.forwarded & ~BANNED_USERS)
+@app.on_message(filters.command(["cleanplayer", "singlecard"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
 @capture_err
 @language
 async def cmd_cleanplayer(cli, message: Message, _):
@@ -357,7 +357,7 @@ async def cmd_cleanplayer(cli, message: Message, _):
     await _handle_audiomod_cmd(message, _, "cleanplayer")
 
 
-@app.on_message(filters.command(["autolyrics", "cautolyrics"]) & ~filters.forwarded & ~BANNED_USERS)
+@app.on_message(filters.command(["autolyrics", "cautolyrics"]) & ~filters.forwarded & ~filters.via_bot & ~BANNED_USERS)
 @capture_err
 @language
 async def cmd_autolyrics(cli, message: Message, _):
@@ -365,7 +365,7 @@ async def cmd_autolyrics(cli, message: Message, _):
     await _handle_audiomod_cmd(message, _, "autolyrics", channel_aware=True)
 
 
-@app.on_message(filters.command(["blockword", "blockartist", "unblockword"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["blockword", "blockartist", "unblockword"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_blockword(cli, message: Message, _):

@@ -44,7 +44,7 @@ def languages_keyboard(_):
     return InlineKeyboardMarkup(rows)
 
 
-@app.on_message(filters.command(["lang", "setlang", "language"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["lang", "setlang", "language"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def langs_command(client, message: Message, _):

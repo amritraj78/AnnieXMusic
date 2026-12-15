@@ -79,7 +79,7 @@ async def _pomodoro_loop(chat_id: int, work_min: int, break_min: int, by_mention
             _ACTIVE_POMODORO.pop(chat_id, None)
 
 
-@app.on_message(filters.command(["ambient", "focusmusic"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["ambient", "focusmusic"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_ambient(_, message: Message, _lang):
@@ -119,7 +119,7 @@ async def cmd_ambient(_, message: Message, _lang):
         await status.edit_text(f"❌ <code>{html.escape(err or 'Failed')}</code>", parse_mode=ParseMode.HTML)
 
 
-@app.on_message(filters.command(["pomodoro", "study"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["pomodoro", "study"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_pomodoro(_, message: Message, _lang):
@@ -151,7 +151,7 @@ async def cmd_pomodoro(_, message: Message, _lang):
     )
 
 
-@app.on_message(filters.command(["npcard", "storycard"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["npcard", "storycard"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_npcard(_, message: Message, _lang):
@@ -184,7 +184,7 @@ async def cmd_npcard(_, message: Message, _lang):
             await asyncio.to_thread(os.remove, card)
 
 
-@app.on_message(filters.command(["quests", "dailyquests"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["quests", "dailyquests"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_quests(_, message: Message, _lang):
@@ -214,7 +214,7 @@ async def cmd_quests(_, message: Message, _lang):
     )
 
 
-@app.on_message(filters.command(["partytime", "parties", "cancelparty"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["partytime", "parties", "cancelparty"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @AdminRightsCheck
 async def cmd_partytime(cli, message: Message, _, chat_id: int):
@@ -275,7 +275,7 @@ async def cmd_partytime(cli, message: Message, _, chat_id: int):
     )
 
 
-@app.on_message(filters.command(["partylink", "unpartylink"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["partylink", "unpartylink"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @AdminRightsCheck
 async def cmd_partylink(cli, message: Message, _, chat_id: int):

@@ -56,7 +56,11 @@ def _parse_dedication(message: Message) -> tuple[str, str]:
 
 
 @app.on_message(
-    filters.command(["dedicate", "vdedicate", "cdedicate"]) & filters.group & ~BANNED_USERS
+    filters.command(["dedicate", "vdedicate", "cdedicate"])
+    & filters.group
+    & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 @PlayWrapper

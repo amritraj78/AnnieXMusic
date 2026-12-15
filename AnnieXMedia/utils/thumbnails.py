@@ -247,7 +247,7 @@ async def get_thumb(videoid: str, meta: Optional[dict] = None) -> str:
             return YOUTUBE_IMG_URL
 
         await asyncio.to_thread(_process_image_bytes, img_bytes, cache_path, title, views, is_live, duration_text)
-        if os.path.exists(cache_path):
+        if await asyncio.to_thread(os.path.exists, cache_path):
             final_res = cache_path
         return final_res
     except Exception:
@@ -293,7 +293,7 @@ def _build_story_card_sync(
         draw.rounded_rectangle([(90, 910), (390, 922)], radius=6, fill=(255, 77, 148))
 
         qr = qrcode.QRCode(box_size=5, border=2)
-        qr.add_data(deep_link)
+        qr.add_data(deep_link or "https://t.me")
         qr.make(fit=True)
         qr_img = qr.make_image(fill_color="black", back_color="white").convert("RGB").resize((176, 176))
         to_close.append(qr_img)
@@ -323,7 +323,7 @@ async def generate_story_card(track: dict, chat_title: str, deep_link: str) -> O
         return None
     out_path = str(out_p)
     thumb_src = await get_thumb(vidid, meta={"title": track.get("title"), "duration": track.get("dur")})
-    raw_src = thumb_src if (thumb_src and os.path.isfile(thumb_src)) else None
+    raw_src = thumb_src if (thumb_src and await asyncio.to_thread(os.path.isfile, thumb_src)) else None
     clean_req = " ".join(re.sub(r"<[^>]+>", "", str(track.get("by") or "Listener")).split())
     ok = await asyncio.to_thread(
         _build_story_card_sync,

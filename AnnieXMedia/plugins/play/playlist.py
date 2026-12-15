@@ -23,7 +23,7 @@ playlistsdb = mongodb.user_playlists
 _MAX_IMPORT_TRACKS = 20
 
 
-@app.on_message(filters.command(["importplaylist", "saveplaylist"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["importplaylist", "saveplaylist"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_importplaylist(_, message: Message):
     """Import tracks from a public Spotify/YouTube playlist into personal Saved Library."""
@@ -136,7 +136,7 @@ async def cmd_importplaylist(_, message: Message):
     )
 
 
-@app.on_message(filters.command(["playplaylist", "mylist"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["playplaylist", "mylist"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_playplaylist(_, message: Message):
     """Queue up to 10 tracks from the user's Saved Library straight into group VC."""

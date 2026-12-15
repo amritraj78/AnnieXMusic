@@ -162,7 +162,7 @@ async def _synthesize(voice: str, text: str, out_path: str) -> None:
     await asyncio.wait_for(comm.save(out_path), timeout=30.0)
 
 
-@app.on_message(filters.command("voices") & ~BANNED_USERS)
+@app.on_message(filters.command("voices") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_voices(client: Client, message: Message):
     parts = (message.text or message.caption or "").split(None, 1)
@@ -192,7 +192,7 @@ async def cmd_voices(client: Client, message: Message):
     )
 
 
-@app.on_message(filters.command("tts") & ~BANNED_USERS)
+@app.on_message(filters.command("tts") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_tts(client: Client, message: Message):
     parts = (message.text or message.caption or "").split(None, 2)
@@ -393,7 +393,7 @@ async def cb_tts(client: Client, callback: CallbackQuery):
     await callback.answer("🤔 Unknown action. Send /voices again.", show_alert=True)
 
 
-@app.on_message(filters.command("voiceall") & ~BANNED_USERS)
+@app.on_message(filters.command("voiceall") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_voiceall(client: Client, message: Message):
     if not await _init_voices() or not _voices:

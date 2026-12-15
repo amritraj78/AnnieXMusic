@@ -52,7 +52,7 @@ async def _edit_settings_panel(callback: CallbackQuery, text: str, markup: Inlin
 
 # ─── SETTINGS MESSAGE ──────────────────────────────────────────────
 
-@app.on_message(filters.command(["settings", "setting"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["settings", "setting"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def settings_mar(client, message: Message, _):

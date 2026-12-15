@@ -41,7 +41,7 @@ async def download_website(url: str) -> str:
         return f"❌ An error occurred: {redact_secrets(str(e))}"
 
 
-@app.on_message(filters.command("webdl") & ~BANNED_USERS)
+@app.on_message(filters.command("webdl") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def web_download(client: Client, message: Message):
     if len(message.command) < 2:

@@ -61,7 +61,7 @@ def _charts_markup(chat_id: int) -> InlineKeyboardMarkup:
     )
 
 
-@app.on_message(filters.command(["toptracks", "charts", "topsongs"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["toptracks", "charts", "topsongs"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_toptracks(_, message: Message):
     top = await get_group_top_tracks(message.chat.id, limit=10)
@@ -77,7 +77,7 @@ async def cmd_toptracks(_, message: Message):
     )
 
 
-@app.on_message(filters.command(["vibe", "like"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["vibe", "like"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_vibe(_, message: Message):
     if not message.from_user:
@@ -120,7 +120,7 @@ def _format_wrapped_html(chat_title: str, user_name: str, w: dict) -> str:
     )
 
 
-@app.on_message(filters.command(["wrapped", "mywrapped"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["wrapped", "mywrapped"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_wrapped(_, message: Message):
     uid = message.from_user.id if message.from_user else 0

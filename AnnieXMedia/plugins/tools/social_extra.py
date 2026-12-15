@@ -49,7 +49,7 @@ def classify_music_aura(titles: List[str], tracks_played: int, xp: int) -> Tuple
     return "Aurora Melody Seeker", "Exploring fresh frequencies across every vibe", (157, 78, 221)
 
 
-@app.on_message(filters.command(["save", "bookmark", "csave"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["save", "bookmark", "csave"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_save_current(_, message: Message):
     """Bookmark the currently playing Voice Chat track into your personal Saved Library."""
@@ -123,7 +123,7 @@ async def cmd_save_current(_, message: Message):
     )
 
 
-@app.on_message(filters.command(["favs", "saved"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["favs", "saved"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_favs(_, message: Message):
     """Display your personal bookmarked songs synced with the Mini App Saved Library."""
@@ -150,7 +150,7 @@ async def cmd_favs(_, message: Message):
     await message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=close_markup(_))
 
 
-@app.on_message(filters.command(["similar", "morelikethis", "csimilar"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["similar", "morelikethis", "csimilar"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_similar_tracks(_, message: Message):
     """Instantly queue 1-5 tracks with a similar vibe to the active VC song."""
@@ -219,23 +219,28 @@ async def cmd_similar_tracks(_, message: Message):
         candidates = []
 
     if not candidates:
-        return await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ғɪɴᴅ ғʀᴇsʜ sɪᴍɪʟᴀʀ ᴛʀᴀᴄᴋs ʀɪɢʜᴛ ɴᴏᴡ.</b>", parse_mode=ParseMode.HTML)
+        with contextlib.suppress(Exception):
+            await status.edit_text("❌ <b>ᴄᴏᴜʟᴅ ɴᴏᴛ ғɪɴᴅ ғʀᴇsʜ sɪᴍɪʟᴀʀ ᴛʀᴀᴄᴋs ʀɪɢʜᴛ ɴᴏᴡ.</b>", parse_mode=ParseMode.HTML)
+        return
 
     uname = message.from_user.mention if message.from_user else "Listener"
     cnt, err = await enqueue_track_batch(
         vc_cid, uid, uname, candidates, max_count=count, original_chat_id=orig_cid
     )
     if cnt == 0:
-        return await status.edit_text(f"❌ <code>{html.escape(err or 'Could not queue tracks')}</code>", parse_mode=ParseMode.HTML)
+        with contextlib.suppress(Exception):
+            await status.edit_text(f"❌ <code>{html.escape(err or 'Could not queue tracks')}</code>", parse_mode=ParseMode.HTML)
+        return
     list_txt = "\n".join(f"<code>{i + 1}.</code> {html.escape(c['title'][:46])}" for i, c in enumerate(candidates[:cnt]))
-    await status.edit_text(
-        f"✨ <b>ǫᴜᴇᴜᴇᴅ <code>{cnt}</code> sɪᴍɪʟᴀʀ ᴛʀᴀᴄᴋs!</b>\n\n{list_txt}",
-        parse_mode=ParseMode.HTML,
-        reply_markup=close_markup(_),
-    )
+    with contextlib.suppress(Exception):
+        await status.edit_text(
+            f"✨ <b>ǫᴜᴇᴜᴇᴅ <code>{cnt}</code> sɪᴍɪʟᴀʀ ᴛʀᴀᴄᴋs!</b>\n\n{list_txt}",
+            parse_mode=ParseMode.HTML,
+            reply_markup=close_markup(_),
+        )
 
 
-@app.on_message(filters.command(["musicdna", "aura", "myaura"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["musicdna", "aura", "myaura"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_music_dna(_, message: Message):
     """Generate a personalized visual Music DNA & Musical Aura card."""
@@ -296,7 +301,7 @@ async def cmd_music_dna(_, message: Message):
         top_show,
         dna_seed,
     )
-    if card_path and os.path.isfile(card_path):
+    if card_path and await asyncio.to_thread(os.path.isfile, card_path):
         try:
             await message.reply_photo(
                 photo=card_path,

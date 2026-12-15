@@ -20,7 +20,7 @@ def extract_bug_content(msg: Message) -> str | None:
     return raw.split(None, 1)[1].strip() if " " in raw else None
 
 
-@app.on_message(filters.command("bug") & ~BANNED_USERS)
+@app.on_message(filters.command("bug") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def report_bug(_, msg: Message):
     if msg.chat.type not in (ChatType.GROUP, ChatType.SUPERGROUP, ChatType.FORUM):

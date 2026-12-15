@@ -43,7 +43,7 @@ def _vquality_markup(chat_id: int, current: str, _) -> InlineKeyboardMarkup:
     )
 
 
-@app.on_message(filters.command(["vquality", "cvquality"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["vquality", "cvquality"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @AdminActual
 async def cmd_vquality(cli, message: Message, _):

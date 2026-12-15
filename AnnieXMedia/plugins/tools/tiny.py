@@ -91,7 +91,7 @@ def _process_tiny_image(ik: str, base_bg_path: str, out_file: str) -> bool:
                 pass
 
 
-@app.on_message(filters.command("tiny") & ~BANNED_USERS)
+@app.on_message(filters.command("tiny") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def tiny_sticker(client, message):
     reply = message.reply_to_message

@@ -668,12 +668,13 @@ async def cmd_restore(_: Client, message: Message):
         parse_mode=ParseMode.HTML,
     )
     try:
+        await asyncio.to_thread(_prepare_backup_dir)
         with tempfile.TemporaryDirectory(dir=BACKUP_DIR, prefix="rst_") as tmp_dir:
             dl_path = await asyncio.wait_for(
                 app.download_media(target_file_id, file_name=os.path.join(tmp_dir, "restore.zip")),
                 timeout=60.0,
             )
-            if not dl_path or not os.path.isfile(dl_path):
+            if not dl_path or not await asyncio.to_thread(os.path.isfile, dl_path):
                 raise RuntimeError("Failed to download backup ZIP from Telegram.")
             zinfo = await asyncio.to_thread(_inspect_zip_integrity, dl_path)
             if not zinfo["ok"]:
@@ -735,20 +736,22 @@ async def cmd_restore(_: Client, message: Message):
 
         await reset_runtime_caches_after_restore()
 
-        await prog.edit_text(
-            "✅ <b>ᴍᴏɴɢᴏᴅʙ ʀᴇsᴛᴏʀᴇ ᴄᴏᴍᴘʟᴇᴛᴇᴅ!</b>\n\n"
-            f"• <b>sᴏᴜʀᴄᴇ :</b> <code>{safe_target_name}</code>\n"
-            f"• <b>ᴄᴏʟʟᴇᴄᴛɪᴏɴs ʀᴇsᴛᴏʀᴇᴅ :</b> <code>{restored_colls}</code>\n"
-            f"• <b>ᴅᴏᴄᴜᴍᴇɴᴛs ᴀᴘᴘʟɪᴇᴅ :</b> <code>{restored_docs}</code>",
-            parse_mode=ParseMode.HTML,
-        )
+        with contextlib.suppress(Exception):
+            await prog.edit_text(
+                "✅ <b>ᴍᴏɴɢᴏᴅʙ ʀᴇsᴛᴏʀᴇ ᴄᴏᴍᴘʟᴇᴛᴇᴅ!</b>\n\n"
+                f"• <b>sᴏᴜʀᴄᴇ :</b> <code>{safe_target_name}</code>\n"
+                f"• <b>ᴄᴏʟʟᴇᴄᴛɪᴏɴs ʀᴇsᴛᴏʀᴇᴅ :</b> <code>{restored_colls}</code>\n"
+                f"• <b>ᴅᴏᴄᴜᴍᴇɴᴛs ᴀᴘᴘʟɪᴇᴅ :</b> <code>{restored_docs}</code>",
+                parse_mode=ParseMode.HTML,
+            )
     except Exception as exc:
         err_s = redact_secrets(str(exc))[:180]
         LOGGER(__name__).error(f"Restore failed: {err_s}")
-        await prog.edit_text(
-            f"❌ <b>ʀᴇsᴛᴏʀᴇ ғᴀɪʟᴇᴅ :</b> <code>{html.escape(err_s)}</code>",
-            parse_mode=ParseMode.HTML,
-        )
+        with contextlib.suppress(Exception):
+            await prog.edit_text(
+                f"❌ <b>ʀᴇsᴛᴏʀᴇ ғᴀɪʟᴇᴅ :</b> <code>{html.escape(err_s)}</code>",
+                parse_mode=ParseMode.HTML,
+            )
 
 
 async def daily_backup_task():

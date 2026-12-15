@@ -57,7 +57,7 @@ async def post_data(url: str, data: dict, headers: dict):
         return await resp.json(content_type=None)
 
 
-@app.on_message(filters.command("upscale") & ~BANNED_USERS)
+@app.on_message(filters.command("upscale") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def upscale_image(_, message: Message):
     if not DEEP_API:
@@ -69,12 +69,17 @@ async def upscale_image(_, message: Message):
 
     status = await message.reply_text("🔄 Upscaling image...")
     local_path = None
+    final_path = None
     try:
         local_path = await reply.download()
-        if not local_path or not os.path.exists(local_path):
-            return await status.edit("❌ Failed to download image.")
-        if os.path.getsize(local_path) > _MAX_IMAGE_BYTES:
-            return await status.edit("❌ Image exceeds 25 MB limit.")
+        if not local_path or not await asyncio.to_thread(os.path.exists, local_path):
+            with contextlib.suppress(Exception):
+                await status.edit("❌ Failed to download image.")
+            return
+        if await asyncio.to_thread(os.path.getsize, local_path) > _MAX_IMAGE_BYTES:
+            with contextlib.suppress(Exception):
+                await status.edit("❌ Image exceeds 25 MB limit.")
+            return
         resp = await post_file(
             "https://api.deepai.org/api/torch-srgan",
             local_path,
@@ -83,16 +88,18 @@ async def upscale_image(_, message: Message):
 
         image_url = resp.get("output_url") if isinstance(resp, dict) else None
         if not isinstance(image_url, str) or not image_url.startswith(("http://", "https://")):
-            return await status.edit("❌ Upscale request failed.")
+            with contextlib.suppress(Exception):
+                await status.edit("❌ Upscale request failed.")
+            return
 
         final_path = await download_from_url(local_path, image_url)
         if not final_path:
-            return await status.edit("❌ Could not download result.")
+            with contextlib.suppress(Exception):
+                await status.edit("❌ Could not download result.")
+            return
 
-        try:
+        with contextlib.suppress(Exception):
             await status.delete()
-        except Exception:
-            pass
         await message.reply_document(final_path)
 
     except Exception as e:
@@ -100,14 +107,13 @@ async def upscale_image(_, message: Message):
         with contextlib.suppress(Exception):
             await status.edit(f"⚠️ Error: <code>{safe_err}</code>", parse_mode=ParseMode.HTML)
     finally:
-        if local_path and os.path.exists(local_path):
-            try:
-                await asyncio.to_thread(os.remove, local_path)
-            except OSError:
-                pass
+        for p in {local_path, final_path}:
+            if p:
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(os.remove, p)
 
 
-@app.on_message(filters.command("getdraw") & ~BANNED_USERS)
+@app.on_message(filters.command("getdraw") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def draw_image(_, message: Message):
     if not DEEP_API:
@@ -132,6 +138,7 @@ async def draw_image(_, message: Message):
     user_id = message.from_user.id if message.from_user else message.chat.id
     chat_id = message.chat.id
     temp_path = f"cache/{user_id}_{chat_id}_{message.id}.png"
+    final_path = None
 
     try:
         resp = await post_data(
@@ -142,16 +149,18 @@ async def draw_image(_, message: Message):
 
         image_url = resp.get("output_url") if isinstance(resp, dict) else None
         if not isinstance(image_url, str) or not image_url.startswith(("http://", "https://")):
-            return await status.edit("❌ Failed to generate image.")
+            with contextlib.suppress(Exception):
+                await status.edit("❌ Failed to generate image.")
+            return
 
         final_path = await download_from_url(temp_path, image_url)
         if not final_path:
-            return await status.edit("❌ Error downloading image.")
+            with contextlib.suppress(Exception):
+                await status.edit("❌ Error downloading image.")
+            return
 
-        try:
+        with contextlib.suppress(Exception):
             await status.delete()
-        except Exception:
-            pass
         safe_cap = f"<code>{html.escape(query[:900])}</code>"
         try:
             await message.reply_photo(final_path, caption=safe_cap, parse_mode=ParseMode.HTML)
@@ -163,8 +172,7 @@ async def draw_image(_, message: Message):
         with contextlib.suppress(Exception):
             await status.edit(f"⚠️ Error: <code>{safe_err}</code>", parse_mode=ParseMode.HTML)
     finally:
-        if os.path.exists(temp_path):
-            try:
-                await asyncio.to_thread(os.remove, temp_path)
-            except OSError:
-                pass
+        for p in {temp_path, final_path}:
+            if p:
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(os.remove, p)

@@ -19,7 +19,7 @@ from AnnieXMedia.utils.inline import close_markup
 from config import BANNED_USERS, adminlist
 
 
-@app.on_message(filters.command("auth") & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command("auth") & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @AdminActual
 async def auth(client, message: Message, _):
@@ -50,7 +50,7 @@ async def auth(client, message: Message, _):
     return await message.reply_text(_["auth_3"].format(user.mention), parse_mode=ParseMode.HTML)
 
 
-@app.on_message(filters.command("unauth") & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command("unauth") & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @AdminActual
 async def unauthusers(client, message: Message, _):
@@ -82,7 +82,11 @@ async def unauthusers(client, message: Message, _):
 
 
 @app.on_message(
-    filters.command(["authlist", "authusers"]) & filters.group & ~BANNED_USERS
+    filters.command(["authlist", "authusers"])
+    & filters.group
+    & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 @language

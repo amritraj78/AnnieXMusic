@@ -93,7 +93,7 @@ async def upload_file(path: str):
     return False, last_err
 
 
-@app.on_message(filters.command(["tgm", "tgt", "telegraph"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["tgm", "tgt", "telegraph"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def telegraph_handler(_, message: Message):
     media = message.reply_to_message
@@ -119,15 +119,20 @@ async def telegraph_handler(_, message: Message):
     local_path = None
     try:
         local_path = await media.download()
-        if not local_path or not os.path.exists(local_path):
-            return await status.edit("❌ <b>Failed to download media from Telegram.</b>", parse_mode=ParseMode.HTML)
-        if os.path.getsize(local_path) > 100 * 1024 * 1024:
-            return await status.edit("⚠️ <b>File exceeds 100MB limit.</b>", parse_mode=ParseMode.HTML)
+        if not local_path or not await asyncio.to_thread(os.path.exists, local_path):
+            with contextlib.suppress(Exception):
+                await status.edit("❌ <b>Failed to download media from Telegram.</b>", parse_mode=ParseMode.HTML)
+            return
+        if await asyncio.to_thread(os.path.getsize, local_path) > 100 * 1024 * 1024:
+            with contextlib.suppress(Exception):
+                await status.edit("⚠️ <b>File exceeds 100MB limit.</b>", parse_mode=ParseMode.HTML)
+            return
 
-        await status.edit("⬆️ <b>Uploading media...</b>", parse_mode=ParseMode.HTML)
+        with contextlib.suppress(Exception):
+            await status.edit("⬆️ <b>Uploading media...</b>", parse_mode=ParseMode.HTML)
         success, result = await upload_file(local_path)
 
-        if success:
+        if success and isinstance(result, str) and result.startswith(("http://", "https://")):
             safe_url = html.escape(result)
             await status.edit(
                 f'✅ <b>Uploaded successfully!</b>\n🔗 <a href="{safe_url}">Click to View</a>',
@@ -153,8 +158,6 @@ async def telegraph_handler(_, message: Message):
             )
 
     finally:
-        if local_path and os.path.exists(local_path):
-            try:
+        if local_path:
+            with contextlib.suppress(OSError):
                 await asyncio.to_thread(os.remove, local_path)
-            except OSError:
-                pass

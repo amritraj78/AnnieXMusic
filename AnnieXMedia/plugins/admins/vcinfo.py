@@ -14,7 +14,7 @@ from AnnieXMedia.utils.admin_filters import admin_filter
 from AnnieXMedia.utils.errors import capture_err
 
 
-@app.on_message(filters.command(["vcinfo", "vcmembers"]) & filters.group & admin_filter & ~BANNED_USERS)
+@app.on_message(filters.command(["vcinfo", "vcmembers"]) & filters.group & admin_filter & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def vc_info(client, message: Message):
     chat_id = message.chat.id

@@ -115,6 +115,7 @@ def _imposter_markup(cid: int, cur: bool) -> InlineKeyboardMarkup:
     filters.group
     & filters.command("imposter")
     & ~filters.bot
+    & ~filters.forwarded
     & ~filters.via_bot
     & ~BANNED_USERS
     & admin_filter

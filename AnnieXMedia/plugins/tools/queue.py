@@ -16,7 +16,9 @@ from pyrogram.types import CallbackQuery, InputMediaPhoto, Message
 
 import config
 from AnnieXMedia import app
-from AnnieXMedia.core.security import sanitize_telegram_user_html
+from AnnieXMedia.core.call import get_track_elapsed_seconds
+from AnnieXMedia.core.dir import CACHE_DIR
+from AnnieXMedia.core.security import sanitize_id_token, sanitize_telegram_user_html
 from AnnieXMedia.core.tasks import spawn_task
 from AnnieXMedia.misc import db
 from AnnieXMedia.utils import ANNIEBIN, get_channeplayCB, seconds_to_min
@@ -37,8 +39,13 @@ def _set_basic(chat_id: int, videoid: str, val: bool) -> None:
 
 
 def get_image(videoid):
-    if os.path.isfile(f"cache/{videoid}.png"):
-        return f"cache/{videoid}.png"
+    safe_vid = sanitize_id_token(videoid, "track")
+    v5_path = os.path.join(CACHE_DIR, f"{safe_vid}_v5.jpg")
+    if os.path.isfile(v5_path):
+        return v5_path
+    legacy_path = f"cache/{safe_vid}.png"
+    if os.path.isfile(legacy_path):
+        return legacy_path
     return config.YOUTUBE_IMG_URL
 
 
@@ -95,12 +102,13 @@ async def _run_queue_progress(chat_id: int, videoid: str, mystic, _, dur_mode: s
                 continue
             cur = cur_list[0]
             try:
+                elapsed_sec = get_track_elapsed_seconds(cur, is_playing=True)
                 buttons = queue_markup(
                     _,
                     dur_mode,
                     cplay,
                     videoid,
-                    seconds_to_min(cur.get("played", 0)),
+                    seconds_to_min(elapsed_sec),
                     cur.get("dur", "0:00"),
                 )
                 await mystic.edit_reply_markup(reply_markup=buttons)
@@ -136,6 +144,8 @@ def _start_queue_progress_task(chat_id: int, videoid: str, mystic, _, dur_mode: 
     filters.command(["queue", "cqueue", "player", "cplayer", "playing", "cplaying"])
     & filters.group
     & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 @language
@@ -160,6 +170,8 @@ async def get_queue(client, message: Message, _):
     cur, videoid, user, title, typo, dur_mode, image = _resolve_queue_media(got)
     send = _["queue_6"] if dur_mode == "Unknown" else _["queue_7"]
     cap = _["queue_8"].format(app.mention, title, typo, user, send)
+    is_playing = await is_music_playing(chat_id)
+    elapsed_sec = get_track_elapsed_seconds(cur, is_playing=is_playing)
     upl = (
         queue_markup(_, dur_mode, cplay, videoid)
         if dur_mode == "Unknown"
@@ -168,7 +180,7 @@ async def get_queue(client, message: Message, _):
             dur_mode,
             cplay,
             videoid,
-            seconds_to_min(cur.get("played", 0)),
+            seconds_to_min(elapsed_sec),
             cur.get("dur", "0:00"),
         )
     )
@@ -290,6 +302,8 @@ async def queue_back(client, CallbackQuery: CallbackQuery, _):
     cur, videoid, user, title, typo, dur_mode, image = _resolve_queue_media(got)
     send = _["queue_6"] if dur_mode == "Unknown" else _["queue_7"]
     cap = _["queue_8"].format(app.mention, title, typo, user, send)
+    is_playing = await is_music_playing(chat_id)
+    elapsed_sec = get_track_elapsed_seconds(cur, is_playing=is_playing)
     upl = (
         queue_markup(_, dur_mode, cplay, videoid)
         if dur_mode == "Unknown"
@@ -298,7 +312,7 @@ async def queue_back(client, CallbackQuery: CallbackQuery, _):
             dur_mode,
             cplay,
             videoid,
-            seconds_to_min(cur.get("played", 0)),
+            seconds_to_min(elapsed_sec),
             cur.get("dur", "0:00"),
         )
     )

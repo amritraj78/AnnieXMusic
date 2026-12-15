@@ -28,7 +28,7 @@ async def get_waifu_data(tag: str):
     return None
 
 
-@app.on_message(filters.command("waifu") & ~BANNED_USERS)
+@app.on_message(filters.command("waifu") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def waifu_command_handler(_, message: Message):
     try:

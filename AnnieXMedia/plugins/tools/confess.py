@@ -48,7 +48,7 @@ def _parse_confess_body(body: str) -> Tuple[str, str, str]:
     return target_html, song_q, note_clean
 
 
-@app.on_message(filters.command(["confess", "secretplay", "crushsong"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["confess", "secretplay", "crushsong"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_confess(_, message: Message):
     """Stream an anonymous song dedication in VC and auto-delete the sender's message."""

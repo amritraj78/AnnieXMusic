@@ -33,7 +33,7 @@ def generate_qr_code(text):
             img.close()
 
 
-@app.on_message(filters.command("qr") & ~BANNED_USERS)
+@app.on_message(filters.command("qr") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def qr_handler(client, message: Message):
     parts = (message.text or message.caption or "").split(None, 1)

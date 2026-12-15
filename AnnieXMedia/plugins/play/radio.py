@@ -174,7 +174,7 @@ async def _start_radio_station(
         )
 
 
-@app.on_message(filters.command(["radio", "vibes"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["radio", "vibes"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def cmd_radio(_, message: Message):
     """Open the One-Tap Vibe Radio menu or tune a station directly (`/radio lofi`)."""

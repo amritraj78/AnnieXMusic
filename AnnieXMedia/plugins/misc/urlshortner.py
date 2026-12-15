@@ -44,7 +44,7 @@ async def _shorten_all(link: str) -> list[tuple[str, str]]:
     return [item for item in results if item is not None]
 
 
-@app.on_message(filters.command("short") & ~BANNED_USERS)
+@app.on_message(filters.command("short") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def short_urls(bot: Client, message: Message):
     with contextlib.suppress(Exception):
@@ -76,7 +76,7 @@ async def short_urls(bot: Client, message: Message):
         await message.reply_text("❌ Failed to shorten the link. It might already be shortened or invalid.")
 
 
-@app.on_message(filters.command("unshort") & ~BANNED_USERS)
+@app.on_message(filters.command("unshort") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def unshort_url(bot: Client, message: Message):
     with contextlib.suppress(Exception):

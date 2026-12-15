@@ -65,7 +65,7 @@ async def _check_gplay_perm(chat_id: int, uid: int) -> bool:
     return uid in await _ensure_adminlist(chat_id)
 
 
-@app.on_message(filters.command(["gadd", "groupadd"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["gadd", "groupadd"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_gadd(_, message: Message, _lang):
@@ -108,7 +108,7 @@ async def cmd_gadd(_, message: Message, _lang):
     await message.reply_text(f"{emoji} <code>{html.escape(msg)}</code>", parse_mode=ParseMode.HTML, reply_markup=close_markup(_lang))
 
 
-@app.on_message(filters.command(["gplaylist", "groupplaylist", "gplay"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["gplaylist", "groupplaylist", "gplay"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_gplaylist(_, message: Message, _lang):
@@ -141,7 +141,7 @@ async def cmd_gplaylist(_, message: Message, _lang):
     await message.reply_text(txt, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 
-@app.on_message(filters.command(["gremove", "groupremove"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["gremove", "groupremove"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_gremove(_, message: Message, _lang):

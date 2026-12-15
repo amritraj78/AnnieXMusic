@@ -27,7 +27,7 @@ def _cs_kwargs(is_anim: bool, is_vid: bool) -> dict:
     return kw
 
 
-@app.on_message(filters.command(["stickerid", "stid"]) & filters.reply & ~BANNED_USERS)
+@app.on_message(filters.command(["stickerid", "stid"]) & filters.reply & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def show_ids(_, message):
     replied = message.reply_to_message
@@ -41,7 +41,7 @@ async def show_ids(_, message):
     )
 
 
-@app.on_message(filters.command("stdl") & filters.reply & ~BANNED_USERS)
+@app.on_message(filters.command("stdl") & filters.reply & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def download_sticker(client, message):
     replied = message.reply_to_message
@@ -84,7 +84,7 @@ async def download_sticker(client, message):
             )
 
 
-@app.on_message(filters.command("packkang") & filters.reply & ~BANNED_USERS)
+@app.on_message(filters.command("packkang") & filters.reply & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def pack_clone(client, message):
     proc = await message.reply_text("➣ cloning pack…")

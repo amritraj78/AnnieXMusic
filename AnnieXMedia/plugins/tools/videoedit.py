@@ -41,7 +41,7 @@ async def _run_ffmpeg(*args: str, timeout: float = 60.0) -> tuple[bool, bool]:
     return proc.returncode == 0, False
 
 
-@app.on_message(filters.command("extract") & filters.reply & ~BANNED_USERS)
+@app.on_message(filters.command("extract") & filters.reply & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def extract_media(_, message: Message):
     replied = message.reply_to_message

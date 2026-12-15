@@ -71,7 +71,7 @@ async def _trigger_voted_skip(chat_id: int, orig_chat_id: int, track_title: str,
         _VOTESKIP_INFLIGHT.discard(chat_id)
 
 
-@app.on_message(filters.command(["voteskip", "cvoteskip"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["voteskip", "cvoteskip"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_voteskip(client, message: Message, _):

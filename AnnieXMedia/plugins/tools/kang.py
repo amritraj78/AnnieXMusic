@@ -158,7 +158,7 @@ async def _prepare_media(message, tmp_dir: str, notify) -> Tuple[str, str, bool,
     raise ValueError("unsupported media type")
 
 
-@app.on_message(filters.command("kang") & filters.reply & ~BANNED_USERS)
+@app.on_message(filters.command("kang") & filters.reply & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def kang(client, message):
     if not message.from_user:

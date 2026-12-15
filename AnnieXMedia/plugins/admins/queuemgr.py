@@ -87,6 +87,8 @@ async def _resolve_queue_admin_target(
     filters.command(["playnext", "vplaynext", "cplaynext", "cvplaynext"])
     & filters.group
     & ~BANNED_USERS
+    & ~filters.forwarded
+    & ~filters.via_bot
 )
 @capture_err
 @language
@@ -163,7 +165,7 @@ async def cmd_playnext(_, message: Message, _lang):
     await play_logs(message, streamtype="PlayNext [Youtube]")
 
 
-@app.on_message(filters.command(["remove", "cremove", "qdel"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["remove", "cremove", "qdel"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_remove_queue(_, message: Message, _lang):
@@ -210,7 +212,7 @@ async def cmd_remove_queue(_, message: Message, _lang):
     )
 
 
-@app.on_message(filters.command(["move", "cmove"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["move", "cmove"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_move_queue(_, message: Message, _lang):
@@ -256,7 +258,7 @@ async def cmd_move_queue(_, message: Message, _lang):
     )
 
 
-@app.on_message(filters.command(["jump", "cjump"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["jump", "cjump"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_jump_queue(_, message: Message, _lang):

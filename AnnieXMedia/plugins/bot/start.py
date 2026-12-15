@@ -44,7 +44,7 @@ async def delete_sticker_after_delay(message: Message, delay: int) -> None:
         pass
 
 
-@app.on_message(filters.command(["start"]) & filters.private & ~BANNED_USERS)
+@app.on_message(filters.command(["start"]) & filters.private & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @LanguageStart
 async def start_pm(client, message: Message, _):
@@ -280,7 +280,7 @@ async def start_pm(client, message: Message, _):
             pass
 
 
-@app.on_message(filters.command(["start"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["start"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @LanguageStart
 async def start_gp(client, message: Message, _):
@@ -324,10 +324,12 @@ async def welcome(client, message: Message):
                     return await app.leave_chat(message.chat.id)
 
                 if message.chat.id in await blacklisted_chats():
+                    bot_u = (getattr(app, "username", None) or config.BOT_USERNAME or "").lstrip("@")
+                    sudo_link = f"https://t.me/{bot_u}?start=sudolist" if bot_u else html.escape(config.SUPPORT_CHAT)
                     await message.reply_text(
                         _["start_5"].format(
                             app.mention,
-                            f"https://t.me/{app.username}?start=sudolist",
+                            sudo_link,
                             html.escape(config.SUPPORT_CHAT),
                         ),
                         parse_mode=ParseMode.HTML,

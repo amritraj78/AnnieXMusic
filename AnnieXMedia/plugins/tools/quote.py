@@ -254,7 +254,7 @@ def isArgInt(txt) -> list:
         return [False, 0]
 
 # ---------------------------------------------------------------------------------------------------
-@app.on_message(filters.command("q") & filters.reply & ~BANNED_USERS)
+@app.on_message(filters.command("q") & filters.reply & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def msg_quotly_cmd(self: Client, ctx: Message):
     if not ctx.reply_to_message or getattr(ctx.reply_to_message, "forum_topic_created", None):

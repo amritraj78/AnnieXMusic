@@ -105,7 +105,7 @@ async def _audd_recognize(sample_path: str) -> str:
     return ""
 
 
-@app.on_message(filters.command(["findsong", "identify", "voiceplay"]) & ~BANNED_USERS)
+@app.on_message(filters.command(["findsong", "identify", "voiceplay"]) & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @language
 async def cmd_findsong(_, message: Message, _lang):

@@ -63,7 +63,7 @@ async def _safe_help_edit(cb: types.CallbackQuery, text: str, reply_markup=None)
         pass
 
 
-@app.on_message(filters.command(["help"]) & filters.private & ~BANNED_USERS)
+@app.on_message(filters.command(["help"]) & filters.private & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @app.on_callback_query(filters.regex(r"^open_help$") & ~BANNED_USERS)
 @LanguageStart
 async def helper_private(client: Client, update: Union[Message, types.CallbackQuery], _):
@@ -102,7 +102,7 @@ async def helper_private(client: Client, update: Union[Message, types.CallbackQu
 
 # ────────────────────────────────────────────────  group /help notice ─
 
-@app.on_message(filters.command(["help"]) & filters.group & ~BANNED_USERS)
+@app.on_message(filters.command(["help"]) & filters.group & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 @LanguageStart
 async def help_com_group(client: Client, message: Message, _):

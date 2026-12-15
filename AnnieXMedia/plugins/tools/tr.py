@@ -19,7 +19,7 @@ def _get_translator():
     return _translator
 
 
-@app.on_message(filters.command("tr") & ~BANNED_USERS)
+@app.on_message(filters.command("tr") & ~BANNED_USERS & ~filters.forwarded & ~filters.via_bot)
 @capture_err
 async def translate(_, message: Message):
     reply = message.reply_to_message
